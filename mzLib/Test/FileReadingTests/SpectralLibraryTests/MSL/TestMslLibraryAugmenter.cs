@@ -218,6 +218,37 @@ public class TestMslLibraryAugmenter
 		Assert.That(decoy.PrecursorMz, Is.EqualTo(target.PrecursorMz).Within(1e-6));
 	}
 
+	/// <summary>
+	/// A modification is looked up by its id alone, and two catalogs can hold one id under different categories (Unimod's
+	/// and MetaMorpheus's carbamidomethyl). The decoy names each modification exactly as its target does, never under the
+	/// category of the copy the dictionary happens to hold.
+	/// </summary>
+	[TestCase("Other:", TestName = "ADecoyKeepsACategoryTheDictionaryDoesNotHold")]
+	[TestCase("", TestName = "ADecoyKeepsAModificationWrittenWithNoCategory")]
+	public void ADecoyNamesEachModificationAsItsTargetDoes(string category)
+	{
+		var target = Entry($"[{category}Acetyl on X]PEPM[{category}Oxidation on M]TIDEK");
+
+		var decoy = MslLibraryAugmenter.CreateDecoys(new[] { target }, Trypsin, out _, Known).Single();
+
+		Assert.That(decoy.FullSequence, Does.StartWith($"[{category}Acetyl on X]").And.Contain($"M[{category}Oxidation on M]"));
+		Assert.That(decoy.FullSequence, Does.Not.Contain("Test:"), "the dictionary holds these under Test, and that name is not the target's");
+	}
+
+	[Test]
+	public void WithMzLibsCatalogAMetaMorpheusNameStaysAMetaMorpheusName()
+	{
+		Assume.That(Mods.AllKnownProteinModsDictionary.TryGetValue("Carbamidomethyl on C", out var held) && held.ModificationType != "Common Fixed",
+			"the catalog holds carbamidomethyl on C under another category than MetaMorpheus's");
+		var target = Entry("PEPCTIDEK");
+		target.FullSequence = "PEPC[Common Fixed:Carbamidomethyl on C]TIDEK";
+
+		var decoy = MslLibraryAugmenter.CreateDecoys(new[] { target }, Trypsin, out var result).Single();
+
+		Assert.That(decoy.FullSequence, Does.Contain("C[Common Fixed:Carbamidomethyl on C]"));
+		Assert.That(result.TargetsWithoutDecoy, Is.Zero);
+	}
+
 	[Test]
 	public void FragmentsKeepTheirIntensitiesAtTheDecoysMz()
 	{
@@ -326,6 +357,18 @@ public class TestMslLibraryAugmenter
 		Assert.That(decoys[0].IsEntrapment, Is.True);
 		Assert.That(decoys[1].ProteinAccession, Is.EqualTo(""), "a library without accessions (a DDA library's) stays without");
 		Assert.That(decoys[1].IsEntrapment, Is.False);
+	}
+
+	/// <summary>An entry made in memory need not set an accession (the property has no default); its decoy gets none.</summary>
+	[Test]
+	public void AnEntryWhoseAccessionWasNeverSetGetsADecoyWithNone()
+	{
+		var target = Entry("PEPTIDEK");
+		target.ProteinAccession = null!;
+
+		var decoy = MslLibraryAugmenter.CreateDecoys(new[] { target }, Trypsin, out _, Known).Single();
+
+		Assert.That(decoy.ProteinAccession, Is.Empty);
 	}
 
 	[Test]
