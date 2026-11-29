@@ -142,16 +142,45 @@ public static class MslLibraryAugmenter
 				return null;
 			}
 
-			string fullSequence = IBioPolymerWithSetMods.DetermineFullSequence(partner.EntrapmentSequence!,
-				IBioPolymerWithSetMods.PermuteModifications(modifications, partner.SwappedPositions!));
+			var moved = IBioPolymerWithSetMods.PermuteModifications(modifications, partner.SwappedPositions!);
+			string fullSequence = AsTheTargetWritesThem(IBioPolymerWithSetMods.DetermineFullSequence(partner.EntrapmentSequence!, moved),
+				moved.Values, target.FullSequence);
 			var decoy = target.WithFragments(DecoyIons(target, fullSequence));
 			decoy.FullSequence = fullSequence;
 			decoy.BaseSequence = partner.EntrapmentSequence!;
 			decoy.IsDecoy = true;
-			decoy.ProteinAccession = string.Join("|", target.ProteinAccession.Split('|', StringSplitOptions.RemoveEmptyEntries)
+			decoy.ProteinAccession = string.Join("|", (target.ProteinAccession ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries)
 				.Select(accession => _decoyIdentifier + "_" + accession));
 			_made++;
 			return decoy;
+		}
+
+		/// <summary>
+		/// <paramref name="decoyFullSequence"/> with each modification named as <paramref name="targetFullSequence"/> names it.
+		/// A modification is looked up by its id alone, and two catalogs can hold one id under different categories (Unimod's
+		/// and MetaMorpheus's carbamidomethyl), so the decoy would otherwise take the category of the dictionary's copy.
+		/// </summary>
+		private static string AsTheTargetWritesThem(string decoyFullSequence, IEnumerable<Modification> modifications, string targetFullSequence)
+		{
+			var written = new Dictionary<string, string>(StringComparer.Ordinal);
+			int depth = 0, start = 0;
+			for (int i = 0; i < targetFullSequence.Length; i++)
+			{
+				if (targetFullSequence[i] == '[' && depth++ == 0)
+					start = i + 1;
+				else if (targetFullSequence[i] == ']' && --depth == 0)
+				{
+					// The id after the first colon, as GetModificationDictionaryFromFullSequence reads it
+					string text = targetFullSequence[start..i];
+					int colon = text.IndexOf(':');
+					written.TryAdd((colon > 0 ? text[(colon + 1)..] : text).Trim(), text);
+				}
+			}
+			// Every modification was read from one of the target's brackets, so each has its text
+			foreach (var modification in modifications.DistinctBy(m => m.IdWithMotif))
+				decoyFullSequence = decoyFullSequence.Replace($"[{modification.ModificationType}:{modification.IdWithMotif}]",
+					$"[{written[modification.IdWithMotif]}]");
+			return decoyFullSequence;
 		}
 
 		/// <summary>Each target ion at the decoy's m/z, with the target's type, number, charge, loss and intensity.</summary>
