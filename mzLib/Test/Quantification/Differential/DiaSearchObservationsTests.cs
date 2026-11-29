@@ -254,6 +254,9 @@ public class DiaSearchObservationsTests
         }
         Assert.That(FromMetaMorpheus(Row("run1.raw"), Row("run2.raw", label: "C")).Table.Peptides.Single().FullSequence,
             Is.EqualTo("PEPTIDEK"), "a flagged run never enters");
+        var notAssessed = new DiaPrecursorFile { Results = new List<DiaPrecursorFromTsv> { Row() }, ContaminantsAssessed = false };
+        Assert.That(DiaSearchObservations.FromMetaMorpheus(notAssessed, Runs, Groups(OneGroup)).ContaminantsAssessed, Is.False,
+            "a table whose first line says contaminants were not assessed");
     }
 
     /// <summary>R4: a label outside T, D, C, ET and ED is refused, never read as a target.</summary>
@@ -343,13 +346,16 @@ public class DiaSearchObservationsTests
     /// <summary>
     /// R8 (072, condition 2; 189): DIA-NN's <c>;</c>-joined groups are re-keyed with <c>|</c>, MetaMorpheus's separator,
     /// since <c>Build</c> refuses a <c>;</c>. A group's q-value is its Global.PG.Q.Value. DIA-NN gives no decoy flag, so no
-    /// group is a decoy, and the result says so. A row with no group gets none.
+    /// group is a decoy, and the result says so. A row with no group (here a null one, as a 2.x report without the column
+    /// reads) gets none.
     /// </summary>
     [Test]
     public void DiaNnGroupsAreRekeyedAndCarryNoDecoyFlag()
     {
+        var noGroup = DiaNn("run1", sequence: "NOGROUPK", group: "");
+        noGroup.ProteinGroup = null!;
         var (precursors, groups, _) = DiaSearchObservations.DiaNnPrecursors(Report(DiaNn("run1", group: "P1;P2", groupQ: 0.004),
-            DiaNn("run2", group: "P1;P2", groupQ: 0.004), DiaNn("run1", sequence: "NOGROUPK", group: "")), null);
+            DiaNn("run2", group: "P1;P2", groupQ: 0.004), noGroup), null);
 
         Assert.That(precursors.Select(p => p.ProteinGroups), Is.EqualTo(new[] { new[] { "P1|P2" }, new[] { "P1|P2" }, Array.Empty<string>() }));
         Assert.That(groups, Is.EqualTo(new[] { new ProteinGroupInfo("P1|P2", 0.004, IsDecoy: false, IsContaminant: false) }));

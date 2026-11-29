@@ -1,0 +1,204 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using MassSpectrometry;
+using Omics.BioPolymer;
+using Quantification.Differential;
+using Readers;
+
+namespace FlashLFQ
+{
+    /// <summary>
+    /// A DIA search's <see cref="ObservationTable"/>, and what the caller must report about how it was read (QuantProject
+    /// dia 092; QuantProject 189).
+    /// </summary>
+    /// <param name="Table">The table <see cref="DiaObservations.Build"/> made from the search's precursors.</param>
+    /// <param name="KindsWritten">
+    /// Whether the source wrote each quantity's kind (<c>DEF-DIA-KIND</c>). MetaMorpheus 1.1.16 does not, and DIA-NN never
+    /// does; report "the file carried no kinds" when false.
+    /// </param>
+    /// <param name="NotLookedWithoutKind">
+    /// The rows with no quantity read as <see cref="PrecursorQuantityKind.NotLooked"/> because the source wrote no kind:
+    /// in MetaMorpheus's table a blank quantity with a blank <c>Quantity State</c>, in DIA-NN's report a
+    /// <c>Precursor.Quantity</c> of 0 or none. Decoy and contaminant rows are counted too.
+    /// </param>
+    /// <param name="ContaminantsAssessed">
+    /// Whether contaminants could be flagged: MetaMorpheus's table says so on its first line, and for DIA-NN the caller gave
+    /// the contaminant accessions. When false, no precursor or group is a contaminant, and contaminants were not excluded.
+    /// </param>
+    /// <param name="GroupsCarryDecoyFlags">
+    /// Whether the protein groups carry the producer's decoy flags. MetaMorpheus's group table does; DIA-NN's report does
+    /// not, so none of its groups is a decoy.
+    /// </param>
+    public sealed record DiaSearchTable(ObservationTable Table, bool KindsWritten, int NotLookedWithoutKind,
+        bool ContaminantsAssessed, bool GroupsCarryDecoyFlags);
+
+    /// <summary>
+    /// Builds the differential-statistics input from a DIA search's precursor table, from either engine: MetaMorpheus's
+    /// <c>AllDiaPrecursors.tsv</c> (<see cref="DiaPrecursorFile"/>) with its <c>AllDiaProteinGroups.tsv</c>, or DIA-NN's main
+    /// report (<see cref="DiaNnReportFile"/>, TSV or parquet). Each maps every row to a <see cref="DiaPrecursorRun"/> and
+    /// ends in <see cref="DiaObservations.Build"/>, which applies the q-values and refuses what it refuses; nothing here
+    /// repeats it (QuantProject dia 072, 092; QuantProject 183, 185, 189).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>MetaMorpheus.</b> The run is the file name without its extension, as the experimental design names it. The kind is
+    /// the row's <c>Quantity State</c> when written; a filled quantity with no state is a
+    /// <see cref="PrecursorQuantityKind.Value"/>. In a file that writes no state (every 1.1.16 file) a blank quantity is
+    /// <see cref="PrecursorQuantityKind.NotLooked"/>, and counted. A precursor's protein groups are the rows of the group table
+    /// whose <c>Unique Peptides</c> or <c>Shared Peptides</c> list its base sequence (the table lists unmodified sequences),
+    /// never the library accessions in its <c>Protein Accession</c>; a precursor in no group gets none. Its label sets its
+    /// flags: <c>C</c> contaminant, <c>ET</c> entrapment, <c>D</c> decoy, <c>ED</c> decoy and entrapment. The MS1 columns are not
+    /// read: the quantity is MS2 only (<c>DEF-DIA-PREC</c>).
+    /// </para>
+    /// <para>
+    /// <b>DIA-NN.</b> The run is <c>Run</c>. DIA-NN writes no kind and no floor, so a <c>Precursor.Quantity</c> of 0 or none
+    /// is <see cref="PrecursorQuantityKind.NotLooked"/>, and counted; any other quantity is a
+    /// <see cref="PrecursorQuantityKind.Value"/>. The run and global q-values are <c>Q.Value</c> and <c>Global.Q.Value</c>.
+    /// The group is <c>Protein.Group</c> with its <c>;</c> re-keyed to <c>|</c>, MetaMorpheus's separator, with
+    /// <c>Global.PG.Q.Value</c> as its q-value and no genes (DIA-NN's are not paired with its accessions). DIA-NN gives no
+    /// decoy or contaminant flag: no group or precursor is a decoy (the reader skips DIA-NN's decoy rows, and a decoy flag
+    /// the reader sets is passed on for <c>Build</c> to drop), and a group or precursor is a contaminant only when the caller
+    /// gives the contaminant accessions and every accession it names (<c>Protein.Group</c>, or the precursor's
+    /// <c>Protein.Ids</c>) is one of them.
+    /// </para>
+    /// <para>
+    /// <b>Refusals</b> throw <see cref="ArgumentException"/>: two files that become one run name, a MetaMorpheus label other
+    /// than <c>T</c>, <c>D</c>, <c>C</c>, <c>ET</c> or <c>ED</c>, a blank quantity with a blank state in a file that writes states,
+    /// a missing or empty protein-group table, and what <see cref="DiaObservations.Build"/> refuses.
+    /// </para>
+    /// </remarks>
+    public static class DiaSearchObservations
+    {
+        /// <summary>The table from MetaMorpheus's DIA precursor table and its protein-group table.</summary>
+        /// <param name="precursorTable">The search's <c>AllDiaPrecursors.tsv</c>.</param>
+        /// <param name="runs">The experimental design's runs, each named as its file without the extension.</param>
+        /// <param name="proteinGroupTable">The search's <c>AllDiaProteinGroups.tsv</c>.</param>
+        /// <param name="qValueThreshold">The run and global q-value at or below which a precursor's run enters.</param>
+        /// <exception cref="ArgumentException">See the remarks on the class.</exception>
+        public static DiaSearchTable FromMetaMorpheus(DiaPrecursorFile precursorTable, IEnumerable<ObservationRun> runs,
+            ProteinGroupFromTsvFile proteinGroupTable, double qValueThreshold = DiaObservations.DefaultQValueThreshold)
+        {
+            var (precursors, kindsWritten, notLooked) = MetaMorpheusPrecursors(precursorTable, proteinGroupTable);
+            return new DiaSearchTable(DiaObservations.Build(runs, precursors,
+                    FlashLfqObservations.ReadProteinGroups(proteinGroupTable), qValueThreshold),
+                kindsWritten, notLooked, precursorTable.ContaminantsAssessed, GroupsCarryDecoyFlags: true);
+        }
+
+        /// <summary>The table from DIA-NN's main report.</summary>
+        /// <param name="report">The report, read by <see cref="DiaNnReportFile"/> or <see cref="DiaNnParquetReportFile"/>.</param>
+        /// <param name="runs">The experimental design's runs, each named as the report's <c>Run</c>.</param>
+        /// <param name="contaminantAccessions">
+        /// The accessions of the search's contaminant database, as DIA-NN names them; null when none was searched, and then
+        /// nothing is a contaminant.
+        /// </param>
+        /// <param name="qValueThreshold">The run and global q-value at or below which a precursor's run enters.</param>
+        /// <exception cref="ArgumentException">See the remarks on the class.</exception>
+        public static DiaSearchTable FromDiaNn(DiaNnReportFile report, IEnumerable<ObservationRun> runs,
+            IReadOnlySet<string>? contaminantAccessions = null, double qValueThreshold = DiaObservations.DefaultQValueThreshold)
+        {
+            var (precursors, groups, notLooked) = DiaNnPrecursors(report, contaminantAccessions);
+            return new DiaSearchTable(DiaObservations.Build(runs, precursors, groups, qValueThreshold), KindsWritten: false,
+                notLooked, ContaminantsAssessed: contaminantAccessions is not null, GroupsCarryDecoyFlags: false);
+        }
+
+        /// <summary>Every row of MetaMorpheus's table as a <see cref="DiaPrecursorRun"/>, with the kinds it was read with.</summary>
+        internal static (List<DiaPrecursorRun> Precursors, bool KindsWritten, int NotLookedWithoutKind) MetaMorpheusPrecursors(
+            DiaPrecursorFile precursorTable, ProteinGroupFromTsvFile proteinGroupTable)
+        {
+            ArgumentNullException.ThrowIfNull(precursorTable);
+            ArgumentNullException.ThrowIfNull(proteinGroupTable);
+            if (proteinGroupTable.Results.Count == 0)
+                throw new ArgumentException($"The protein-group table '{proteinGroupTable.FilePath}' is missing or has no groups. " +
+                    "MetaMorpheus 1.1.16 writes no AllDiaProteinGroups.tsv for a search with no protein database, or with no " +
+                    "decoy protein evidence, and a DIA precursor's groups come only from that table.", nameof(proteinGroupTable));
+
+            var groupsOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (ProteinGroupFromTsv group in proteinGroupTable.Results)
+                foreach (string sequence in $"{group.UniqueSequences}|{group.SharedSequences}".Split('|', StringSplitOptions.RemoveEmptyEntries))
+                    if (groupsOf.TryGetValue(sequence, out var names)) names.Add(group.ProteinGroupName);
+                    else groupsOf[sequence] = new List<string> { group.ProteinGroupName };
+
+            List<DiaPrecursorFromTsv> rows = precursorTable.Results;
+            bool kindsWritten = rows.Exists(r => r.QuantityState is not null);
+            int notLooked = 0;
+            var fileOf = new Dictionary<string, string>(StringComparer.Ordinal);
+            var precursors = new List<DiaPrecursorRun>(rows.Count);
+            foreach (DiaPrecursorFromTsv row in rows)
+            {
+                // One known label, never a joined one: a DIA precursor is one library entry.
+                if (DecoyContaminantTargetLabel.Parents(row.Label).Count != 1)
+                    throw new ArgumentException($"Precursor '{row.FullSequence}' at charge {row.PrecursorCharge} in '{row.FileName}' " +
+                        $"has label '{row.Label}'; a DIA precursor is labelled T, D, C, ET or ED.", nameof(precursorTable));
+
+                PrecursorQuantityKind kind;
+                if (row.QuantityState is { } written)
+                    kind = written;
+                else if (row.PrecursorQuantity is not null)
+                    kind = PrecursorQuantityKind.Value;
+                else if (kindsWritten)
+                    throw new ArgumentException($"Precursor '{row.FullSequence}' at charge {row.PrecursorCharge} in '{row.FileName}' " +
+                        "has a blank quantity and a blank Quantity State in a file that writes states on other rows.", nameof(precursorTable));
+                else
+                {
+                    kind = PrecursorQuantityKind.NotLooked;
+                    notLooked++;
+                }
+
+                precursors.Add(new DiaPrecursorRun(RunName(fileOf, Path.GetFileNameWithoutExtension(row.FileName), row.FileName),
+                    row.FullSequence, row.BaseSequence, row.PrecursorCharge,
+                    (IReadOnlyList<string>?)groupsOf.GetValueOrDefault(row.BaseSequence) ?? Array.Empty<string>(),
+                    row.PrecursorQuantity ?? double.NaN, kind, row.QValuePrecursorRun, row.QValuePrecursorGlobal,
+                    DecoyContaminantTargetLabel.IsDecoy(row.Label), DecoyContaminantTargetLabel.IsEntrapment(row.Label),
+                    DecoyContaminantTargetLabel.IsContaminant(row.Label)));
+            }
+            return (precursors, kindsWritten, notLooked);
+        }
+
+        /// <summary>Every row of DIA-NN's report as a <see cref="DiaPrecursorRun"/>, and the groups they name.</summary>
+        internal static (List<DiaPrecursorRun> Precursors, List<ProteinGroupInfo> ProteinGroups, int NotLookedWithoutKind) DiaNnPrecursors(
+            DiaNnReportFile report, IReadOnlySet<string>? contaminantAccessions)
+        {
+            ArgumentNullException.ThrowIfNull(report);
+            int notLooked = 0;
+            var fileOf = new Dictionary<string, string>(StringComparer.Ordinal);
+            var precursors = new List<DiaPrecursorRun>(report.Results.Count);
+            var groups = new List<ProteinGroupInfo>();
+            foreach (DiaNnPrecursor row in report.Results)
+            {
+                bool noQuantity = row.PrecursorQuantity == 0 || double.IsNaN(row.PrecursorQuantity);
+                if (noQuantity)
+                    notLooked++;
+
+                string group = (row.ProteinGroup ?? "").Replace(';', '|');
+                if (group.Length > 0)
+                    groups.Add(new ProteinGroupInfo(group, row.GlobalProteinGroupQValue, IsDecoy: false,
+                        AllIn(row.ProteinGroup, contaminantAccessions)));
+
+                precursors.Add(new DiaPrecursorRun(RunName(fileOf, row.FileName, row.SpectraFilePath ?? row.FileName),
+                    row.FullSequence, row.BaseSequence, row.PrecursorCharge, group.Length > 0 ? new[] { group } : Array.Empty<string>(),
+                    noQuantity ? double.NaN : row.PrecursorQuantity,
+                    noQuantity ? PrecursorQuantityKind.NotLooked : PrecursorQuantityKind.Value, row.QValue, row.GlobalQValue,
+                    IsDecoy: row.IsDecoy, IsContaminant: AllIn(row.ProteinIds, contaminantAccessions)));
+            }
+            return (precursors, groups.Distinct().ToList(), notLooked);
+        }
+
+        /// <summary>
+        /// The run's name, refusing two files that become one name (QuantProject dia 072, condition 3): <paramref name="file"/>
+        /// is what the source wrote, and each name must come from one file.
+        /// </summary>
+        private static string RunName(Dictionary<string, string> fileOf, string run, string file)
+        {
+            if (fileOf.TryAdd(run, file) || string.Equals(fileOf[run], file, StringComparison.Ordinal))
+                return run;
+            throw new ArgumentException($"Files '{fileOf[run]}' and '{file}' both become run '{run}'; give each run a name of its own.");
+        }
+
+        /// <summary>Whether every <c>;</c>-joined accession is in <paramref name="set"/>; false with no set or no accession.</summary>
+        private static bool AllIn(string? accessions, IReadOnlySet<string>? set) =>
+            set is not null && !string.IsNullOrEmpty(accessions) && Array.TrueForAll(accessions.Split(';'), set.Contains);
+    }
+}
