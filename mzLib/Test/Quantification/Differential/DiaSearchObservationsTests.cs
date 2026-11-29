@@ -8,6 +8,7 @@ using System.Text;
 using MassSpectrometry;
 using NUnit.Framework;
 using Omics.BioPolymer;
+using Omics.BioPolymerGroup;
 using Quantification.Differential;
 using Readers;
 using DiaSearchObservations = FlashLFQ.DiaSearchObservations;
@@ -212,18 +213,39 @@ public class DiaSearchObservationsTests
 
     /// <summary>
     /// R3 (dia 026): 1.1.16 writes no <c>AllDiaProteinGroups.tsv</c> for a search with no protein database, or with no
-    /// decoy protein evidence. A table that is missing or empty is refused, naming why, never read as no groups.
+    /// decoy protein evidence. A table that is missing, or has a header and no rows, is refused, saying which and why,
+    /// never read as no groups.
     /// </summary>
     [Test]
     public void AMissingOrEmptyProteinGroupTableIsRefusedNamingWhy()
     {
         var missing = new ProteinGroupFromTsvFile(Path.Combine(_outputDirectory, "AllDiaProteinGroups.tsv"));
+        string headerOnlyPath = Path.Combine(_outputDirectory, "HeaderOnly_AllDiaProteinGroups.tsv");
+        File.WriteAllText(headerOnlyPath, "Protein Accession\tUnique Peptides\tShared Peptides\tProtein Decoy/Contaminant/Target\tProtein QValue\r\n");
 
-        foreach (var groupTable in new[] { missing, Groups() })
+        foreach (var (groupTable, which) in new[] { (missing, "does not exist"), (new ProteinGroupFromTsvFile(headerOnlyPath), "has no rows") })
         {
             var ex = Assert.Throws<ArgumentException>(() => DiaSearchObservations.FromMetaMorpheus(Precursors(Row()), Runs, groupTable));
-            Assert.That(ex!.Message, Does.Contain("no protein database").And.Contain("decoy protein"));
+            Assert.That(ex!.Message, Does.Contain(which).And.Contain("no protein database").And.Contain("decoy protein"));
         }
+    }
+
+    /// <summary>
+    /// R3: with WriteExcelCompatibleTSVs on, MetaMorpheus writes <see cref="ModificationOccupancyCell.ExcelTruncationText"/>
+    /// in place of a Unique or Shared Peptides cell over 32,000 characters (titin's, likely). That cell lists no sequence,
+    /// so every precursor of the group would silently lose it: it is refused, naming the group and the setting.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AGroupWhosePeptidesMetaMorpheusCutForExcelIsRefused(bool inUniquePeptides)
+    {
+        string cut = ModificationOccupancyCell.ExcelTruncationText;
+        var titin = inUniquePeptides ? Group("Q8WZ42", cut) : Group("Q8WZ42", "TITINK", shared: cut);
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            DiaSearchObservations.FromMetaMorpheus(Precursors(Row()), Runs, Groups(Group("P1", "PEPTIDEK"), titin)));
+
+        Assert.That(ex!.Message, Does.Contain("'Q8WZ42'").And.Contain("WriteExcelCompatibleTSVs").And.Contain(cut));
     }
 
     /// <summary>R4: what each label sets.</summary>
