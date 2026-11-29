@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using MassSpectrometry;
 using Omics.BioPolymer;
+using Omics.BioPolymerGroup;
 using Quantification.Differential;
 using Readers;
 
@@ -25,8 +26,12 @@ namespace FlashLFQ
     /// <c>Precursor.Quantity</c> of 0 or none. Decoy and contaminant rows are counted too.
     /// </param>
     /// <param name="ContaminantsAssessed">
-    /// Whether contaminants could be flagged: MetaMorpheus's table says so on its first line, and for DIA-NN the caller gave
-    /// the contaminant accessions. When false, no precursor or group is a contaminant, and contaminants were not excluded.
+    /// Whether contaminants could be flagged. For MetaMorpheus it is the table's first line, which 1.1.16 writes as
+    /// "assessed" whenever any <c>-d</c> path MetaMorpheus flags as a contaminant (one whose path contains "contaminant" or
+    /// "crap"), a spectral library (<c>.msl</c>) included (dia 026). So it does not show that a contaminant protein database
+    /// was searched: the caller must check that a flagged protein database was given. For DIA-NN it is whether the caller
+    /// gave the contaminant accessions. When false, no precursor or group is a contaminant, and contaminants were not
+    /// excluded.
     /// </param>
     /// <param name="GroupsCarryDecoyFlags">
     /// Whether the protein groups carry the producer's decoy flags. MetaMorpheus's group table does; DIA-NN's report does
@@ -67,7 +72,8 @@ namespace FlashLFQ
     /// <para>
     /// <b>Refusals</b> throw <see cref="ArgumentException"/>: two files that become one run name, a MetaMorpheus label other
     /// than <c>T</c>, <c>D</c>, <c>C</c>, <c>ET</c> or <c>ED</c>, a blank quantity with a blank state in a file that writes states,
-    /// a missing or empty protein-group table, and what <see cref="DiaObservations.Build"/> refuses.
+    /// a missing or empty protein-group table, a group whose peptide list MetaMorpheus cut for Excel, and what
+    /// <see cref="DiaObservations.Build"/> refuses.
     /// </para>
     /// </remarks>
     public static class DiaSearchObservations
@@ -77,6 +83,13 @@ namespace FlashLFQ
         /// <param name="runs">The experimental design's runs, each named as its file without the extension.</param>
         /// <param name="proteinGroupTable">The search's <c>AllDiaProteinGroups.tsv</c>.</param>
         /// <param name="qValueThreshold">The run and global q-value at or below which a precursor's run enters.</param>
+        /// <remarks>
+        /// Matching by base sequence is coarser than MetaMorpheus's protein inference. 1.1.16 infers groups with a peptide's
+        /// modified forms counted as one peptide, so its group table lists base sequences. A modified precursor therefore
+        /// joins every group that lists its base sequence, including a group holding only another form of it (the unmodified
+        /// one, or another site of a modification from an XML database). The exact groups need the precursor table to carry
+        /// each precursor's groups itself: a change to MetaMorpheus's writer and to the table's schema, not to this mapping.
+        /// </remarks>
         /// <exception cref="ArgumentException">See the remarks on the class.</exception>
         public static DiaSearchTable FromMetaMorpheus(DiaPrecursorFile precursorTable, IEnumerable<ObservationRun> runs,
             ProteinGroupFromTsvFile proteinGroupTable, double qValueThreshold = DiaObservations.DefaultQValueThreshold)
@@ -111,15 +124,27 @@ namespace FlashLFQ
             ArgumentNullException.ThrowIfNull(precursorTable);
             ArgumentNullException.ThrowIfNull(proteinGroupTable);
             if (proteinGroupTable.Results.Count == 0)
-                throw new ArgumentException($"The protein-group table '{proteinGroupTable.FilePath}' is missing or has no groups. " +
-                    "MetaMorpheus 1.1.16 writes no AllDiaProteinGroups.tsv for a search with no protein database, or with no " +
-                    "decoy protein evidence, and a DIA precursor's groups come only from that table.", nameof(proteinGroupTable));
+                throw new ArgumentException($"The protein-group table '{proteinGroupTable.FilePath}' " +
+                    (File.Exists(proteinGroupTable.FilePath) ? "has no rows" : "does not exist") + ". MetaMorpheus 1.1.16 " +
+                    "writes no AllDiaProteinGroups.tsv for a search with no protein database, or with no decoy protein " +
+                    "evidence, and a DIA precursor's groups come only from that table.", nameof(proteinGroupTable));
 
             var groupsOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             foreach (ProteinGroupFromTsv group in proteinGroupTable.Results)
+            {
+                // MetaMorpheus's CheckLengthOfOutput: with WriteExcelCompatibleTSVs on, a cell over 32,000 characters is this
+                // text, which lists no sequence, so every precursor of the group would silently lose it.
+                if (group.UniqueSequences == ModificationOccupancyCell.ExcelTruncationText
+                    || group.SharedSequences == ModificationOccupancyCell.ExcelTruncationText)
+                    throw new ArgumentException($"Protein group '{group.ProteinGroupName}' lists its peptides as " +
+                        $"'{ModificationOccupancyCell.ExcelTruncationText}', which MetaMorpheus writes in place of a cell over " +
+                        "32,000 characters when WriteExcelCompatibleTSVs is on, so its precursors cannot be given their groups. " +
+                        "Search again with WriteExcelCompatibleTSVs off.", nameof(proteinGroupTable));
+
                 foreach (string sequence in $"{group.UniqueSequences}|{group.SharedSequences}".Split('|', StringSplitOptions.RemoveEmptyEntries))
                     if (groupsOf.TryGetValue(sequence, out var names)) names.Add(group.ProteinGroupName);
                     else groupsOf[sequence] = new List<string> { group.ProteinGroupName };
+            }
 
             List<DiaPrecursorFromTsv> rows = precursorTable.Results;
             bool kindsWritten = rows.Exists(r => r.QuantityState is not null);
