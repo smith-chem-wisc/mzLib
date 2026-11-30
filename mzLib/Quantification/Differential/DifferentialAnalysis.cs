@@ -89,6 +89,11 @@ public static class DifferentialDecisionRules
     public const string FitOutcome = "fit_outcome";
     /// <summary>Robust reweighting fell back to one round (ruling 8).</summary>
     public const string RobustFellBack = "robust_fell_back";
+    /// <summary>
+    /// Robust reweighting asked for but not applied: the fit has 4 or fewer within-level residual df (ruling 8; QuantProject
+    /// ROBUSTSTAB, ruled 2026-11-30).
+    /// </summary>
+    public const string RobustNotApplied = "robust_not_applied";
     /// <summary>Fewer than 3 features fitted in a moderation: no prior (ruling 5).</summary>
     public const string NoPrior = "no_prior";
     /// <summary>
@@ -123,6 +128,7 @@ public static class DifferentialDecisionRules
         (SinglePeptide, 6, "a protein with one usable peptide: tested with the moderated t-test"),
         (FitOutcome, 2, "a fit that gave no usable result: not converged, or too little data for its variance"),
         (RobustFellBack, 8, "robust reweighting that did not settle: the protein fitted on its first round's weights"),
+        (RobustNotApplied, 8, "a protein with 4 or fewer residual df within its samples: too few for a robust scale, fitted without reweighting"),
         (NoPrior, 5, "fewer than 3 proteins fitted in one moderation: no variance prior, each keeps its own variance and df"),
         (MeansOverSeenLevels, 18, "model means the protein's values cannot give at the stratum's proportions: averaged over the samples in the batches and levels it was measured in, the effect unchanged"),
         (MeansNotEstimable, 3, "model means the protein's values cannot give even over the batches and levels it was measured in: left empty, the effect reported"),
@@ -153,7 +159,7 @@ public static class DifferentialConstants
     /// <summary>The definition every abundance row follows.</summary>
     public const string DefinitionId = "QuantProject:DEF-DIFF-ABUNDANCE v1";
     /// <summary>The framework's version string.</summary>
-    public const string MethodVersion = "diff-1.0";
+    public const string MethodVersion = "diff-1.1";
     /// <summary>
     /// The input role the runner gives the table it analyses (<c>DEF-DIFF-META</c> <c>inputs</c>): no file name, and the
     /// sha256 of the table's canonical text (ruling 10). It is always the first input.
@@ -183,7 +189,8 @@ public static class DifferentialConstants
     /// <summary>The t-test's df.</summary>
     public const string DfResidual = "moderated_residual";
     /// <summary>The robust rule (DATA-DEFINITIONS v3.21).</summary>
-    public const string RobustRule = "huber 1.345, MAD about 0, to convergence (100 rounds), else one round";
+    public const string RobustRule = "huber 1.345, MAD about 0, until no weight changes by more than 1e-8 (1,000 rounds), " +
+        "else one round; not applied at 4 or fewer residual df within samples";
     /// <summary>The adjustment.</summary>
     public const string Adjustment = "benjamini_hochberg";
     /// <summary>Support rule: no usable unique peptide.</summary>
@@ -423,7 +430,7 @@ public static class DifferentialAnalysis
         {
             var s = _request.Settings;
             return string.Create(CultureInfo.InvariantCulture,
-                $"method {s.Method}; robust weighting {(s.Robust ? "on (moderated_t rows are not reweighted)" : "off")}; " +
+                $"method {s.Method}; robust weighting {(s.Robust ? "on (moderated_t rows, and fits with 4 or fewer residual df within samples, are not reweighted)" : "off")}; " +
                 $"normalization {s.Normalization}, reference-set floor {s.NormalizationFloor}; at least {s.MinimumSamplesPerSide} " +
                 $"samples with a value per side; interval level {s.CiLevel}; batch {(spec.FitBatch ? "fitted" : "not fitted")}" +
                 $"{(_isobaric ? " (each ion's plex run is a fixed effect)" : "")}; random terms: only those each protein's values can estimate");
@@ -814,11 +821,19 @@ public static class DifferentialAnalysis
                     var full = FullStructure(members[i].Values!);
                     if (fit.Structure[i] is { } kept && kept != full)
                         Decide(DifferentialDecisionRules.RandomTermsDropped, design.Stratum, members[i].Group, null,
-                            $"{RandomTerms(full)} cannot all be estimated from its {fit.Observed[i]} value(s) (lme4's checks: a term " +
-                            "needs at least 2 levels and fewer levels than values)",
+                            fit.TermLeftOutAtWithinLevelDf[i] is int left
+                                ? $"{RandomTerms(full)} cannot all be estimated from its {fit.Observed[i]} value(s): the sample and " +
+                                  $"residual variances cannot be separated (residual df within samples {left.ToString(CultureInfo.InvariantCulture)}, at most 0)"
+                                : $"{RandomTerms(full)} cannot all be estimated from its {fit.Observed[i]} value(s) (lme4's checks: a term " +
+                                  "needs at least 2 levels and fewer levels than values)",
                             kept == RandomStructure.None
                                 ? "fitted with no random term: the fixed part by least squares, residual df"
                                 : $"fitted with {RandomTerms(kept)} only");
+                    if (fit.RobustApplied[i] == false)
+                        Decide(DifferentialDecisionRules.RobustNotApplied, design.Stratum, members[i].Group, null,
+                            $"{fit.WithinLevelDf[i]?.ToString(CultureInfo.InvariantCulture)} residual df within samples, at most " +
+                            $"{(NestedMixedModel.RobustMinimumWithinLevelDf - 1).ToString(CultureInfo.InvariantCulture)}: too few to estimate a robust scale",
+                            "fitted without reweighting (every weight 1); robust = false");
                     if (fit.RobustFellBack[i] == true)
                         Decide(DifferentialDecisionRules.RobustFellBack, design.Stratum, members[i].Group, null,
                             $"robust reweighting did not settle within {fit.RobustIterations[i]} round(s)",
@@ -1092,7 +1107,8 @@ public static class DifferentialAnalysis
                     ModelUsed = values is null || values.NuisanceLevels.Count == 0 ? null
                         : single ? DifferentialConstants.ModeratedT
                         : plan.Reduced ? DifferentialConstants.MixedModelReduced : DifferentialConstants.MixedModel,
-                    Robust = values is null || values.NuisanceLevels.Count == 0 ? null : !single && _request.Settings.Robust,
+                    Robust = values is null || values.NuisanceLevels.Count == 0 ? null
+                        : !single && _request.Settings.Robust && plan.MixedFit?.RobustApplied[f] != false,
                     RobustFellBack = fitted && !single && _request.Settings.Robust ? plan.MixedFit!.RobustFellBack[f] : null,
                     Normalization = normalization,
                     CovariatesFitted = fitted ? CovariatesFitted(design, plan, c, single) : null,

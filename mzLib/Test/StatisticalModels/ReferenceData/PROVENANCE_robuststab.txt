@@ -1,0 +1,21 @@
+robuststab_<feature>.tsv: nine protein-level problems of mzLib's differential runner, written as DifferentialAnalysis built
+them (DifferentialAnalysis.Problem) by a scratch dump of smith master 2e8c583d8 (mzLib 1.0.601) during QuantProject
+ROBUSTSTAB's investigation (2026-11-29/30). They are the runner's normalized log2 values of public PRIDE deposits, the
+comparisons QuantProject's DIFFSLOW and ROBUSTSTAB measure:
+
+  Q9HAD4  PXD005123 null00        flat REML criterion (w 0)
+  Q9BSJ6  PXD005123 real00_01     flat REML criterion (w 0)
+  Q92544  PXD005123 real00_01     flat REML criterion (w -1)
+  Q8BPE4  PXD025240 null00        flat REML criterion (w 0)
+  Q6L8Q7  PXD005123 null00        robust scale (MAD) collapse (w 0)
+  Q9H0H0  PXD005123 real00_01     robust scale (MAD) collapse (w 0)
+  Q6P566  PXD025240 null00        robust scale (MAD) collapse (w 0)
+  Q15323  PXD035689 (TMT)         slow reweighting: msqrob2's pwrss rule stops ~64 rounds short of the fixed point
+  P50990  PXD060120 (TMT)         knife-edge: msqrob2's pwrss rule stops at round 7 in one row order, later in another
+
+w: the within-level residual df of the single random term (NestedMixedModelFit.WithinLevelDf), n - p - q + b.
+On master, fitting each problem in its own row order and reversed moved a design coefficient by up to 0.41 and turned
+three robust fits from settled to fallen back (QuantProject results/robuststab/README.md, replay/).
+
+Columns: response; c0..c{k-1} the common (design) columns; level, the peptide (-1 the reference peptide, else the index
+of its nuisance column); sample; individual (blank when the design has none).
