@@ -23,7 +23,8 @@ namespace FlashLFQ
     /// <param name="NotLookedWithoutKind">
     /// The rows with no quantity read as <see cref="PrecursorQuantityKind.NotLooked"/> because the source wrote no kind:
     /// in MetaMorpheus's table a blank quantity with a blank <c>Quantity State</c>, in DIA-NN's report a
-    /// <c>Precursor.Quantity</c> of 0 or none. Decoy and contaminant rows are counted too.
+    /// <c>Precursor.Quantity</c> of 0 or none. Only target rows are counted, the rows that can enter the statistics: a decoy,
+    /// entrapment or contaminant row is read the same way but not counted (QuantProject 191).
     /// </param>
     /// <param name="ContaminantsAssessed">
     /// Whether contaminants could be flagged. For MetaMorpheus it is the table's first line, which 1.1.16 writes as
@@ -67,7 +68,9 @@ namespace FlashLFQ
     /// decoy or contaminant flag: no group or precursor is a decoy (the reader skips DIA-NN's decoy rows, and a decoy flag
     /// the reader sets is passed on for <c>Build</c> to drop), and a group or precursor is a contaminant only when the caller
     /// gives the contaminant accessions and every accession it names (<c>Protein.Group</c>, or the precursor's
-    /// <c>Protein.Ids</c>) is one of them.
+    /// <c>Protein.Ids</c>) is one of them. Two files that become one run are refused only where the report names each
+    /// row's file: a 2.x parquet report writes only <c>Run</c>, so there it cannot be seen. Within one DIA-NN analysis the
+    /// run names are DIA-NN's own and unique, and a design run with no rows is still caught by <c>Build</c>.
     /// </para>
     /// <para>
     /// <b>Refusals</b> throw <see cref="ArgumentException"/>: two files that become one run name, a MetaMorpheus label other
@@ -133,9 +136,10 @@ namespace FlashLFQ
             foreach (ProteinGroupFromTsv group in proteinGroupTable.Results)
             {
                 // MetaMorpheus's CheckLengthOfOutput: with WriteExcelCompatibleTSVs on, a cell over 32,000 characters is this
-                // text, which lists no sequence, so every precursor of the group would silently lose it.
-                if (group.UniqueSequences == ModificationOccupancyCell.ExcelTruncationText
-                    || group.SharedSequences == ModificationOccupancyCell.ExcelTruncationText)
+                // text, which lists no sequence, so every precursor of the group would silently lose it. Compared after
+                // trimming, as DecoyContaminantTargetLabel compares it.
+                if (group.UniqueSequences?.Trim() == ModificationOccupancyCell.ExcelTruncationText
+                    || group.SharedSequences?.Trim() == ModificationOccupancyCell.ExcelTruncationText)
                     throw new ArgumentException($"Protein group '{group.ProteinGroupName}' lists its peptides as " +
                         $"'{ModificationOccupancyCell.ExcelTruncationText}', which MetaMorpheus writes in place of a cell over " +
                         "32,000 characters when WriteExcelCompatibleTSVs is on, so its precursors cannot be given their groups. " +
@@ -158,6 +162,8 @@ namespace FlashLFQ
                     throw new ArgumentException($"Precursor '{row.FullSequence}' at charge {row.PrecursorCharge} in '{row.FileName}' " +
                         $"has label '{row.Label}'; a DIA precursor is labelled T, D, C, ET or ED.", nameof(precursorTable));
 
+                bool decoy = DecoyContaminantTargetLabel.IsDecoy(row.Label), entrapment = DecoyContaminantTargetLabel.IsEntrapment(row.Label),
+                    contaminant = DecoyContaminantTargetLabel.IsContaminant(row.Label);
                 PrecursorQuantityKind kind;
                 if (row.QuantityState is { } written)
                     kind = written;
@@ -169,15 +175,15 @@ namespace FlashLFQ
                 else
                 {
                     kind = PrecursorQuantityKind.NotLooked;
-                    notLooked++;
+                    if (!decoy && !entrapment && !contaminant)
+                        notLooked++;
                 }
 
                 precursors.Add(new DiaPrecursorRun(RunName(fileOf, Path.GetFileNameWithoutExtension(row.FileName), row.FileName),
                     row.FullSequence, row.BaseSequence, row.PrecursorCharge,
                     (IReadOnlyList<string>?)groupsOf.GetValueOrDefault(row.BaseSequence) ?? Array.Empty<string>(),
                     row.PrecursorQuantity ?? double.NaN, kind, row.QValuePrecursorRun, row.QValuePrecursorGlobal,
-                    DecoyContaminantTargetLabel.IsDecoy(row.Label), DecoyContaminantTargetLabel.IsEntrapment(row.Label),
-                    DecoyContaminantTargetLabel.IsContaminant(row.Label)));
+                    decoy, entrapment, contaminant));
             }
             return (precursors, kindsWritten, notLooked);
         }
@@ -194,7 +200,10 @@ namespace FlashLFQ
             foreach (DiaNnPrecursor row in report.Results)
             {
                 bool noQuantity = row.PrecursorQuantity == 0 || double.IsNaN(row.PrecursorQuantity);
-                if (noQuantity)
+                bool contaminant = AllIn(row.ProteinIds, contaminantAccessions);
+                // Target rows only (QuantProject 191). No DIA-NN reader gives a decoy row today (DiaNnPrecursor.IsDecoy is
+                // false), so only contaminants are left out; a reader that maps DIA-NN's Decoy column must leave those out too.
+                if (noQuantity && !contaminant)
                     notLooked++;
 
                 string group = (row.ProteinGroup ?? "").Replace(';', '|');
@@ -206,7 +215,7 @@ namespace FlashLFQ
                     row.FullSequence, row.BaseSequence, row.PrecursorCharge, group.Length > 0 ? new[] { group } : Array.Empty<string>(),
                     noQuantity ? double.NaN : row.PrecursorQuantity,
                     noQuantity ? PrecursorQuantityKind.NotLooked : PrecursorQuantityKind.Value, row.QValue, row.GlobalQValue,
-                    IsDecoy: row.IsDecoy, IsContaminant: AllIn(row.ProteinIds, contaminantAccessions)));
+                    IsDecoy: row.IsDecoy, IsContaminant: contaminant));
             }
             return (precursors, groups.Distinct().ToList(), notLooked);
         }
