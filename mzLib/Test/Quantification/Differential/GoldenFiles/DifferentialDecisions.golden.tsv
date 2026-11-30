@@ -1,5 +1,5 @@
 analysis_id	scope	ruling	rule	stratum	quant_basis	feature_id	contrast_id	facts	effect
-8ef3c515f9860e80	analysis	M5b-14	settings					method moderated; robust weighting on (moderated_t rows are not reweighted); normalization none, reference-set floor 100; at least 2 samples with a value per side; interval level 0.95; batch fitted; random terms: only those each protein's values can estimate	applied to every stratum
+8ef3c515f9860e80	analysis	M5b-14	settings					method moderated; robust weighting on (moderated_t rows, and fits with 4 or fewer residual df within samples, are not reweighted); normalization none, reference-set floor 100; at least 2 samples with a value per side; interval level 0.95; batch fitted; random terms: only those each protein's values can estimate	applied to every stratum
 8ef3c515f9860e80	stratum	M5b-12	row_set	all	msms_only			above_1pct_q 1; decoy 1	left out of the row set: no rows
 8ef3c515f9860e80	stratum	M5b-5	no_prior	all	msms_only			2 feature(s) fitted (moderated_t)	no variance prior: each keeps its own variance and df
 8ef3c515f9860e80	feature	M5b-1	reduced_design	all	msms_only	P2		kept 2 of 3 design columns and 2 of 2 nuisance columns	fitted on the columns its observations estimate

@@ -732,12 +732,6 @@ namespace StatisticalModels
             /// </summary>
             internal const int MaxRobustIterations = 1000;
 
-            /// <summary>
-            /// A Newton step of <see cref="Polish"/> is taken only when it lowers the criterion by more than this, relative:
-            /// on a flat criterion, rounding alone must not walk θ away (QuantProject ROBUSTSTAB).
-            /// </summary>
-            private const double PolishImprovement = 1e-10;
-
             private readonly NestedMixedModelProblem _problem;
             private readonly int _common;
             private readonly bool _robust;
@@ -1267,7 +1261,7 @@ namespace StatisticalModels
                         var trial = (double[])current.Clone();
                         for (int i = 0; i < free.Length; i++) trial[free[i]] = Math.Max(0, current[free[i]] - s * step[i]);
                         double ft = Criterion(trial);
-                        if (ft < fc - PolishImprovement * Math.Abs(fc)) { current = trial; improved = true; fc = ft; break; }
+                        if (ft < fc) { current = trial; improved = fc - ft > 1e-15 * Math.Abs(fc); fc = ft; break; }
                     }
                     if (!improved || step.AbsoluteMaximum() < 1e-12) break;
                 }

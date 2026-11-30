@@ -15,7 +15,9 @@ namespace Test.StatisticalModels;
 /// 0.41 in a design coefficient, or fell back in one row order and settled in the other, when the rows were reversed.
 /// Three rules make them agree: reweighting settles on the weights, not the penalised residual sum of squares; a single
 /// random term with no residual df within its levels is left out (with only estimable terms); and a fit with 4 or fewer
-/// such df is not reweighted. The expected w of each problem is counted by hand from its fixture.
+/// such df is not reweighted. A boundary tie of 1e-8 keeps a flat criterion on its boundary when every term is kept. The
+/// expected w of each problem is counted by hand from its fixture, and each fit is compared with R's under the same rules
+/// (<c>make_robuststab_fixtures.R</c>).
 /// </summary>
 [TestFixture]
 [ExcludeFromCodeCoverage]
@@ -98,6 +100,56 @@ public class RobustStabilityTests
         Assert.That(b.SampleVariance[0], Is.EqualTo(a.SampleVariance[0]).Within(Order * Math.Max(1, a.ResidualVariance[0])),
             feature + " sample variance");
     }
+
+    [TestCase("Q9HAD4")]
+    [TestCase("Q9BSJ6")]
+    [TestCase("Q92544")]
+    [TestCase("Q8BPE4")]
+    [TestCase("Q6L8Q7")]
+    [TestCase("Q9H0H0")]
+    [TestCase("Q6P566")]
+    [TestCase("Q15323")]
+    [TestCase("P50990")]
+    public void TheRunnersFitEqualsR(string feature)
+    {
+        // make_robuststab_fixtures.R fits each problem under the same rules, written from QuantProject's plan: lm when no
+        // random term is left (as mzLib's least squares), lme4 otherwise, msqrob2's weights until they settle within 1e-8.
+        var expected = LmmData.Rows("robuststab_r_results.tsv").Single(r => r["feature"] == feature);
+        var weights = LmmData.Rows("robuststab_r_weights.tsv").Where(r => r["feature"] == feature)
+            .ToDictionary(r => int.Parse(r["row"], Inv), r => LmmData.Parse(r["weight"]));
+        var (problem, common) = Load(feature, reverse: false);
+        var fit = NestedMixedModel.Fit(new[] { problem }, Enumerable.Range(0, common).Select(j => "c" + j).ToList(), maxThreads: 1,
+            robust: true, estimableRandomTermsOnly: true);
+
+        Assert.That(fit.Status[0], Is.EqualTo(FeatureFitStatus.Fitted));
+        Assert.That(fit.Structure[0].ToString(), Is.EqualTo(expected["structure"]));
+        Assert.That(fit.TermLeftOutAtWithinLevelDf[0], Is.EqualTo(Count(expected["term_left_out_at"])), "term left out at w");
+        Assert.That(fit.WithinLevelDf[0], Is.EqualTo(Count(expected["within_df"])), "within-level df");
+        bool reweighted = bool.Parse(expected["reweighted"]);
+        Assert.That(fit.RobustApplied[0], Is.EqualTo(reweighted), "reweighted");
+        if (reweighted)
+        {
+            Assert.That(fit.RobustConverged[0], Is.EqualTo(bool.Parse(expected["converged"])), "settled");
+            Assert.That(fit.RobustFellBack[0], Is.EqualTo(bool.Parse(expected["fell_back"])), "fell back");
+            // Rounds are not compared one for one: R's and this fit's weights agree to about 1e-7, so each crosses the 1e-8
+            // test at its own round (P50990: 34 in R, 36 here), as in ReferenceComparisonRobustLmmTests.
+            Assert.That(fit.RobustIterations[0], Is.GreaterThanOrEqualTo(2), "rounds");
+        }
+        // Least squares: the two agree to rounding. A mixed fit: to the optimisers' precision, as the robust R references.
+        double tolerance = fit.Structure[0] == RandomStructure.None ? 1e-9 : 1e-5;
+        var w = fit.Weights(0)!;
+        for (int i = 0; i < w.Count; i++)
+            Assert.That(w[i], Is.EqualTo(weights[i]).Within(tolerance), $"weight {i}");
+        for (int j = 0; j < common; j++)
+        {
+            double r = LmmData.Parse(expected["c" + j]);
+            Assert.That(Math.Abs(fit.Coefficient(0, j) - r), Is.LessThanOrEqualTo(tolerance * Math.Max(1, Math.Abs(r))), $"c{j}");
+        }
+        double s2 = LmmData.Parse(expected["sigma2"]);
+        Assert.That(Math.Abs(fit.ResidualVariance[0] - s2), Is.LessThanOrEqualTo(tolerance * Math.Max(1, s2)), "sigma2");
+    }
+
+    private static int? Count(string text) => text == "NA" ? null : int.Parse(text, Inv);
 
     private static void AssertSameFit(NestedMixedModelFit a, NestedMixedModelFit b, int common, string feature)
     {

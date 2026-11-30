@@ -699,7 +699,7 @@ public class SetTestModelTests
     {
         // GR-22 amended 2026-11-03 (was: not_run, not_converged). Two peptides per member and nearly no noise between them:
         // (1|sample:member) can take one peptide's values exactly, so reweighting drives the other peptide's weights toward
-        // 0 and never settles; R's loop on the same 22 values cycles for its 100 rounds. The set falls back to msqrob2's one
+        // 0 and never settles; R's loop on the same 22 values cycles for its 1,000 rounds. The set falls back to msqrob2's one
         // round, is fitted and tested on it, and says so. R's one-round fit, with those weights in the lmer call
         // (make_settest_model_fixtures.R, "incomplete"), matches.
         var r = Tsv("settest_model_incomplete_robust_result.tsv").Single();

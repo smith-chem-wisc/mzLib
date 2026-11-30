@@ -1,8 +1,9 @@
-generated_utc 2026-11-03 17:15:57 UTC
+generated_utc 2026-11-30 16:29:50 UTC
 R R version 4.6.1 (2026-06-24 ucrt)
 lme4 2.0.6; lmerTest 3.2.1; limma 3.68.5; MASS 7.3.65; msqrob2 1.20.0
 seed 20261009
 script make_robust_lmm_fixtures.R
-robust loop = msqrob2 1.20.0 .robust_fitting rules (psi.huber k = 1.345 on resid / mad(res, 0); pwrss tol 1e-6), cap 100, each round refitted from scratch with weights in the call; then lmerTest + squeezeVar(legacy) as GR-21
-not settled within the cap (rlmm_fallback_*, rlmm_set_*) = one round, as msqrob2's default maxitRob = 1 (GR-22 as amended 2026-11-03): weights from the unweighted fit's residuals, identical to msqrob2:::.robust_fitting(maxitRob = 1)'s, then a fresh weighted fit with those weights in the call
-one-round fallbacks: 17, each checked against msqrob2:::.robust_fitting; largest weight difference 0; msqrob2's warm-started refit vs the fresh fit, largest fixef difference 1.11e-09
+robust loop = msqrob2 1.20.0's weights (psi.huber k = 1.345 on resid / mad(res, 0)) with QuantProject ROBUSTSTAB's rule (ruled 2026-11-30): stop when no weight changes by more than 1e-8 between rounds, cap 1,000, each round refitted from scratch with weights in the call; then lmerTest + squeezeVar(legacy) as GR-21
+one random term with 4 or fewer residual df within its levels (w = n - p - q + b; rlmm_not_reweighted_*, two proteins of rlmm_fallback_*) = not reweighted, the plain REML fit
+not settled within the cap (some of rlmm_fallback_*, rlmm_set_*) = one round, as msqrob2's default maxitRob = 1 (GR-22 as amended 2026-11-03): weights from the unweighted fit's residuals, identical to msqrob2:::.robust_fitting(maxitRob = 1)'s, then a fresh weighted fit with those weights in the call
+one-round fallbacks: 3, each checked against msqrob2:::.robust_fitting; largest weight difference 0; msqrob2's warm-started refit vs the fresh fit, largest fixef difference 1.67e-09

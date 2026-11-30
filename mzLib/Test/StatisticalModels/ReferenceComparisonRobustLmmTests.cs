@@ -10,21 +10,26 @@ namespace Test.StatisticalModels;
 
 /// <summary>
 /// <see cref="NestedMixedModel"/>'s robust option against frozen reference values from
-/// <c>ReferenceData/make_robust_lmm_fixtures.R</c>: msqrob2 1.20.0's own reweighting loop (<c>.robust_fitting</c>:
-/// <c>psi.huber</c> on <c>resid</c> scaled by <c>mad(res, 0)</c>, <c>refit</c>, stop at a 1e-6 relative change in pwrss),
-/// run to convergence (QuantProject GR-22), then lmerTest's Satterthwaite df and GR-21's moderation on the final weighted
-/// fit. Two scenarios of 30 proteins with about 6% outlying values. Reweighting that never settles falls back to msqrob2's
-/// default of one round (GR-22 amended 2026-11-03): the "fallback" scenario (2-peptide proteins on 4 samples, some never
-/// settling) and the "set" fixture (one SETTEST1 set model) hold R's one-round fits, whose weights the script checks
-/// against <c>msqrob2:::.robust_fitting(maxitRob = 1)</c>. R is never run by these tests.
+/// <c>ReferenceData/make_robust_lmm_fixtures.R</c>: msqrob2 1.20.0's weights (<c>.robust_fitting</c>: <c>psi.huber</c> on
+/// <c>resid</c> scaled by <c>mad(res, 0)</c>), refitted until no weight changes by more than 1e-8 between rounds
+/// (QuantProject GR-22 and ROBUSTSTAB; msqrob2 stops on a 1e-6 relative change in pwrss), then lmerTest's Satterthwaite df
+/// and GR-21's moderation on the final weighted fit. Two scenarios of 30 proteins with about 6% outlying values. A fit with
+/// one random term and 4 or fewer residual df within its levels is not reweighted (ROBUSTSTAB): the "not_reweighted"
+/// scenario (2-peptide proteins on 4 samples, w 1 to 3) holds R's plain fits. Reweighting that never settles falls back to
+/// msqrob2's default of one round (GR-22 amended 2026-11-03): the "fallback" scenario (3-peptide proteins on 4 samples, w
+/// 4 to 6, some never settling) and the "set" fixture (one SETTEST1 set model) hold R's one-round fits, whose weights the
+/// script checks against <c>msqrob2:::.robust_fitting(maxitRob = 1)</c>. R is never run by these tests.
 /// </summary>
 [TestFixture]
 [ExcludeFromCodeCoverage]
 public class ReferenceComparisonRobustLmmTests
 {
     /// <summary>
-    /// Weights, estimates and σ². Each round refits from scratch and the loop stops on a 1e-6 relative change in pwrss, so
-    /// the final weights agree to the precision that rule leaves, not to the optimizer's.
+    /// Weights, estimates and σ². Each round refits from scratch and the loop stops when no weight changes by more than
+    /// 1e-8, so the final weights agree to the optimizers' precision (about 1e-7 on these fixtures). That is also why the
+    /// number of rounds is not compared: near the end each round's largest weight change is about as small as the two
+    /// optimizers' disagreement, so R and this fit cross 1e-8 some rounds apart (0 to 4 on 59 of the 60 settling proteins,
+    /// 15 on sample_only p016) while their weights agree to 1.1e-7. Under msqrob2's pwrss rule the counts were within one.
     /// </summary>
     private const double Fit = 1e-5;
 
@@ -37,8 +42,10 @@ public class ReferenceComparisonRobustLmmTests
     /// </summary>
     private const double OneRound = 1e-6;
 
+
     [TestCase("nested")]
     [TestCase("sample_only")]
+    [TestCase("not_reweighted")]
     [TestCase("fallback")]
     public void RobustFitAndModerationEqualReference(string scenario)
     {
@@ -51,19 +58,37 @@ public class ReferenceComparisonRobustLmmTests
             .ToDictionary(r => (r["protein"], r["peptide"], r["sample"]), r => LmmData.Parse(r["weight"]));
 
         int downWeighted = 0, fellBack = 0;
+        var notReweightedAt = new List<int>();
+        var reweightedAt = new List<int>();
         foreach (var protein in expected.GroupBy(r => r["protein"]))
         {
             int f = data.Proteins.IndexOf(protein.Key);
             var first = protein.First();
             string at = $"{scenario} {protein.Key}";
-            // R's loop either settles or reaches its 100 rounds and falls back to one round; both are ordinary fits.
-            bool settled = bool.Parse(first["converged"]);
             Assert.That(fit.Status[f], Is.EqualTo(FeatureFitStatus.Fitted), at);
-            Assert.That(fit.RobustConverged[f], Is.EqualTo(settled), at + " converged");
-            Assert.That(fit.RobustFellBack[f], Is.EqualTo(!settled), at + " fell back to one round");
-            if (!settled) fellBack++;
-            Assert.That(Math.Abs(fit.RobustIterations[f] - int.Parse(first["iterations"])), Is.LessThanOrEqualTo(1),
-                at + " iterations (the stopping rule can fall either side of 1e-6 by one round)");
+            // R counts w from the scenario's design (NA with two random terms, where every fit is reweighted).
+            int? withinDf = first["within_df"] == "NA" ? null : int.Parse(first["within_df"]);
+            Assert.That(fit.WithinLevelDf[f], Is.EqualTo(withinDf), at + " within-level df");
+            bool reweighted = bool.Parse(first["reweighted"]);
+            Assert.That(fit.RobustApplied[f], Is.EqualTo(reweighted), at + " reweighted");
+            if (withinDf is int wdf) (reweighted ? reweightedAt : notReweightedAt).Add(wdf);
+            if (reweighted)
+            {
+                // R's loop either settles or reaches its 1,000 rounds and falls back to one round; both are ordinary fits.
+                bool settled = bool.Parse(first["converged"]);
+                Assert.That(fit.RobustConverged[f], Is.EqualTo(settled), at + " converged");
+                Assert.That(fit.RobustFellBack[f], Is.EqualTo(!settled), at + " fell back to one round");
+                if (!settled) fellBack++;
+                // Rounds are not compared one for one (see Fit): a settled fit needs at least two, and one that never
+                // settles ran to the round limit or to a round that could not be formed.
+                Assert.That(fit.RobustIterations[f], settled ? Is.GreaterThanOrEqualTo(2) : Is.LessThanOrEqualTo(1000), at + " rounds");
+            }
+            else
+            {
+                Assert.That(fit.RobustConverged[f], Is.Null, at + " not reweighted: no convergence to report");
+                Assert.That(fit.RobustFellBack[f], Is.Null, at + " not reweighted: nothing to fall back from");
+                Assert.That(fit.RobustIterations[f], Is.Zero, at);
+            }
             var w = fit.Weights(f)!;
             for (int i = 0; i < data.Keys[f].Count; i++)
             {
@@ -100,10 +125,46 @@ public class ReferenceComparisonRobustLmmTests
                 Close(r.ConfidenceHigh[f], row["ci_high"], Df, where + " CI high");
             }
         }
-        Assert.That(downWeighted, Is.GreaterThan(scenario == "fallback" ? 5 : 20),
-            "the fixture's outliers are down-weighted, so the test exercises reweighting");
+        if (scenario == "not_reweighted")
+        {
+            Assert.That(downWeighted, Is.Zero, "no protein of this scenario is reweighted");
+            Assert.That(notReweightedAt, Has.Count.EqualTo(10).And.All.LessThanOrEqualTo(4), "w 1 to 3, none reweighted");
+        }
+        else
+            Assert.That(downWeighted, Is.GreaterThan(scenario == "fallback" ? 5 : 20),
+                "the fixture's outliers are down-weighted, so the test exercises reweighting");
         Assert.That(fellBack, scenario == "fallback" ? Is.GreaterThanOrEqualTo(2) : Is.Zero,
             "the fallback scenario holds proteins that never settle; the others settle");
+        if (scenario == "fallback")
+        {
+            // The threshold's two sides, as R draws them: w = 4 is not reweighted, w = 5 is.
+            Assert.That(notReweightedAt, Has.Count.EqualTo(2).And.All.EqualTo(4));
+            Assert.That(reweightedAt, Has.Some.EqualTo(5).And.All.GreaterThanOrEqualTo(5));
+        }
+    }
+
+    [Test]
+    public void WithEstimableTermsOnly_ASampleTermWithOneOrMoreWithinSampleDfIsKept()
+    {
+        // ROBUSTSTAB's rule leaves a single random term out only at w <= 0. The not_reweighted proteins have w 1 to 3 (R's
+        // count; three of them at 1), so with only estimable terms each keeps its sample term and fits exactly as with
+        // every term.
+        var data = LmmData.Read("not_reweighted", "rlmm");
+        var expected = LmmData.Rows("rlmm_not_reweighted_results.tsv").GroupBy(r => r["protein"])
+            .ToDictionary(g => g.Key, g => int.Parse(g.First()["within_df"]));
+        var estimable = NestedMixedModel.Fit(data.Problems, data.CommonNames, robust: true, estimableRandomTermsOnly: true);
+        var every = NestedMixedModel.Fit(data.Problems, data.CommonNames, robust: true);
+        Assert.That(expected.Values.Count(w => w == 1), Is.EqualTo(3));
+        for (int f = 0; f < data.Problems.Count; f++)
+        {
+            string at = data.Proteins[f];
+            Assert.That(estimable.Structure[f], Is.EqualTo(RandomStructure.Sample), at);
+            Assert.That(estimable.TermLeftOutAtWithinLevelDf[f], Is.Null, at);
+            Assert.That(estimable.WithinLevelDf[f], Is.EqualTo(expected[at]), at);
+            for (int j = 0; j < data.CommonNames.Count; j++)
+                Assert.That(estimable.Coefficient(f, j), Is.EqualTo(every.Coefficient(f, j)), at);
+            Assert.That(estimable.ResidualVariance[f], Is.EqualTo(every.ResidualVariance[f]), at);
+        }
     }
 
     [Test]
@@ -157,10 +218,11 @@ public class ReferenceComparisonRobustLmmTests
     [Test]
     public void ReweightingThatReachesItsRoundLimit_FallsBackToOneRound_AndIsModerated()
     {
-        // GR-22 amended 2026-11-03 (was: NotConverged and left out of moderation). The reference needs 7-27 rounds on this
-        // scenario; with a limit of 15, proteins that need 17 or more cannot converge (the round count may differ from R's
-        // by one) and those that need 13 or fewer still do. A capped protein is fitted exactly as a fit allowed one round.
-        const int limit = 15;
+        // GR-22 amended 2026-11-03 (was: NotConverged and left out of moderation). The reference needs 13-43 rounds on this
+        // scenario (ROBUSTSTAB's weights rule; 7-27 under msqrob2's pwrss rule, when the limit here was 15); with a limit of
+        // 22, proteins that need 24 or more cannot converge (the round count may differ from R's by one) and those that need
+        // 20 or fewer still do. A capped protein is fitted exactly as a fit allowed one round.
+        const int limit = 22;
         var data = LmmData.Read("nested", "rlmm");
         var rounds = LmmData.Rows("rlmm_nested_results.tsv").GroupBy(r => r["protein"])
             .ToDictionary(g => g.Key, g => int.Parse(g.First()["iterations"]));
@@ -209,7 +271,7 @@ public class ReferenceComparisonRobustLmmTests
     public void ASetModelWhoseReweightingNeverSettles_FallsBackToOneRound_AsR()
     {
         // SETTEST1 S2's set of three 2-peptide members on 4 samples (rlmm_set_*). Reweighting drives one peptide's weights
-        // toward 0 and never settles: R cycles for all 100 rounds; here a later round's refit fails first (round 41). Either
+        // toward 0 and never settles: R cycles for all 1,000 rounds; here a later round's refit fails first (round 41). Either
         // way the set is fitted on the first round's weights, which the script checks are msqrob2's maxitRob = 1 weights,
         // and its fit, variance components and Satterthwaite df match lmerTest's fit with those weights in the call.
         var rows = LmmData.Rows("rlmm_set_values.tsv");

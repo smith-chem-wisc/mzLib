@@ -303,6 +303,66 @@ public class DifferentialAnalysisTests
     }
 
     /// <summary>
+    /// QuantProject ROBUSTSTAB (ruled 2026-11-30). Three 2-peptide proteins on the 9 samples, X in every one or in six,
+    /// Y in some: with p = 4 fixed columns (intercept, groupB, groupC, Y), q = 9 sample levels and b = 3 columns constant
+    /// within a sample, the within-sample residual df w = n - p - q + b is the number of samples with both peptides less 1.
+    /// W0 shares one sample (n 10): w = 0, so its sample term is left out (the variances cannot be separated) and it is
+    /// fitted by least squares in the reduced family, reweighted there (n - p = 6). W4 shares five (n 14): w = 4, too few to
+    /// reweight, so a plain fit, robust false, and a robust_not_applied decision. W5 shares six (n 15): w = 5, reweighted.
+    /// </summary>
+    [Test]
+    public void ASampleTermIsLeftOutAtNoWithinSampleDf_AndAFitIsNotReweightedAtFourOrFewer()
+    {
+        var request = Request();
+        var rng = new Random(7);
+        string[] six = { "s1", "s2", "s4", "s5", "s7", "s8" };
+        var peptides = new List<PeptideRunValues>
+        {
+            Peptide(rng, "W0X", "W0", 0, six),
+            Peptide(rng, "W0Y", "W0", 0.5, new[] { "s1", "s3", "s6", "s9" }),
+            Peptide(rng, "W4X", "W4", 0, Ids),
+            Peptide(rng, "W4Y", "W4", 0.5, Ids.Take(5)),
+            Peptide(rng, "W5X", "W5", 0, Ids),
+            Peptide(rng, "W5Y", "W5", 0.5, Ids.Take(6)),
+        };
+        var runs = Ids.Select(s => new ObservationRun(s, s)).ToList();
+        var table = ObservationTable.Build(runs, runs.Select(r => r.FileName),
+            request.Table!.Peptides.Select((pep, p) => new PeptideRunValues(pep.FullSequence, pep.BaseSequence, pep.ProteinGroups,
+                Ids.Select((id, s) => (id, v: request.Table.Log2Intensity(p, s))).Where(t => !double.IsNaN(t.v))
+                    .ToDictionary(t => t.id, t => new RunValue(Math.Pow(2, t.v), ObservationState.Quantified)))).Concat(peptides),
+            request.Table.ProteinGroups.Values.Concat(new[] { "W0", "W4", "W5" }.Select(g => new ProteinGroupInfo(g, 0, false, false))),
+            QuantBasis.MsmsOnly);
+
+        var result = DifferentialAnalysis.Run(request with { Table = table }, maxThreads: 1);
+
+        var w0 = result.Rows.Where(r => r.FeatureId == "W0").ToList();
+        Assert.That(w0.Select(r => r.Status), Is.All.EqualTo(DifferentialStatus.Fitted));
+        Assert.That(w0.Select(r => r.ModelUsed), Is.All.EqualTo(DifferentialConstants.MixedModelReduced));
+        Assert.That(w0.Select(r => r.DfMethod), Is.All.EqualTo(DifferentialConstants.DfResidual), "least squares");
+        Assert.That(w0.Select(r => r.Robust), Is.All.True, "n - p = 6 once the term is left out: reweighted");
+        var dropped = result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.RandomTermsDropped && d.FeatureId == "W0");
+        Assert.That(dropped.Facts, Does.Contain("(1|sample)").And.Contain("10 value(s)")
+            .And.Contain("residual df within samples 0, at most 0"));
+        Assert.That(dropped.Effect, Does.Contain("no random term"));
+
+        var w4 = result.Rows.Where(r => r.FeatureId == "W4").ToList();
+        Assert.That(w4.Select(r => r.Status), Is.All.EqualTo(DifferentialStatus.Fitted));
+        Assert.That(w4.Select(r => r.ModelUsed), Is.All.EqualTo(DifferentialConstants.MixedModel), "the sample term kept (w = 4)");
+        Assert.That(w4.Select(r => r.Robust), Is.All.False, "not reweighted");
+        Assert.That(w4.Select(r => r.RobustFellBack), Is.All.Null, "nothing to fall back from");
+        var notApplied = result.Decisions.Where(d => d.Rule == DifferentialDecisionRules.RobustNotApplied).ToList();
+        Assert.That(notApplied.Select(d => d.FeatureId), Is.EqualTo(new[] { "W4" }));
+        Assert.That(notApplied[0].Facts, Does.Contain("4 residual df within samples, at most 4"));
+        Assert.That(DifferentialDecisionRules.Ruling(DifferentialDecisionRules.RobustNotApplied), Is.EqualTo("M5b-8"));
+
+        var w5 = result.Rows.Where(r => r.FeatureId == "W5").ToList();
+        Assert.That(w5.Select(r => r.ModelUsed), Is.All.EqualTo(DifferentialConstants.MixedModel));
+        Assert.That(w5.Select(r => r.Robust), Is.All.True, "w = 5: reweighted");
+        Assert.That(w5.Select(r => r.RobustFellBack), Is.All.EqualTo(false));
+        Assert.That(result.Decisions.Any(d => d.FeatureId == "W5"), Is.False);
+    }
+
+    /// <summary>
     /// Ruling 14: the fewest samples per side is a setting (default 2), named in the status, written into the metadata and
     /// so into the analysis id. With 4, every comparison of these 3-sample groups is below support. Fewer than 2 is refused.
     /// </summary>
