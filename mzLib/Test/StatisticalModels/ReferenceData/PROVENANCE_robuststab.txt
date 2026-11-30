@@ -13,6 +13,18 @@ comparisons QuantProject's DIFFSLOW and ROBUSTSTAB measure:
   Q15323  PXD035689 (TMT)         slow reweighting: msqrob2's pwrss rule stops ~64 rounds short of the fixed point
   P50990  PXD060120 (TMT)         knife-edge: msqrob2's pwrss rule stops at round 7 in one row order, later in another
 
+Seven more, dumped the same way on 2026-11-30 from the same build: under the weights rule alone (ROBUSTSTAB before the
+degenerate-point rule) each settled on a degenerate point, se 10^2 to 10^5 where master's one-round fit gave 0.4 to 1.9;
+under the ruled degenerate-point rule each falls back to one round:
+
+  Q9JJA4    PXD014098 null00      w 5
+  O88876    PXD014098 null00      w 5
+  Q64735    PXD014098 null00      w 10
+  Q3UTJ2-2  PXD048877 null00      w 6
+  A7RDN6    PXD048877 real00_01   w 7
+  P84089    PXD048877 real00_01   w 5
+  Q3TVA9    PXD025240 null00      w 5
+
 w: the within-level residual df of the single random term (NestedMixedModelFit.WithinLevelDf), n - p - q + b.
 On master, fitting each problem in its own row order and reversed moved a design coefficient by up to 0.41 and turned
 three robust fits from settled to fallen back (QuantProject results/robuststab/README.md, replay/).

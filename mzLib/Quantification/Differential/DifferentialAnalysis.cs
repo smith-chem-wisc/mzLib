@@ -127,7 +127,7 @@ public static class DifferentialDecisionRules
         (RandomTermsDropped, 16, "random terms the protein's values cannot estimate left out of its model, down to least squares"),
         (SinglePeptide, 6, "a protein with one usable peptide: tested with the moderated t-test"),
         (FitOutcome, 2, "a fit that gave no usable result: not converged, or too little data for its variance"),
-        (RobustFellBack, 8, "robust reweighting that did not settle: the protein fitted on its first round's weights"),
+        (RobustFellBack, 8, "robust reweighting that did not settle, or settled on a degenerate point: the protein fitted on its first round's weights"),
         (RobustNotApplied, 8, "a protein with 4 or fewer residual df within its samples: too few for a robust scale, fitted without reweighting"),
         (NoPrior, 5, "fewer than 3 proteins fitted in one moderation: no variance prior, each keeps its own variance and df"),
         (MeansOverSeenLevels, 18, "model means the protein's values cannot give at the stratum's proportions: averaged over the samples in the batches and levels it was measured in, the effect unchanged"),
@@ -190,7 +190,8 @@ public static class DifferentialConstants
     public const string DfResidual = "moderated_residual";
     /// <summary>The robust rule (DATA-DEFINITIONS v3.21).</summary>
     public const string RobustRule = "huber 1.345, MAD about 0, until no weight changes by more than 1e-8 (1,000 rounds), " +
-        "else one round; not applied at 4 or fewer residual df within samples";
+        "else one round (also when it settles with a weight below 1e-6 or a residual sum of squares below 1e-8 of the " +
+        "unweighted fit's); not applied at 4 or fewer residual df within samples";
     /// <summary>The adjustment.</summary>
     public const string Adjustment = "benjamini_hochberg";
     /// <summary>Support rule: no usable unique peptide.</summary>
@@ -836,7 +837,10 @@ public static class DifferentialAnalysis
                             "fitted without reweighting (every weight 1); robust = false");
                     if (fit.RobustFellBack[i] == true)
                         Decide(DifferentialDecisionRules.RobustFellBack, design.Stratum, members[i].Group, null,
-                            $"robust reweighting did not settle within {fit.RobustIterations[i]} round(s)",
+                            fit.RobustDegenerate[i] == true
+                                ? $"robust reweighting settled after {fit.RobustIterations[i]} round(s) on a degenerate point (a weight " +
+                                  "below 1e-6, or a weighted residual sum of squares below 1e-8 of the unweighted fit's)"
+                                : $"robust reweighting did not settle within {fit.RobustIterations[i]} round(s)",
                             "fitted on the first round's weights (one round, as msqrob2 maxitRob = 1); robust_fell_back = true");
                 }
                 if (rows.Count == 0)

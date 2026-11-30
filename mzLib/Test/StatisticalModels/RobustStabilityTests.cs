@@ -30,24 +30,35 @@ public class RobustStabilityTests
 
     /// <summary>
     /// Feature; the random structure with only estimable terms; the within-level df of the single term the problem's
-    /// labels call for, when it was left out at w &lt;= 0 (else null); the fitted model's within-level df; reweighted.
+    /// labels call for, when it was left out at w &lt;= 0 (else null); the fitted model's within-level df; reweighted; fell
+    /// back to one round. The last seven settled on a degenerate point at w 5 to 10 under the weights rule alone (se
+    /// 10^2 to 10^5 on PXD014098, PXD048877 and PXD025240), so they fall back (ruled 2026-11-30).
     /// </summary>
     private static readonly object[] Replays =
     {
-        new object?[] { "Q9HAD4", RandomStructure.None, 0, 2, false },
-        new object?[] { "Q9BSJ6", RandomStructure.None, 0, 5, true },
-        new object?[] { "Q92544", RandomStructure.None, -1, 2, false },
-        new object?[] { "Q8BPE4", RandomStructure.None, 0, 2, false },
-        new object?[] { "Q6L8Q7", RandomStructure.None, 0, 2, false },
-        new object?[] { "Q9H0H0", RandomStructure.None, 0, 2, false },
-        new object?[] { "Q6P566", RandomStructure.None, 0, 2, false },
-        new object?[] { "Q15323", RandomStructure.Individual, null, 18, true },
-        new object?[] { "P50990", RandomStructure.Individual, null, 385, true },
+        new object?[] { "Q9HAD4", RandomStructure.None, 0, 2, false, null },
+        new object?[] { "Q9BSJ6", RandomStructure.None, 0, 5, true, false },
+        new object?[] { "Q92544", RandomStructure.None, -1, 2, false, null },
+        new object?[] { "Q8BPE4", RandomStructure.None, 0, 2, false, null },
+        new object?[] { "Q6L8Q7", RandomStructure.None, 0, 2, false, null },
+        new object?[] { "Q9H0H0", RandomStructure.None, 0, 2, false, null },
+        new object?[] { "Q6P566", RandomStructure.None, 0, 2, false, null },
+        new object?[] { "Q15323", RandomStructure.Individual, null, 18, true, false },
+        new object?[] { "P50990", RandomStructure.Individual, null, 385, true, false },
+        new object?[] { "Q9JJA4", RandomStructure.Sample, null, 5, true, true },
+        new object?[] { "O88876", RandomStructure.Sample, null, 5, true, true },
+        new object?[] { "Q64735", RandomStructure.Sample, null, 10, true, true },
+        new object?[] { "Q3UTJ2-2", RandomStructure.Sample, null, 6, true, true },
+        new object?[] { "A7RDN6", RandomStructure.Sample, null, 7, true, true },
+        new object?[] { "P84089", RandomStructure.Sample, null, 5, true, true },
+        new object?[] { "Q3TVA9", RandomStructure.Sample, null, 5, true, true },
     };
+
+    private static readonly string[] Degenerate = { "Q9JJA4", "O88876", "Q64735", "Q3UTJ2-2", "A7RDN6", "P84089", "Q3TVA9" };
 
     [TestCaseSource(nameof(Replays))]
     public void TheRunnersFitDoesNotDependOnRowOrder(string feature, RandomStructure structure, int? leftOutAt, int withinDf,
-        bool reweighted)
+        bool reweighted, bool? fellBack)
     {
         var (forward, common) = Load(feature, reverse: false);
         var (reversed, _) = Load(feature, reverse: true);
@@ -62,7 +73,7 @@ public class RobustStabilityTests
             Assert.That(fit.TermLeftOutAtWithinLevelDf[0], Is.EqualTo(leftOutAt), at + " term left out at w");
             Assert.That(fit.WithinLevelDf[0], Is.EqualTo(withinDf), at + " within-level df");
             Assert.That(fit.RobustApplied[0], Is.EqualTo(reweighted), at + " reweighted");
-            Assert.That(fit.RobustFellBack[0], Is.EqualTo(reweighted ? false : null), at + " fell back");
+            Assert.That(fit.RobustFellBack[0], Is.EqualTo(fellBack), at + " fell back");
             if (!reweighted)
             {
                 Assert.That(fit.RobustIterations[0], Is.Zero, at);
@@ -110,6 +121,13 @@ public class RobustStabilityTests
     [TestCase("Q6P566")]
     [TestCase("Q15323")]
     [TestCase("P50990")]
+    [TestCase("Q9JJA4")]
+    [TestCase("O88876")]
+    [TestCase("Q64735")]
+    [TestCase("Q3UTJ2-2")]
+    [TestCase("A7RDN6")]
+    [TestCase("P84089")]
+    [TestCase("Q3TVA9")]
     public void TheRunnersFitEqualsR(string feature)
     {
         // make_robuststab_fixtures.R fits each problem under the same rules, written from QuantProject's plan: lm when no
@@ -147,6 +165,28 @@ public class RobustStabilityTests
         }
         double s2 = LmmData.Parse(expected["sigma2"]);
         Assert.That(Math.Abs(fit.ResidualVariance[0] - s2), Is.LessThanOrEqualTo(tolerance * Math.Max(1, s2)), "sigma2");
+    }
+
+    [TestCaseSource(nameof(Degenerate))]
+    public void ReweightingThatSettlesOnADegeneratePoint_FallsBackToOneRound(string feature)
+    {
+        // Ruled 2026-11-30: a fit that settles with a weight below 1e-6, or a weighted pwrss below 1e-8 of the unweighted
+        // fit's, has not settled. Each of these settled so under the weights rule alone (se 10^2 to 10^5, against master's
+        // one-round 0.4 to 1.9); now each is the one-round fit, exactly, and flagged.
+        var (problem, common) = Load(feature, reverse: false);
+        var names = Enumerable.Range(0, common).Select(j => "c" + j).ToList();
+        var fit = NestedMixedModel.Fit(new[] { problem }, names, maxThreads: 1, robust: true, estimableRandomTermsOnly: true);
+        var oneRound = NestedMixedModel.Fit(new[] { problem }, names, 1, true, 1, estimableRandomTermsOnly: true);
+        Assert.That(fit.Status[0], Is.EqualTo(FeatureFitStatus.Fitted));
+        Assert.That(fit.RobustDegenerate[0], Is.True, "settled on a degenerate point");
+        Assert.That(fit.RobustConverged[0], Is.False);
+        Assert.That(fit.RobustFellBack[0], Is.True);
+        Assert.That(fit.RobustIterations[0], Is.GreaterThan(1));
+        Assert.That(fit.Weights(0), Is.EqualTo(oneRound.Weights(0)), "the first round's weights");
+        for (int j = 0; j < common; j++) Assert.That(fit.Coefficient(0, j), Is.EqualTo(oneRound.Coefficient(0, j)));
+        Assert.That(fit.ResidualVariance[0], Is.EqualTo(oneRound.ResidualVariance[0]));
+        Assert.That(oneRound.RobustDegenerate[0], Is.False, "one round is not judged: it has nothing to settle");
+        Assert.That(fit.Weights(0)!.Min(), Is.GreaterThanOrEqualTo(NestedMixedModel.RobustDegenerateWeight));
     }
 
     private static int? Count(string text) => text == "NA" ? null : int.Parse(text, Inv);

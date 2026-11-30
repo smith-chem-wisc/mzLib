@@ -17,6 +17,9 @@
 # - Reweighting: msqrob2 1.20.0's weights, MASS::psi.huber(r / mad(r, 0)) on the response residuals r, refitted from
 #   scratch with the weights in the call, until no weight changes by more than 1e-8 between rounds (from the second round
 #   on), within 1,000 rounds; else one round (GR-22 as amended 2026-11-03).
+# - A fit that settles on a degenerate point, with a weight below 1e-6 or a weighted residual sum of squares (lme4's
+#   pwrss; for lm, the weighted RSS) below 1e-8 of the unweighted fit's, counts as not settled: one round (ruled
+#   2026-11-30, after ROBUSTSTAB's second stop).
 # - REML, bobyqa rhoend 1e-12, as every robust fixture of mzLib's.
 
 suppressPackageStartupMessages({ library(lme4); library(MASS) })
@@ -27,7 +30,8 @@ here <- if (length(script) == 1) dirname(normalizePath(script)) else getwd()
 fmt <- function(v) ifelse(is.na(v), "NA", sprintf("%.17g", v))
 ctrl <- lmerControl(optimizer = "bobyqa", optCtrl = list(rhobeg = 0.2, rhoend = 1e-12, maxfun = 1e5),
                     check.conv.singular = "ignore", check.conv.grad = "ignore", calc.derivs = FALSE)
-maxitRob <- 1000; tolWeights <- 1e-8; minWithinDf <- 5
+maxitRob <- 1000; tolWeights <- 1e-8; minWithinDf <- 5; degenerateWeight <- 1e-6; degeneratePwrss <- 1e-8
+pwrss <- function(model) if (inherits(model, "lm")) sum(weights(model) * residuals(model)^2) else model@devcomp$cmp[["pwrss"]]
 
 fitWith <- function(f, d, terms, w) {
   d$w <- w
@@ -75,10 +79,11 @@ fitOne <- function(feature) {
   f <- as.formula(paste("y ~ 0 +", fixed, random))
 
   model <- fitWith(f, d, terms, rep(1, n))
-  weights <- rep(1, n); it <- 0; converged <- NA; fellBack <- NA
+  unweighted <- pwrss(model)
+  weights <- rep(1, n); it <- 0; converged <- NA; fellBack <- NA; degenerate <- NA
   reweighted <- is.na(w) || w >= minWithinDf
   if (reweighted) {
-    previous <- rep(1, n); converged <- FALSE; first <- NULL
+    previous <- rep(1, n); converged <- FALSE; degenerate <- FALSE; first <- NULL
     while (it < maxitRob) {
       it <- it + 1
       r <- d$y - fitted(model)
@@ -86,7 +91,11 @@ fitOne <- function(feature) {
       change <- max(abs(weights - previous)); previous <- weights
       if (it == 1) first <- weights
       model <- fitWith(f, d, terms, weights)
-      if (it > 1 && change <= tolWeights) { converged <- TRUE; break }
+      if (it > 1 && change <= tolWeights) {
+        degenerate <- min(weights) < degenerateWeight || pwrss(model) < degeneratePwrss * unweighted
+        converged <- !degenerate
+        break
+      }
     }
     fellBack <- !converged
     if (!converged) { weights <- first; model <- fitWith(f, d, terms, weights) }
@@ -97,19 +106,20 @@ fitOne <- function(feature) {
     if (names(terms) == "sample") "Sample" else "Individual"
   list(result = data.frame(feature = feature, structure = structure, term_left_out_at = fmt(leftOutAt),
                            within_df = fmt(w), reweighted = reweighted, iterations = it, converged = converged,
-                           fell_back = fellBack, sigma2 = fmt(sigma2),
+                           fell_back = fellBack, degenerate = degenerate, sigma2 = fmt(sigma2),
                            t(setNames(fmt(beta[cc]), cc)), check.names = FALSE),
        weights = data.frame(feature = feature, row = seq_len(n) - 1, weight = fmt(weights)))
 }
 
-features <- c("Q9HAD4", "Q9BSJ6", "Q92544", "Q8BPE4", "Q6L8Q7", "Q9H0H0", "Q6P566", "Q15323", "P50990")
+features <- c("Q9HAD4", "Q9BSJ6", "Q92544", "Q8BPE4", "Q6L8Q7", "Q9H0H0", "Q6P566", "Q15323", "P50990",
+              "Q9JJA4", "O88876", "Q64735", "Q3UTJ2-2", "A7RDN6", "P84089", "Q3TVA9")
 fits <- lapply(features, fitOne)
 results <- do.call(rbind, lapply(fits, function(x) {
   r <- x$result; for (k in sprintf("c%d", 0:6)) if (!k %in% names(r)) r[[k]] <- "NA"; r }))
 write.table(results, file.path(here, "robuststab_r_results.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
 write.table(do.call(rbind, lapply(fits, function(x) x$weights)), file.path(here, "robuststab_r_weights.tsv"),
             sep = "\t", quote = FALSE, row.names = FALSE)
-print(results[, 1:9])
+print(results[, 1:10])
 writeLines(c(
   sprintf("generated_utc %s UTC", format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "UTC")),
   sprintf("R %s", R.version.string),

@@ -185,6 +185,7 @@ namespace StatisticalModels
             RobustFellBackValues = new bool?[features];
             NuisanceValues = new double[features][];
             RobustAppliedValues = new bool?[features];
+            RobustDegenerateValues = new bool?[features];
             WithinLevelDfValues = new int?[features];
             TermLeftOutAtWithinLevelDfValues = new int?[features];
         }
@@ -195,6 +196,7 @@ namespace StatisticalModels
         internal bool?[] RobustConvergedValues { get; }
         internal bool?[] RobustFellBackValues { get; }
         internal bool?[] RobustAppliedValues { get; }
+        internal bool?[] RobustDegenerateValues { get; }
         internal int?[] WithinLevelDfValues { get; }
         internal int?[] TermLeftOutAtWithinLevelDfValues { get; }
 
@@ -236,6 +238,13 @@ namespace StatisticalModels
         /// <see cref="RobustFellBack"/> are null for it and <see cref="RobustIterations"/> is 0.
         /// </summary>
         public IReadOnlyList<bool?> RobustApplied => RobustAppliedValues;
+        /// <summary>
+        /// Whether reweighting settled on a degenerate point (QuantProject ROBUSTSTAB, ruled 2026-11-30): a weight below
+        /// <see cref="NestedMixedModel.RobustDegenerateWeight"/>, or a weighted penalised residual sum of squares below
+        /// <see cref="NestedMixedModel.RobustDegeneratePwrss"/> of the unweighted fit's. Such a fit is not counted as
+        /// settled: it falls back to one round (<see cref="RobustFellBack"/> true). Null when the fit was not reweighted.
+        /// </summary>
+        public IReadOnlyList<bool?> RobustDegenerate => RobustDegenerateValues;
         /// <summary>
         /// The within-level residual df of the model each feature was fitted with: n - p - q + b with one random term
         /// (n observations, p fixed columns, q levels of the term, b common columns constant within every level, so that
@@ -468,6 +477,19 @@ namespace StatisticalModels
         /// point rather than one round short of it.
         /// </summary>
         public const double RobustWeightTolerance = 1e-8;
+
+        /// <summary>
+        /// Reweighting that settles with any weight below this has collapsed onto a few observations (the MAD scale of the
+        /// rest near 0): it is treated as not settled and falls back to one round (QuantProject ROBUSTSTAB, ruled 2026-11-30;
+        /// one round is msqrob2's own default, and MASS's rlm stops when its MAD scale reaches 0).
+        /// </summary>
+        public const double RobustDegenerateWeight = 1e-6;
+
+        /// <summary>
+        /// Reweighting that settles with a weighted penalised residual sum of squares below this fraction of the unweighted
+        /// fit's has driven the residual variance towards 0: treated as not settled, as <see cref="RobustDegenerateWeight"/>.
+        /// </summary>
+        public const double RobustDegeneratePwrss = 1e-8;
 
         public static IReadOnlyList<FeatureFitStatus> ReportedStatuses { get; } = Array.AsReadOnly(new[]
         {
@@ -809,10 +831,13 @@ namespace StatisticalModels
                     // sum of squares is steered by rounding when that sum is near 0, and stops slow features short).
                     // Reweighting that does not settle (round limit; a later round's zero MAD or failed refit) falls back to
                     // msqrob2's default of one round, the first round's weights and fit (GR-22 amended 2026-11-03), and is
-                    // flagged. Only a first round that cannot be formed leaves the feature NotConverged, out of moderation,
-                    // with its rounds and weights kept so it can be told from a plain fit.
+                    // flagged. So does reweighting that settles on a degenerate point (ROBUSTSTAB, ruled 2026-11-30): a weight
+                    // below RobustDegenerateWeight or a pwrss below RobustDegeneratePwrss of the unweighted fit's. Only a first
+                    // round that cannot be formed leaves the feature NotConverged, out of moderation, with its rounds and
+                    // weights kept so it can be told from a plain fit.
+                    double unweightedR2 = best.R2;
                     int iteration = 0;
-                    bool converged = false;
+                    bool converged = false, degenerate = false;
                     var previous = (double[])_w.Clone();
                     (double[] Theta, Result Best, double[] Weights)? firstRound = null;
                     while (iteration < _maxRobustIterations)
@@ -831,7 +856,12 @@ namespace StatisticalModels
                         best = result;
                         if (iteration == 1) firstRound = (next, result, (double[])_w.Clone());
                         // The first round's weights are compared with no weights at all; from the second on, with the last.
-                        if (iteration > 1 && largestChange <= RobustWeightTolerance) { converged = true; break; }
+                        if (iteration > 1 && largestChange <= RobustWeightTolerance)
+                        {
+                            degenerate = _w.Min() < RobustDegenerateWeight || best.R2 < RobustDegeneratePwrss * unweightedR2;
+                            converged = !degenerate;
+                            break;
+                        }
                     }
                     bool fellBack = !converged && firstRound is not null;
                     if (fellBack)
@@ -842,6 +872,7 @@ namespace StatisticalModels
                     fit.RobustIterationsValues[f] = iteration;
                     fit.RobustConvergedValues[f] = converged;
                     fit.RobustFellBackValues[f] = fellBack;
+                    fit.RobustDegenerateValues[f] = degenerate;
                 }
                 var weights = Enumerable.Repeat(double.NaN, _problem.Response.Count).ToArray();
                 for (int i = 0; i < _m; i++) weights[rows[i]] = _w[i];
