@@ -124,6 +124,23 @@ public class DiaSearchObservationsTests
         Assert.That(Mapped(Row(quantity: null)).Kind, Is.EqualTo(PrecursorQuantityKind.NotLooked));
     }
 
+    /// <summary>
+    /// R1 (QuantProject 191, note 1): the count is about rows that can enter the statistics, so only target rows are
+    /// counted. A blank decoy, entrapment or contaminant row is still NotLooked, but not counted.
+    /// </summary>
+    [Test]
+    public void OnlyTargetRowsAreCountedAsNotLookedWithoutAKind()
+    {
+        var rows = new[] { "T", "D", "C", "ET", "ED" }.Select(label => Row("run1.raw", quantity: null, label: label))
+            .Append(Row("run2.raw", quantity: 50)).ToArray();
+
+        var result = FromMetaMorpheus(rows);
+
+        Assert.That(result.NotLookedWithoutKind, Is.EqualTo(1), "the target row only");
+        Assert.That(DiaSearchObservations.MetaMorpheusPrecursors(Precursors(rows), Groups(OneGroup)).Precursors
+            .Count(p => p.Kind == PrecursorQuantityKind.NotLooked), Is.EqualTo(5), "every blank row is still NotLooked");
+    }
+
     /// <summary>R1 (092): a file whose states are filled on some rows is broken, not old, when another row has a blank quantity and a blank state.</summary>
     [Test]
     public void AFileWithKindsOnSomeRowsAndABlankQuantityWithoutOneIsRefused()
@@ -233,19 +250,23 @@ public class DiaSearchObservationsTests
     /// <summary>
     /// R3: with WriteExcelCompatibleTSVs on, MetaMorpheus writes <see cref="ModificationOccupancyCell.ExcelTruncationText"/>
     /// in place of a Unique or Shared Peptides cell over 32,000 characters (titin's, likely). That cell lists no sequence,
-    /// so every precursor of the group would silently lose it: it is refused, naming the group and the setting.
+    /// so every precursor of the group would silently lose it: it is refused, naming the group and the setting. The cell is
+    /// compared after trimming, as <see cref="DecoyContaminantTargetLabel"/> compares the same text (dia 028).
     /// </summary>
-    [TestCase(true)]
-    [TestCase(false)]
-    public void AGroupWhosePeptidesMetaMorpheusCutForExcelIsRefused(bool inUniquePeptides)
+    [TestCase(true, "")]
+    [TestCase(false, "")]
+    [TestCase(true, " ")]
+    [TestCase(false, " \t")]
+    public void AGroupWhosePeptidesMetaMorpheusCutForExcelIsRefused(bool inUniquePeptides, string padding)
     {
-        string cut = ModificationOccupancyCell.ExcelTruncationText;
+        string cut = padding + ModificationOccupancyCell.ExcelTruncationText + padding;
         var titin = inUniquePeptides ? Group("Q8WZ42", cut) : Group("Q8WZ42", "TITINK", shared: cut);
 
         var ex = Assert.Throws<ArgumentException>(() =>
             DiaSearchObservations.FromMetaMorpheus(Precursors(Row()), Runs, Groups(Group("P1", "PEPTIDEK"), titin)));
 
-        Assert.That(ex!.Message, Does.Contain("'Q8WZ42'").And.Contain("WriteExcelCompatibleTSVs").And.Contain(cut));
+        Assert.That(ex!.Message, Does.Contain("'Q8WZ42'").And.Contain("WriteExcelCompatibleTSVs")
+            .And.Contain(ModificationOccupancyCell.ExcelTruncationText));
     }
 
     /// <summary>R4: what each label sets.</summary>
@@ -343,7 +364,8 @@ public class DiaSearchObservationsTests
         var result = DiaSearchObservations.FromMetaMorpheus(precursors, runs, groups);
 
         Assert.That(result.KindsWritten, Is.False);
-        Assert.That(result.NotLookedWithoutKind, Is.EqualTo(blank));
+        Assert.That(result.NotLookedWithoutKind, Is.EqualTo(precursors.Results.Count(r => r.PrecursorQuantity is null && r.Label == "T")),
+            "its blank target rows");
         Assert.That((result.ContaminantsAssessed, result.GroupsCarryDecoyFlags), Is.EqualTo((true, true)));
         Assert.That(result.Table.Peptides.Any(p => p.ProteinGroups.Count > 1), "a precursor in more than one group");
         Assert.That(DiaSearchObservations.MetaMorpheusPrecursors(precursors, groups).Precursors
@@ -431,6 +453,22 @@ public class DiaSearchObservationsTests
         Assert.That(State(result.Table, "PEPTIDEK", "s2"), Is.EqualTo(ObservationState.IdentifiedNotQuantified));
         Assert.That(DiaSearchObservations.DiaNnPrecursors(Report(DiaNn(quantity: quantity)), null).Precursors.Single().Kind,
             Is.EqualTo(PrecursorQuantityKind.NotLooked));
+    }
+
+    /// <summary>R9 with QuantProject 191, note 1: a contaminant row with no quantity is NotLooked but not counted, as in R1.</summary>
+    [Test]
+    public void ADiaNnContaminantRowWithoutAQuantityIsNotCounted()
+    {
+        var contaminants = new HashSet<string> { "K1" };
+        var rows = new[] { DiaNn("run1", quantity: 0), DiaNn("run1", sequence: "KERATINK", group: "K1", quantity: 0), DiaNn("run2") };
+
+        var result = DiaSearchObservations.FromDiaNn(Report(rows), Runs, contaminants);
+
+        Assert.That(result.NotLookedWithoutKind, Is.EqualTo(1), "the target row only");
+        Assert.That(DiaSearchObservations.DiaNnPrecursors(Report(rows), contaminants).Precursors
+            .Count(p => p.Kind == PrecursorQuantityKind.NotLooked), Is.EqualTo(2));
+        Assert.That(DiaSearchObservations.FromDiaNn(Report(rows), Runs).NotLookedWithoutKind, Is.EqualTo(2),
+            "without the contaminant set, both are targets");
     }
 
     /// <summary>R9 (189): any other quantity is a Value, finite and above 0, else refused (by <see cref="DiaObservations.Build"/>).</summary>
