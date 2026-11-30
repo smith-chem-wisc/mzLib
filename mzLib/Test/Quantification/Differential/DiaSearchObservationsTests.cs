@@ -224,6 +224,13 @@ public class DiaSearchObservationsTests
 
         Assert.That(Mapped(modified, groups).ProteinGroups, Is.EquivalentTo(new[] { "P1", "P2|P3" }));
         Assert.That(Mapped(Row(sequence: "NOGROUPK"), groups).ProteinGroups, Is.Empty, "in no group, it gets none");
+        var noShared = Group("P1", "PEPTIDEK");
+        noShared.SharedSequences = null;
+        var noUnique = Group("P5", "", shared: "PEPTIDEK");
+        noUnique.UniqueSequences = null;
+        var withoutColumns = new[] { noShared, noUnique };
+        Assert.That(Mapped(Row(), withoutColumns).ProteinGroups, Is.EquivalentTo(new[] { "P1", "P5" }),
+            "a group table without a Unique or Shared Peptides column reads as listing none there");
         var table = DiaSearchObservations.FromMetaMorpheus(Precursors(modified), Runs, Groups(groups)).Table;
         Assert.That(table.Peptides.Single().ProteinGroups, Is.EqualTo(new[] { "P1", "P2|P3" }));
     }
