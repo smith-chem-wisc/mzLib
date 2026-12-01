@@ -28,6 +28,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Net;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Omics.Modifications.IO;
 using UsefulProteomicsDatabases;
 using Assert = NUnit.Framework.Legacy.ClassicAssert;
@@ -261,9 +266,9 @@ namespace Test.DatabaseTests
         [TestCase("proteinEntryLipidMoietyBindingRegion.xml", DecoyType.Reverse)]
         public void LoadingLipidAsMod(string fileName, DecoyType decoyType)
         {
-            var psiModDeserialized = Loaders.LoadPsiMod(Path.Combine(TestContext.CurrentContext.TestDirectory, "PSI-MOD.obo2.xml"));
+            var psiModDeserialized = Loaders.LoadPsiMod(TestOntologies.PsiModXml);
             Dictionary<string, int> formalChargesDictionary = Loaders.GetFormalChargesDictionary(psiModDeserialized);
-            List<Modification> UniProtPtms = Loaders.LoadUniprot(Path.Combine(TestContext.CurrentContext.TestDirectory, "ptmlist2.txt"), formalChargesDictionary).ToList();
+            List<Modification> UniProtPtms = Loaders.LoadUniprot(TestOntologies.PtmList, formalChargesDictionary).ToList();
 
             // Load in proteins
             var dbPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", fileName);
@@ -296,76 +301,345 @@ namespace Test.DatabaseTests
             Assert.AreEqual(2, count);
         }
 
+        // The Loaders.Update* tests below, FilesEqualHash and FilesLoading each download an ontology over
+        // the network (unimod.org, github.com, uniprot.org). They are the live canaries for that download
+        // path, so they carry [Category("ExternalService")] and run in the dedicated non-blocking job.
+        //
+        // They also run through ExternalServiceTestHelper.RunAsync, which is what makes the result
+        // readable: a third party being down reports Skipped with "we tried, the service is down", while a
+        // contract break — a moved URL, a response that no longer parses — still Fails. Without it these
+        // surfaced an outage as a raw 100-second TaskCanceledException, indistinguishable from a real bug.
+        //
+        // Tests that merely need a realistic modification list are NOT canaries and are NOT categorised;
+        // they read the committed fixtures via TestOntologies so they never touch the network at all.
+        // TestUpdateElements is likewise uncategorised: it only validates the in-memory periodic table.
+
         [Test]
-        public void TestUpdateUnimod()
+        [Category("ExternalService")]
+        [Category("Unimod")]
+        public static Task TestUpdateUnimod() => ExternalServiceTestHelper.RunAsync("Unimod", () =>
         {
             var unimodLocation = Path.Combine(TestContext.CurrentContext.TestDirectory, "unimod_tables.xml");
             Loaders.UpdateUnimod(unimodLocation);
             Loaders.UpdateUnimod(unimodLocation);
-        }
+            return Task.CompletedTask;
+        });
 
         [Test]
-        public void TestUpdatePsiMod()
+        [Category("ExternalService")]
+        [Category("PsiMod")]
+        public static Task TestUpdatePsiMod() => ExternalServiceTestHelper.RunAsync("PSI-MOD", () =>
         {
             var psimodLocation = Path.Combine(TestContext.CurrentContext.TestDirectory, "lal.xml");
             Loaders.UpdatePsiMod(psimodLocation);
             Loaders.UpdatePsiMod(psimodLocation);
-        }
+            return Task.CompletedTask;
+        });
+
         [Test]
-        public void TestUpdatePsiModObo()
+        [Category("ExternalService")]
+        [Category("PsiMod")]
+        public static Task TestUpdatePsiModObo() => ExternalServiceTestHelper.RunAsync("PSI-MOD", () =>
         {
             string testDirectory = Path.Combine(TestContext.CurrentContext.TestDirectory, "obo");
             Directory.CreateDirectory(testDirectory);
             var psiModOboLocation = Path.Combine(testDirectory, "psi-mod.obo");
 
-            using (StringWriter sw = new())
+            // RunAsync turns an outage into Assert.Ignore, which leaves this body at whichever download failed.
+            // Console.Out and the download folder are process-wide, so both are restored in finally: a skip that
+            // left Console.Out on a disposed StringWriter failed every later test's TearDown, and a leftover
+            // psi-mod.obo would fail the next run's "did not exist" assertion.
+            TextWriter originalOut = Console.Out;
+            try
             {
-                Console.SetOut(sw);
-                Loaders.UpdatePsiModObo(psiModOboLocation);
+                using (StringWriter sw = new())
+                {
+                    Console.SetOut(sw);
+                    Loaders.UpdatePsiModObo(psiModOboLocation);
 
-                string expected = "psi-mod.obo database did not exist, writing to disk\r\n";
-                Assert.AreEqual(expected, sw.ToString());
-                sw.Close();
+                    string expected = "psi-mod.obo database did not exist, writing to disk\r\n";
+                    Assert.AreEqual(expected, sw.ToString());
+                }
+
+                using (StringWriter sw = new())
+                {
+                    Console.SetOut(sw);
+                    Loaders.UpdatePsiModObo(psiModOboLocation);
+
+                    string expected = "psi-mod.obo database is up to date, doing nothing\r\n";
+                    Assert.AreEqual(expected, sw.ToString());
+                }
+
+                //create and empty obo that will be seen as different from the downloaded file and then be updated.
+                File.WriteAllText(psiModOboLocation, "");
+
+                using (StringWriter sw = new())
+                {
+                    Console.SetOut(sw);
+                    Loaders.UpdatePsiModObo(psiModOboLocation);
+
+                    string expected = "psi-mod.obo database updated, saving old version as backup\r\n";
+                    Assert.AreEqual(expected, sw.ToString());
+                }
+            }
+            finally
+            {
+                Console.SetOut(originalOut);
+                if (Directory.Exists(testDirectory))
+                {
+                    foreach (string file in Directory.GetFiles(testDirectory))
+                    {
+                        File.SetAttributes(file, FileAttributes.Normal);
+                        File.Delete(file);
+                    }
+                    Directory.Delete(testDirectory, false);
+                }
+            }
+            return Task.CompletedTask;
+        });
+
+        /// <summary>
+        /// Pins the reason <see cref="Loaders.DownloadContent"/> checks the status code: it used to stream a
+        /// 404 page to disk, and since the callers hash that file and move it into place, an outage could
+        /// install an error page as the PTM database. The failure then surfaced as a corrupt ontology much
+        /// later instead of as a failed download.
+        ///
+        /// Deliberately NOT routed through <see cref="ExternalServiceTestHelper.RunAsync"/>: it converts
+        /// HttpRequestException into a skip, and the thrown HttpRequestException is precisely what this test
+        /// asserts. EnsureReachable covers the outage case instead — if UniProt is unreachable the fixture is
+        /// skipped, so only a reachable host that answers non-success can fail this.
+        /// </summary>
+        [Test]
+        [Category("ExternalService")]
+        [Category("UniProt")]
+        public void DownloadContentRejectsNonSuccessInsteadOfWritingIt()
+        {
+            // Probe the host this test actually calls. It used to probe http://uniprot.org while the
+            // download below goes to https://rest.uniprot.org — a different host, so the probe could pass
+            // while the host that matters was down, which is how a UniProt outage turned this red instead
+            // of skipping it. The probe URL must answer 200; the download URL deliberately does not.
+            ExternalServiceTestHelper.EnsureReachable("UniProt", "https://rest.uniprot.org/uniprotkb/P02768.fasta");
+
+            // Same host, a path it answers 404 on — the shape of the bug, not a fabricated one.
+            string outputFile = Path.Combine(TestContext.CurrentContext.TestDirectory, "notFound.ptmlist.txt");
+            File.Delete(outputFile);
+
+            var e = Assert.Throws<HttpRequestException>(
+                () => Loaders.DownloadContent("https://rest.uniprot.org/docs/ptmlist.txt", outputFile));
+
+            // A non-success response must never reach disk, whatever the status. That half of the contract
+            // holds during an outage too, so it is asserted unconditionally.
+            Assert.IsFalse(File.Exists(outputFile), "a non-success response must not reach disk");
+
+            // The other half — that the status reaches the message — can only be checked against the 404
+            // this path is chosen to produce. A degraded UniProt substitutes a 5xx (observed live: 500 on
+            // every endpoint on 2026-08-21), which says nothing about the contract, so skip rather than
+            // fail. Without this the test reports a third-party outage as a code failure.
+            int status = 0;
+            foreach (string token in e.Message.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (token.Length == 3 && int.TryParse(token, out int parsed))
+                {
+                    status = parsed;
+                    break;
+                }
             }
 
-            using (StringWriter sw = new())
+            if (status >= 500 || status == 408 || status == 429)
             {
-                Console.SetOut(sw);
-                Loaders.UpdatePsiModObo(psiModOboLocation);
-
-                string expected = "psi-mod.obo database is up to date, doing nothing\r\n";
-                Assert.AreEqual(expected, sw.ToString());
-                sw.Close();
+                Assert.Ignore($"Skipping external-service test: UniProt unavailable (answered {status} where this " +
+                              "path normally answers 404). This is a third-party availability problem, not a code failure.");
             }
 
-            //create and empty obo that will be seen as different from the downloaded file and then be updated.
-            File.WriteAllText(psiModOboLocation, "");
-
-            using (StringWriter sw = new())
-            {
-                Console.SetOut(sw);
-                Loaders.UpdatePsiModObo(psiModOboLocation);
-
-                string expected = "psi-mod.obo database updated, saving old version as backup\r\n";
-                Assert.AreEqual(expected, sw.ToString());
-                sw.Close();
-            }
-
-            string[] files = Directory.GetFiles(testDirectory);
-            foreach (string file in files)
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-                File.Delete(file);
-            }
-            Directory.Delete(testDirectory, false);
-
-            // Now you have to restore default output stream
-            var standardOutput = new StreamWriter(Console.OpenStandardOutput())
-            {
-                AutoFlush = true
-            };
-            Console.SetOut(standardOutput);
+            Assert.IsTrue(e.Message.Contains("404"), $"the status belongs in the message, got: {e.Message}");
         }
+
+        // ---- DownloadContent, offline --------------------------------------------------------
+        //
+        // The live canary above proves the contract against the real UniProt. It cannot cover it: the
+        // required CI job, which is the only place coverage is collected, runs
+        // --filter "Category!=ExternalService". So the failure paths are driven here through a stubbed
+        // HttpClient instead, which is also the only way to reach a mid-transfer failure on demand.
+
+        /// <summary>An HttpMessageHandler that returns a caller-supplied response and records request URIs.</summary>
+        private sealed class StubHandler : HttpMessageHandler
+        {
+            private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+            public List<string> RequestedUris { get; } = new();
+
+            public StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) => _responder = responder;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                RequestedUris.Add(request.RequestUri.ToString());
+                return Task.FromResult(_responder(request));
+            }
+        }
+
+        /// <summary>A read-only stream that yields a few bytes and then throws, to simulate a mid-transfer failure.</summary>
+        private sealed class ThrowingStream : Stream
+        {
+            private int _bytesBeforeThrow;
+            public ThrowingStream(int bytesBeforeThrow) => _bytesBeforeThrow = bytesBeforeThrow;
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_bytesBeforeThrow <= 0)
+                    throw new IOException("simulated mid-stream failure");
+                int n = Math.Min(count, _bytesBeforeThrow);
+                for (int i = 0; i < n; i++) buffer[offset + i] = 0x41;
+                _bytesBeforeThrow -= n;
+                return n;
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
+        private static HttpClient ClientReturning(HttpStatusCode status, HttpContent content = null) =>
+            new(new StubHandler(_ => new HttpResponseMessage(status) { Content = content ?? new StringContent("body") }));
+
+        /// <summary>A directory of its own per test, so FileMode.CreateNew always meets a clean destination.</summary>
+        private static string FreshScratchDirectory()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "LoadersDownload_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        /// <summary>
+        /// The offline twin of <see cref="DownloadContentRejectsNonSuccessInsteadOfWritingIt"/>: the same
+        /// contract, without needing a host that is both reachable and willing to answer 404.
+        /// </summary>
+        [Test]
+        [TestCase(HttpStatusCode.NotFound)]
+        [TestCase(HttpStatusCode.InternalServerError)]
+        [TestCase(HttpStatusCode.Forbidden)]
+        public void DownloadContentNonSuccessThrowsAndWritesNothing(HttpStatusCode status)
+        {
+            string scratch = FreshScratchDirectory();
+            string outputFile = Path.Combine(scratch, "ontology.temp");
+
+            var e = Assert.Throws<HttpRequestException>(
+                () => Loaders.DownloadContent("https://example.invalid/ontology", outputFile, ClientReturning(status)));
+
+            Assert.IsTrue(e.Message.Contains(((int)status).ToString()),
+                $"the status belongs in the message, got: {e.Message}");
+            Assert.IsFalse(File.Exists(outputFile), "a non-success response must not reach disk");
+
+            Directory.Delete(scratch, true);
+        }
+
+        /// <summary>
+        /// A transfer that dies part-way must leave nothing behind, because the callers hash whatever file
+        /// they find and move it into place — a truncated ontology would be installed as a complete one.
+        ///
+        /// It arrives as HttpRequestException, not the underlying IOException, and the destination is never
+        /// created at all. DownloadContent calls GetAsync with the default HttpCompletionOption, so the whole
+        /// body is buffered while the request completes, before the FileStream is opened. That is what makes
+        /// this safe: the file cannot be half-written by a network failure, because there is no network left
+        /// to fail by the time the file exists. The cleanup in the catch below is therefore a guard against
+        /// the DISK failing mid-write, not the transfer.
+        /// </summary>
+        [Test]
+        public void DownloadContentMidTransferFailureThrowsAndWritesNothing()
+        {
+            string scratch = FreshScratchDirectory();
+            string outputFile = Path.Combine(scratch, "ontology.temp");
+
+            var content = new StreamContent(new ThrowingStream(bytesBeforeThrow: 8));
+
+            var e = Assert.Throws<HttpRequestException>(
+                () => Loaders.DownloadContent("https://example.invalid/ontology", outputFile,
+                    ClientReturning(HttpStatusCode.OK, content)));
+
+            Assert.IsInstanceOf<IOException>(e.InnerException, "the transport failure should still be reachable");
+            Assert.IsFalse(File.Exists(outputFile), "a failed transfer must leave nothing to be hashed");
+
+            Directory.Delete(scratch, true);
+        }
+
+        /// <summary>
+        /// The success path, which nothing else covers without a live host: the body reaches disk byte for
+        /// byte, under the name asked for, and the request goes to the URL asked for.
+        /// </summary>
+        [Test]
+        public void DownloadContentSuccessWritesTheBodyToTheNamedFile()
+        {
+            string scratch = FreshScratchDirectory();
+            string outputFile = Path.Combine(scratch, "ontology.temp");
+            const string url = "https://example.invalid/ontology";
+            const string body = "ID   PTM-0001\nDE   a small ontology payload\n//\n";
+
+            var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+            Loaders.DownloadContent(url, outputFile, new HttpClient(handler));
+
+            Assert.IsTrue(File.Exists(outputFile));
+            Assert.AreEqual(body, File.ReadAllText(outputFile));
+            CollectionAssert.AreEqual(new[] { url }, handler.RequestedUris);
+
+            Directory.Delete(scratch, true);
+        }
+
+        /// <summary>
+        /// A cleanup that cannot run must not replace the reason the download failed. TryDeletePartialDownload
+        /// swallows IOException precisely so the caller still sees the original fault; if it did not, a locked
+        /// scratch file would report "file in use" and bury the real cause.
+        /// </summary>
+        [Test]
+        public void DownloadContentFailedCleanupStillSurfacesTheOriginalFailure()
+        {
+            string scratch = FreshScratchDirectory();
+            string outputFile = Path.Combine(scratch, "ontology.temp");
+            File.WriteAllText(outputFile, "leftover");
+
+            // Held open with no sharing, so CreateNew fails AND the cleanup's File.Delete cannot succeed.
+            using (FileStream held = new(outputFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Throws<IOException>(
+                    () => Loaders.DownloadContent("https://example.invalid/ontology", outputFile,
+                        ClientReturning(HttpStatusCode.OK)));
+
+                Assert.IsTrue(File.Exists(outputFile), "the undeletable file is still there; the swallow is what lets the real error through");
+            }
+
+            Directory.Delete(scratch, true);
+        }
+
+        /// <summary>
+        /// Pins a sharp edge deliberately rather than leaving it to be discovered. DownloadContent opens the
+        /// destination with FileMode.CreateNew INSIDE its try, so an existing file makes the FileStream
+        /// constructor throw, and the catch then removes that file even though this call never wrote it.
+        ///
+        /// That is survivable only because every caller passes "<real destination>.temp" — the file being
+        /// removed is a leftover scratch file from an interrupted run, never an installed ontology, and
+        /// clearing it is what lets the next run succeed. Were DownloadContent ever pointed at a real
+        /// destination, this would delete it. ProteinDbRetriever does not share the hazard: it writes
+        /// through a Guid-tokened ".partial" and moves it into place.
+        /// </summary>
+        [Test]
+        public void DownloadContentExistingDestinationThrowsAndClearsTheStaleFile()
+        {
+            string scratch = FreshScratchDirectory();
+            string outputFile = Path.Combine(scratch, "ontology.temp");
+            File.WriteAllText(outputFile, "a leftover from an interrupted run");
+
+            Assert.Throws<IOException>(
+                () => Loaders.DownloadContent("https://example.invalid/ontology", outputFile,
+                    ClientReturning(HttpStatusCode.OK)));
+
+            Assert.IsFalse(File.Exists(outputFile), "the stale scratch file is cleared so the next run can proceed");
+
+            Directory.Delete(scratch, true);
+        }
+
         [Test]
         public void TestUpdateElements()
         {
@@ -374,15 +648,20 @@ namespace Test.DatabaseTests
         }
 
         [Test]
-        public void TestUpdateUniprot()
+        [Category("ExternalService")]
+        [Category("UniProt")]
+        public static Task TestUpdateUniprot() => ExternalServiceTestHelper.RunAsync("UniProt", () =>
         {
             var uniprotLocation = Path.Combine(TestContext.CurrentContext.TestDirectory, "ptmlist.txt");
             Loaders.UpdateUniprot(uniprotLocation);
             Loaders.UpdateUniprot(uniprotLocation);
-        } 
+            return Task.CompletedTask;
+        });
 
+        // Downloads from uniprot.org, unimod.org and github.com in one test.
         [Test]
-        public void FilesEqualHash()
+        [Category("ExternalService")]
+        public static Task FilesEqualHash() => ExternalServiceTestHelper.RunAsync("UniProt/Unimod/PSI-MOD", () =>
         {
             var fake = Path.Combine(TestContext.CurrentContext.TestDirectory, "fake.txt");
             using (StreamWriter file = new StreamWriter(fake))
@@ -399,7 +678,8 @@ namespace Test.DatabaseTests
             fake = Path.Combine(TestContext.CurrentContext.TestDirectory, "fake3.txt");
             using (StreamWriter file = new StreamWriter(fake))
                 file.WriteLine("fake");
-        }
+            return Task.CompletedTask;
+        });
 
         [Test]
         public void TestPsiModLoading()
@@ -425,9 +705,220 @@ namespace Test.DatabaseTests
             Assert.IsTrue(anyNegativeValue);
         }
 
+        /// <summary>
+        /// The formal-charge adjustment is what makes a trimethylated lysine addable to a neutral peptide
+        /// mass. Getting it wrong is a silent one-proton error on every trimethyl site, so the arithmetic
+        /// is pinned here rather than left to be inferred from the file or the code.
+        ///
+        /// UniProt writes N6,N6,N6-trimethyllysine the way it exists on the protein: "CF C3 H7", the
+        /// quaternary ammonium. That nitrogen carries a permanent positive charge and so needs no proton
+        /// to acquire one -- which means the formula as written CANNOT simply be added to a peptide, being
+        /// one hydrogen heavier than the neutral increment. PSI-MOD MOD:00083 carries FormalCharge 1+, and
+        /// subtracting it is what turns 43.05 into the 42.04695 that Unimod calls Trimethyl.
+        ///
+        /// The trap for anyone changing this code: MM and CF are not interchangeable inputs. UniProt's
+        /// "MM 43.054227" is the CATION mass -- an electron lighter than the C3H7 formula mass, which is
+        /// exactly why the two differ by 0.000548 -- so a PROTON is the right thing to subtract from it.
+        /// A mass derived from the FORMULA still has that electron and needs a HYDROGEN ATOM removed
+        /// instead. The two subtractions differ by 0.549 mDa: small enough to survive a loose tolerance,
+        /// and wrong in every spectrum. The last assertion here states that difference so a change that
+        /// reuses the proton path for a formula-derived mass fails on this test rather than in someone's
+        /// search results.
+        /// </summary>
         [Test]
-        public void FilesLoading() //delete mzLib\Test\bin\x64\Debug to update your local unimod list
+        public void TrimethylLysine_FormalChargeAdjustmentYieldsTheNeutralMassIncrement()
         {
+            string psiModPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", "PSI-MOD.obo");
+            Dictionary<string, int> formalCharges = Loaders.GetFormalChargesDictionary(Loaders.ReadPsiModFile(psiModPath));
+            Assert.AreEqual(1, formalCharges["PSI-MOD; MOD:00083"],
+                "the fixture must still carry the 1+ charge this test is about");
+
+            Modification adjusted = ReadSingleModification(TrimethylLysineEntry, formalCharges);
+            Modification unadjusted = ReadSingleModification(TrimethylLysineEntry, new Dictionary<string, int>());
+
+            double neutralIncrement = ChemicalFormula.ParseFormula("C3H6").MonoisotopicMass;  // Unimod 37, Trimethyl
+
+            // The thing that actually matters: what comes out is addable to a neutral peptide mass as it
+            // stands, in both the mass and the formula.
+            Assert.That(adjusted.MonoisotopicMass, Is.EqualTo(neutralIncrement).Within(1e-6),
+                "a trimethylated lysine must contribute the NEUTRAL increment, not the charged species");
+            Assert.AreEqual("C3H6", adjusted.ChemicalFormula.Formula,
+                "the formula has to lose the hydrogen too, or formula and mass disagree");
+
+            // Without the dictionary the adjustment cannot fire, so the assertions above cannot be passing
+            // by coincidence -- and this is precisely the one-proton error the adjustment exists to prevent.
+            Assert.That(unadjusted.MonoisotopicMass, Is.EqualTo(43.054227).Within(1e-6));
+            Assert.AreEqual("C3H7", unadjusted.ChemicalFormula.Formula);
+            Assert.That(unadjusted.MonoisotopicMass - adjusted.MonoisotopicMass,
+                Is.EqualTo(Constants.ProtonMass).Within(1e-6),
+                "the MM line is a cation mass, so a proton is what comes off it");
+
+            // The trap, stated as arithmetic. A formula-derived mass needs a hydrogen ATOM removed; reusing
+            // the proton leaves an electron behind.
+            double formulaMass = ChemicalFormula.ParseFormula("C3H7").MonoisotopicMass;
+            double hydrogenAtom = PeriodicTable.GetElement("H").PrincipalIsotope.AtomicMass;
+            Assert.That(formulaMass - hydrogenAtom, Is.EqualTo(neutralIncrement).Within(1e-6),
+                "a CF-derived mass reaches the neutral increment by losing a hydrogen atom");
+            Assert.That(formulaMass - Constants.ProtonMass - neutralIncrement, Is.EqualTo(0.000549).Within(1e-5),
+                "and losing a proton instead leaves it an electron mass too heavy");
+        }
+
+        /// <summary>
+        /// The UniProt ptmlist entry for N6,N6,N6-trimethyllysine, verbatim but for the MT line the loader
+        /// requires. Kept as text rather than read from the shipped ptmlist so the test states the input it
+        /// is reasoning about.
+        /// </summary>
+        private const string TrimethylLysineEntry =
+            "ID   N6,N6,N6-trimethyllysine\r\n" +
+            "MT   UniProt\r\n" +
+            "FT   MOD_RES\r\n" +
+            "TG   Lysine.\r\n" +
+            "PP   Anywhere.\r\n" +
+            "CF   C3 H7\r\n" +
+            "MM   43.054227\r\n" +
+            "DR   PSI-MOD; MOD:00083.\r\n" +
+            "//";
+
+        private static Modification ReadSingleModification(string ptmListText, Dictionary<string, int> formalCharges)
+        {
+            using StreamReader reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(ptmListText)));
+            return ModificationLoader.ReadModsFromFile(reader, formalCharges, out List<(Modification, string)> _).Single();
+        }
+
+        private static Modification ReadSingleModificationThroughPtmListLoader(string ptmListText, Dictionary<string, int> formalCharges)
+        {
+            using StreamReader reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(ptmListText)));
+#pragma warning disable CS0618 // PtmListLoader is obsolete in favour of ModificationLoader; the point here is that it still agrees
+            return PtmListLoader.ReadModsFromFile(reader, formalCharges, out List<(Modification, string)> _).Single();
+#pragma warning restore CS0618
+        }
+
+        /// <summary>
+        /// The same invariant through the other public entry point. PtmListLoader is obsolete and is being
+        /// reduced to a forward onto ModificationLoader (#1182), which deletes a second copy of the
+        /// formal-charge arithmetic -- so the two have to agree on the one number where disagreeing would be
+        /// silent. Asserting equality alone would pass if BOTH went wrong together, so this pins the value.
+        /// </summary>
+        [Test]
+        public void TrimethylLysine_FormalChargeAdjustmentIsTheSameThroughPtmListLoader()
+        {
+            string psiModPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", "PSI-MOD.obo");
+            Dictionary<string, int> formalCharges = Loaders.GetFormalChargesDictionary(Loaders.ReadPsiModFile(psiModPath));
+
+            Modification viaModificationLoader = ReadSingleModification(TrimethylLysineEntry, formalCharges);
+            Modification viaPtmListLoader = ReadSingleModificationThroughPtmListLoader(TrimethylLysineEntry, formalCharges);
+
+            double neutralIncrement = ChemicalFormula.ParseFormula("C3H6").MonoisotopicMass;
+
+            Assert.That(viaPtmListLoader.MonoisotopicMass, Is.EqualTo(neutralIncrement).Within(1e-6),
+                "the obsolete entry point must reach the same neutral increment");
+            Assert.AreEqual("C3H6", viaPtmListLoader.ChemicalFormula.Formula);
+            Assert.That(viaPtmListLoader.MonoisotopicMass, Is.EqualTo(viaModificationLoader.MonoisotopicMass).Within(1e-9),
+                "the two loaders must not disagree about a mass");
+        }
+
+        /// <summary>
+        /// PSI-MOD writes a formal charge as magnitude then sign ("1+", "2-"). The XML reader used to keep
+        /// only the digits, so every negative charge came back positive. The dictionary drives the proton
+        /// correction in the ptmlist loaders, so a flipped sign moves an anionic modification by two
+        /// protons in the wrong direction: it loses a hydrogen it should have gained. TestPsiModLoading
+        /// already guards the OBO-text reader, which had its sign fixed separately; this pins the XML
+        /// reader, which is the one MetaMorpheus calls.
+        /// </summary>
+        [Test]
+        public void PsiModXml_FormalChargesKeepTheirSign()
+        {
+            Dictionary<string, int> formalCharges = Loaders.GetFormalChargesDictionary(Loaders.LoadPsiMod(TestOntologies.PsiModXml));
+
+            Assert.AreEqual(1, formalCharges["PSI-MOD; MOD:00083"], "N6,N6,N6-trimethyllysine is 1+");
+            Assert.AreEqual(-1, formalCharges["PSI-MOD; MOD:01701"], "deprotonated residue is 1-");
+            Assert.AreEqual(-2, formalCharges["PSI-MOD; MOD:00145"], "tetrakis-L-cysteinyl iron is 2-");
+            Assert.AreEqual(-3, formalCharges["PSI-MOD; MOD:00147"], "hexakis-L-cysteinyl triiron trisulfide is 3-");
+            // The fixture is a trimmed ontology; a re-trim that dropped the anionic terms would leave this test
+            // green against nothing, so require that negative charges are actually present.
+            Assert.That(formalCharges.Values.Count(v => v < 0), Is.GreaterThan(0));
+
+            // The OBO-text reader parses the same ontology; the two must not disagree about a sign.
+            string psiModOboPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", "PSI-MOD.obo");
+            Dictionary<string, int> fromObo = Loaders.GetFormalChargesDictionary(Loaders.ReadPsiModFile(psiModOboPath));
+            foreach (var (accession, charge) in formalCharges)
+            {
+                if (fromObo.TryGetValue(accession, out int oboCharge))
+                    Assert.AreEqual(oboCharge, charge, accession);
+            }
+        }
+
+        /// <summary>
+        /// The other half of the sign: a negative formal charge has to ADD a hydrogen to the formula, and so
+        /// about a proton to the mass, mirroring the trimethyllysine case above. The entry is synthetic, a
+        /// carboxylate written as the anion, because no current ptmlist entry cross-references a negatively
+        /// charged PSI-MOD term; that is why the flipped sign has so far been silent.
+        /// </summary>
+        [Test]
+        public void NegativeFormalCharge_AdjustmentAddsAProton()
+        {
+            Dictionary<string, int> formalCharges = Loaders.GetFormalChargesDictionary(Loaders.LoadPsiMod(TestOntologies.PsiModXml));
+            const string anionEntry =
+                "ID   Test carboxylate anion\r\n" +
+                "MT   UniProt\r\n" +
+                "FT   MOD_RES\r\n" +
+                "TG   Glycine.\r\n" +
+                "PP   Anywhere.\r\n" +
+                "CF   C2 H3 O2\r\n" +
+                "MM   59.013853\r\n" +
+                "DR   PSI-MOD; MOD:01701.\r\n" +
+                "//";
+
+            Modification adjusted = ReadSingleModification(anionEntry, formalCharges);
+            Modification unadjusted = ReadSingleModification(anionEntry, new Dictionary<string, int>());
+
+            Assert.AreEqual("C2H4O2", adjusted.ChemicalFormula.Formula, "a 1- charge puts a hydrogen back on the formula");
+            Assert.That(adjusted.MonoisotopicMass, Is.EqualTo(adjusted.ChemicalFormula.MonoisotopicMass).Within(1e-9),
+                "and the mass is the corrected formula's");
+            // The MM line is the anion's mass, rounded to six decimals, so it is one proton below the result
+            // to within that rounding.
+            Assert.That(adjusted.MonoisotopicMass - unadjusted.MonoisotopicMass,
+                Is.EqualTo(Constants.ProtonMass).Within(1e-6), "which is a proton above the anion's MM line");
+        }
+
+        /// <summary>
+        /// A charged entry with an MM line but no CF line has no formula to correct, so both loaders fall back
+        /// to subtracting one proton per charge from the MM line.
+        /// </summary>
+        [Test]
+        public void FormalChargeWithoutAFormula_SubtractsAProtonFromTheMmLine()
+        {
+            var formalCharges = new Dictionary<string, int> { { "PSI-MOD; MOD:00083", 1 } };
+            const string noFormulaEntry =
+                "ID   Test charged mod without a formula\r\n" +
+                "MT   UniProt\r\n" +
+                "FT   MOD_RES\r\n" +
+                "TG   Lysine.\r\n" +
+                "PP   Anywhere.\r\n" +
+                "MM   43.054227\r\n" +
+                "DR   PSI-MOD; MOD:00083.\r\n" +
+                "//";
+
+            Modification viaModificationLoader = ReadSingleModification(noFormulaEntry, formalCharges);
+            Modification viaPtmListLoader = ReadSingleModificationThroughPtmListLoader(noFormulaEntry, formalCharges);
+
+            Assert.That(viaModificationLoader.ChemicalFormula, Is.Null);
+            Assert.That(viaModificationLoader.MonoisotopicMass, Is.EqualTo(43.054227 - Constants.ProtonMass).Within(1e-9));
+            Assert.That(viaPtmListLoader.ChemicalFormula, Is.Null);
+            Assert.That(viaPtmListLoader.MonoisotopicMass, Is.EqualTo(43.054227 - Constants.ProtonMass).Within(1e-9));
+        }
+
+        /// <summary>
+        /// Live canary for the Loaders.Load* download-on-first-use path. Its count assertions (>2700 Unimod
+        /// modifications, >=300 UniProt PTMs) only mean anything against the real ontologies, so it keeps the
+        /// *2 filenames — which are deliberately absent from the output directory, so Load* downloads them.
+        /// Tests that just need a modification list use the trimmed fixtures via TestOntologies instead.
+        /// </summary>
+        [Test]
+        [Category("ExternalService")]
+        public static Task FilesLoading() => ExternalServiceTestHelper.RunAsync("UniProt/Unimod/PSI-MOD", () =>
+        {
+            //delete mzLib\Test\bin\Debug to update your local unimod list
             string uniModPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "unimod_tables2.xml");
             string psiModPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "PSI-MOD.obo2.xml");
             string uniProtPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "ptmlist2.txt");
@@ -505,7 +996,8 @@ namespace Test.DatabaseTests
             File.Delete(uniModPath);
             File.Delete(psiModPath);
             File.Delete(uniProtPath);
-        }
+            return Task.CompletedTask;
+        });
 
         /// <summary>
         /// Tests loading an annotated PTM with a longer known motif (>1 character in the motif)
@@ -631,7 +1123,7 @@ namespace Test.DatabaseTests
         [Test]
         public void MultiMod_ProteinDbWriter()
         {
-            var sampleModList = PtmListLoader
+            var sampleModList = ModificationLoader
                 .ReadModsFromFile(Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", "z.txt"),
                     out var errors).ToList();
             var currentMod = sampleModList.First();
@@ -910,15 +1402,25 @@ namespace Test.DatabaseTests
             Assert.AreNotEqual(proteinList[2].Accession, proteinList[4].Accession);
         }
 
+        /// <summary>
+        /// Live canary for <see cref="ProteinDbRetriever.RetrieveProteome"/>. Carries
+        /// [Category("ExternalService")] so a UniProt outage cannot redden the required CI job, and runs
+        /// through <see cref="ExternalServiceTestHelper.RunAsync"/> so an outage SKIPS while a contract
+        /// break FAILS — a separation that only became possible once the retriever stopped reporting both
+        /// as null. The offline coverage of the failure contract lives in
+        /// <see cref="ProteinDbRetrieverTests"/>.
+        /// </summary>
         [Test]
-        public static void TestRetrieveUniProtProteome()
+        [Category("ExternalService")]
+        [Category("UniProt")]
+        public static Task TestRetrieveUniProtProteome() => ExternalServiceTestHelper.RunAsync("UniProt", () =>
         {
             string filepath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests");
 
             //UP000008595 is Uukuniemi virus (strain S23) (Uuk) which only has 4 proteins
             string returnedFilePath = ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.fasta, ProteinDbRetriever.Reviewed.yes, ProteinDbRetriever.Compress.yes, ProteinDbRetriever.IncludeIsoforms.yes);
 
-            filepath += "\\UP000008595_reviewed_isoform.fasta.gz";
+            filepath = Path.Combine(filepath, "UP000008595_reviewed_isoform.fasta.gz");
 
             Assert.AreEqual(filepath, returnedFilePath);
             Assert.IsTrue(File.Exists(filepath));
@@ -943,46 +1445,32 @@ namespace Test.DatabaseTests
 
             File.Delete(filepath);
 
-            //fasta; unreviewed; non-compressed; no isoforms
-            filepath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests");
-            returnedFilePath = ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.fasta, ProteinDbRetriever.Reviewed.no, ProteinDbRetriever.Compress.no, ProteinDbRetriever.IncludeIsoforms.no);
-            filepath += "\\UP000008595_unreviewed.fasta";
-            Assert.AreEqual(filepath, returnedFilePath);
-            Assert.IsTrue(File.Exists(filepath));
-            File.Delete(filepath);
-
-            //xml; reviewed; compresseded; no isoforms
+            //xml; reviewed; compressed; no isoforms. This one used to save UniProt's 404 page under a .xml
+            //name and pass, because the only thing asserted was that some file had been written.
             filepath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests");
             returnedFilePath = ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.xml, ProteinDbRetriever.Reviewed.yes, ProteinDbRetriever.Compress.yes, ProteinDbRetriever.IncludeIsoforms.no);
-            filepath += "\\UP000008595_reviewed.xml.gz";
+            filepath = Path.Combine(filepath, "UP000008595_reviewed.xml.gz");
             Assert.AreEqual(filepath, returnedFilePath);
             Assert.IsTrue(File.Exists(filepath));
             File.Delete(filepath);
 
-            //xml; unreviewed; non-compresseded; no isoforms
+            //Uukuniemi virus is entirely reviewed, so asking for its unreviewed entries matches nothing.
+            //That used to be a zero-byte file whose path was returned as a success.
             filepath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests");
-            returnedFilePath = ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.xml, ProteinDbRetriever.Reviewed.no, ProteinDbRetriever.Compress.no, ProteinDbRetriever.IncludeIsoforms.no);
-            filepath += "\\UP000008595_unreviewed.xml";
-            Assert.AreEqual(filepath, returnedFilePath);
-            Assert.IsTrue(File.Exists(filepath));
-            File.Delete(filepath);
+            Assert.Throws<MzLibException>(() => ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.fasta, ProteinDbRetriever.Reviewed.no, ProteinDbRetriever.Compress.no, ProteinDbRetriever.IncludeIsoforms.no));
+            Assert.IsFalse(File.Exists(Path.Combine(filepath, "UP000008595_unreviewed.fasta")));
 
-            //junk null return
-            filepath = "pathDoesNotExists";
-            returnedFilePath = ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.xml, ProteinDbRetriever.Reviewed.no, ProteinDbRetriever.Compress.no, ProteinDbRetriever.IncludeIsoforms.no);
-            filepath += "\\UP000008595_unreviewed.xml";
-            Assert.IsNull(returnedFilePath);
+            return Task.CompletedTask;
+        });
 
-            //we don't support filetypes other than fasta or xml currently
-            //requesting gff or other file formats will return null for now.
-            filepath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests");
-            returnedFilePath = ProteinDbRetriever.RetrieveProteome("UP000008595", filepath, ProteinDbRetriever.ProteomeFormat.gff, ProteinDbRetriever.Reviewed.no, ProteinDbRetriever.Compress.no, ProteinDbRetriever.IncludeIsoforms.no);
-            filepath += "\\UP000008595_unreviewed.xml";
-            Assert.IsNull(returnedFilePath);
-        }
-
+        /// <summary>
+        /// Live canary for <see cref="ProteinDbRetriever.DownloadAvailableUniProtProteomes"/>; see the
+        /// remarks on <see cref="TestRetrieveUniProtProteome"/> for why it is categorised and wrapped.
+        /// </summary>
         [Test]
-        public static void TestDownloadAvailableUniProtProteomes()
+        [Category("ExternalService")]
+        [Category("UniProt")]
+        public static Task TestDownloadAvailableUniProtProteomes() => ExternalServiceTestHelper.RunAsync("UniProt", () =>
         {
             string filepath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests");
             string downloadedFilePath = ProteinDbRetriever.DownloadAvailableUniProtProteomes(filepath);
@@ -994,37 +1482,25 @@ namespace Test.DatabaseTests
             Assert.AreEqual("Homo sapiens (Human)", uniprotProteoms["UP000005640"]);
 
             File.Delete(downloadedFilePath);
-            uniprotProteoms.Clear();
 
-            //test different types of compression
-            uniprotProteoms = ProteinDbRetriever.UniprotProteomesList(Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests", @"b_availableUniProtProteomes.txt"));
-            Assert.IsTrue(uniprotProteoms.Keys.Contains("UP000005640"));
-            Assert.AreEqual("Homo sapiens (Human)", uniprotProteoms["UP000005640"]);
-            uniprotProteoms.Clear();
+            return Task.CompletedTask;
+        });
 
-            uniprotProteoms = ProteinDbRetriever.UniprotProteomesList(Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests", @"b_availableUniProtProteomes.txt.gz"));
-            Assert.IsTrue(uniprotProteoms.Keys.Contains("UP000005640"));
-            Assert.AreEqual("Homo sapiens (Human)", uniprotProteoms["UP000005640"]);
-            uniprotProteoms.Clear();
+        /// <summary>
+        /// Reading a downloaded proteome catalogue needs no network, so it is tested offline in the required
+        /// CI job. The failure contract for bad paths and extensions lives in <see cref="ProteinDbRetrieverTests"/>.
+        /// </summary>
+        [Test]
+        public static void TestUniprotProteomesListReadsEveryCompression()
+        {
+            foreach (string fileName in new[] { "b_availableUniProtProteomes.txt", "b_availableUniProtProteomes.txt.gz", "b_availableUniProtProteomes.zip" })
+            {
+                Dictionary<string, string> uniprotProteoms = ProteinDbRetriever.UniprotProteomesList(
+                    Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests", fileName));
 
-            uniprotProteoms = ProteinDbRetriever.UniprotProteomesList(Path.Combine(TestContext.CurrentContext.TestDirectory, @"DatabaseTests", @"b_availableUniProtProteomes.zip"));
-            Assert.IsTrue(uniprotProteoms.Keys.Contains("UP000005640"));
-            Assert.AreEqual("Homo sapiens (Human)", uniprotProteoms["UP000005640"]);
-            uniprotProteoms.Clear();
-
-            //return null for bad filepath
-            filepath = "bubba";
-            downloadedFilePath = ProteinDbRetriever.DownloadAvailableUniProtProteomes(filepath);
-            Assert.IsNull(downloadedFilePath);
-
-            //bad file path returns null
-            uniprotProteoms = ProteinDbRetriever.UniprotProteomesList("badFilePath");
-            Assert.IsNull(uniprotProteoms);
-
-
-            //wrong file extension returns null
-            uniprotProteoms = ProteinDbRetriever.UniprotProteomesList(Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", @"bad.fasta"));
-            Assert.IsNull(uniprotProteoms);
+                Assert.IsTrue(uniprotProteoms.Keys.Contains("UP000005640"), fileName);
+                Assert.AreEqual("Homo sapiens (Human)", uniprotProteoms["UP000005640"], fileName);
+            }
         }
 
         [Test]
@@ -1152,6 +1628,83 @@ namespace Test.DatabaseTests
             Assert.That(proteins.All(p => p.IsEntrapment), Is.True);
             Assert.That(proteins.All(p => p.Accession.StartsWith("Random_")), Is.True);
 
+            File.Delete(fastapath);
+        }
+
+        [Test]
+        [TestCase("Random_P12345_f0", true)]
+        [TestCase("Random_foreign_P12345", true)]
+        [TestCase("random_p12345", true, Description = "case-insensitive")]
+        [TestCase("P12345_RANDOM", true, Description = "anywhere, not only a prefix")]
+        [TestCase("DECOY_Random_P12345_f0", true, Description = "a decoy of entrapment is still entrapment")]
+        [TestCase("P12345", false)]
+        [TestCase("DECOY_P12345", false)]
+        [TestCase("", false)]
+        [TestCase(null, false)]
+        public static void IsEntrapmentAccession_IsTheLoadersRule(string accession, bool expected)
+        {
+            Assert.That(ProteinDbLoader.IsEntrapmentAccession(accession), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public static void IsEntrapmentAccession_TakesTheIdentifier_AndRefusesAnEmptyOne()
+        {
+            Assert.That(ProteinDbLoader.IsEntrapmentAccession("Shuffled_P1", "shuffled"), Is.True);
+            Assert.That(ProteinDbLoader.IsEntrapmentAccession("Random_P1", "Shuffled"), Is.False);
+            Assert.Throws<ArgumentException>(() => ProteinDbLoader.IsEntrapmentAccession("P1", ""));
+            Assert.Throws<ArgumentException>(() => ProteinDbLoader.IsEntrapmentAccession("P1", null));
+        }
+
+        /// <summary>
+        /// The predicate restates a rule the loaders write inline, so this pins the two together: for every
+        /// accession, it answers what LoadProteinFasta decided when it marked the protein.
+        /// </summary>
+        [Test]
+        public static void IsEntrapmentAccession_AgreesWithLoadProteinFasta()
+        {
+            string[] accessions = { "Random_PROT1_f0", "random_prot2", "PROT3_Random", "PROT4", "RANDOMPROT5", "PROT6" };
+            string fastapath = Path.Combine(TestContext.CurrentContext.TestDirectory, "test_entrapment_predicate.fasta");
+            File.WriteAllText(fastapath, string.Concat(accessions.Select(a => $">sp|{a}|{a} desc\nPEPTIDEK\n")));
+
+            var proteins = ProteinDbLoader.LoadProteinFasta(fastapath, true, DecoyType.None, false, out var errors);
+            File.Delete(fastapath);
+
+            Assert.That(errors, Is.Empty);
+            Assert.That(proteins.Select(p => p.Accession), Is.EqualTo(accessions));
+            foreach (var protein in proteins)
+            {
+                Assert.That(ProteinDbLoader.IsEntrapmentAccession(protein.Accession), Is.EqualTo(protein.IsEntrapment), protein.Accession);
+            }
+            Assert.That(proteins.Count(p => p.IsEntrapment), Is.EqualTo(4));
+        }
+
+        [Test]
+        public static void IsEntrapmentAccession_AgreesWithLoadProteinXml()
+        {
+            string[] accessions = { "Random_PROT1_f0", "random_prot2", "PROT3", "PROT4_RANDOM" };
+            string xmlpath = Path.Combine(TestContext.CurrentContext.TestDirectory, "test_entrapment_predicate.xml");
+            ProteinDbWriter.WriteXmlDatabase(new Dictionary<string, HashSet<Tuple<int, Modification>>>(),
+                accessions.Select(a => new Protein("PEPTIDEK", a)).ToList(), xmlpath);
+
+            var proteins = ProteinDbLoader.LoadProteinXML(xmlpath, true, DecoyType.None, null, false, null, out _);
+            File.Delete(xmlpath);
+
+            Assert.That(proteins.Select(p => p.Accession), Is.EqualTo(accessions));
+            Assert.That(proteins.Select(p => p.IsEntrapment), Is.EqualTo(accessions.Select(a => ProteinDbLoader.IsEntrapmentAccession(a))));
+        }
+
+        /// <summary>
+        /// The loaders now share IsEntrapmentAccession, which refuses an empty identifier. Before, an empty
+        /// one matched every accession and silently loaded the whole database as entrapment.
+        /// </summary>
+        [Test]
+        public static void EntrapmentFasta_EmptyIdentifier_Throws()
+        {
+            string fastapath = Path.Combine(TestContext.CurrentContext.TestDirectory, "test_entrapment_empty_identifier.fasta");
+            File.WriteAllText(fastapath, ">sp|PROT1|Prot1 desc\nPEPTIDEK\n");
+
+            Assert.Throws<ArgumentException>(() =>
+                ProteinDbLoader.LoadProteinFasta(fastapath, true, DecoyType.None, false, out _, entrapmentIdentifier: ""));
             File.Delete(fastapath);
         }
 
@@ -1370,5 +1923,291 @@ namespace Test.DatabaseTests
             Assert.That(readInTargetCount, Is.EqualTo(2));
             Assert.That(readInDecoyCount, Is.EqualTo(2));
         }
+
+        /// <summary>
+        /// PtmListLoader forwards to ModificationLoader rather than carrying its own copy of the parser.
+        /// These pin the two together on every mods file mzLib ships, so a future change to one cannot
+        /// silently diverge from the other while the deprecated entry point is still public.
+        /// </summary>
+        [Test]
+        [TestCase("DataFiles", "Ontologies", "ptmlist.txt")]
+        [TestCase("ModificationTests", "", "ModsWithComments.txt")]
+        [TestCase("ModificationTests", "", "ProteaseMods.txt")]
+        [TestCase("Transcriptomics", "TestData", "RnaMods.txt")]
+        [TestCase("Resources", "", "RnaMods.txt")]
+        public static void DeprecatedPtmListLoaderMatchesModificationLoader(string folder, string subFolder, string modsFile)
+        {
+            string path = subFolder.Length == 0
+                ? Path.Combine(TestContext.CurrentContext.TestDirectory, folder, modsFile)
+                : Path.Combine(TestContext.CurrentContext.TestDirectory, folder, subFolder, modsFile);
+            Assert.That(File.Exists(path), Is.True, $"{modsFile} is missing from the test data");
+
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            var viaDeprecated = PtmListLoader.ReadModsFromFile(path, out var deprecatedWarnings).ToList();
+#pragma warning restore CS0618
+            var viaReplacement = ModificationLoader.ReadModsFromFile(path, out var replacementWarnings).ToList();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(viaDeprecated.Select(Describe).OrderBy(s => s),
+                    Is.EqualTo(viaReplacement.Select(Describe).OrderBy(s => s)));
+                Assert.That(deprecatedWarnings, Has.Count.EqualTo(replacementWarnings.Count));
+            });
+        }
+
+        /// <summary>
+        /// The shipped RnaMods.txt is the file with BM and BL entries, which the deleted copy of the
+        /// parser dropped. Through the forward they come back as their own subtypes.
+        /// </summary>
+        [Test]
+        public static void DeprecatedPtmListLoaderReadsBackboneAndBaseModificationsFromTheShippedRnaMods()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "Resources", "RnaMods.txt");
+
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            var viaDeprecated = PtmListLoader.ReadModsFromFile(path, out _).ToList();
+#pragma warning restore CS0618
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(viaDeprecated, Has.Some.InstanceOf<BackboneModification>());
+                Assert.That(viaDeprecated, Has.Some.InstanceOf<BaseModification>());
+            });
+        }
+
+        private static string Describe(Modification m) =>
+            $"{m.GetType().Name}|{m.IdWithMotif}|{m.ModificationType}|{m.MonoisotopicMass}|{m.LocationRestriction}|"
+            + $"DI:{Flatten(m.DiagnosticIons)}|NL:{Flatten(m.NeutralLosses)}";
+
+        private static string Flatten(Dictionary<DissociationType, List<double>> byDissociationType) =>
+            byDissociationType == null
+                ? "-"
+                : string.Join(";", byDissociationType.OrderBy(k => k.Key)
+                    .Select(k => k.Key + "=" + string.Join(",", k.Value.OrderBy(v => v))));
+
+        /// <summary>
+        /// Two dissociation keys cannot be resolved by a plain Enum.TryParse and have to be special-cased
+        /// ahead of it. "MPD" is itself an enum member -- MS:1000435 photodissociation, the parent of
+        /// MS:1000262 IRMPD in the PSI-MS ontology -- so a generic parse succeeds and shadows the intended
+        /// IRMPD mapping. "Any" has no member at all, since the enum spells it AnyActivationType, so a
+        /// generic parse resolves it to nothing and the entry is dropped without warning.
+        /// </summary>
+        [Test]
+        [TestCase("Any", DissociationType.AnyActivationType)]
+        [TestCase("any", DissociationType.AnyActivationType)]
+        [TestCase("MPD", DissociationType.IRMPD)]
+        [TestCase("mpd", DissociationType.IRMPD)]
+        [TestCase("HCD", DissociationType.HCD)]
+        [TestCase("hcd", DissociationType.HCD)]
+        [TestCase("ETD", DissociationType.ETD)]
+        [TestCase("UVPD", DissociationType.UVPD)]
+        public static void DissociationKeysResolveAsIntended(string key, DissociationType expected)
+        {
+            var parsed = ModificationLoader.DiagnosticIonsAndNeutralLosses(
+                $"{key}:H2O", new Dictionary<DissociationType, List<double>>());
+
+            Assert.That(parsed.Keys, Is.EquivalentTo(new[] { expected }));
+        }
+
+        /// <summary>
+        /// An unrecognised dissociation type is not merely skipped: it throws internally, the surrounding
+        /// catch swallows it, and the whole dictionary is discarded, so the modification loses every
+        /// diagnostic ion and neutral loss it had. Pre-existing behaviour, pinned here because it is what
+        /// made the unresolvable "Any" spelling costly rather than harmless.
+        /// </summary>
+        [Test]
+        public static void UnrecognisedDissociationKeyDiscardsTheWholeEntry()
+        {
+            var started = new Dictionary<DissociationType, List<double>>
+            {
+                { DissociationType.HCD, new List<double> { 18.0 } }
+            };
+
+            var parsed = ModificationLoader.DiagnosticIonsAndNeutralLosses("NotADissociationType:H2O", started);
+
+            Assert.That(parsed, Is.Null);
+        }
+
+        /// <summary>
+        /// The nine keys the old hand-written ModDissociationType switch handled, and what it returned for
+        /// each. Written out rather than compared with ParseDissociationType, which the forward now calls.
+        /// </summary>
+        [Test]
+        [TestCase("Any", DissociationType.AnyActivationType)]
+        [TestCase("CID", DissociationType.CID)]
+        [TestCase("MPD", DissociationType.IRMPD)]
+        [TestCase("ECD", DissociationType.ECD)]
+        [TestCase("PQD", DissociationType.PQD)]
+        [TestCase("ETD", DissociationType.ETD)]
+        [TestCase("HCD", DissociationType.HCD)]
+        [TestCase("EThcD", DissociationType.EThcD)]
+        [TestCase("Custom", DissociationType.Custom)]
+        public static void DeprecatedModDissociationTypeStillResolvesEveryKeyTheOldSwitchHandled(
+            string key, DissociationType expected)
+        {
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            Assert.That(PtmListLoader.ModDissociationType(key), Is.EqualTo(expected));
+#pragma warning restore CS0618
+        }
+
+        /// <summary>
+        /// The old switch returned null for these 14 member names; the forward resolves each to itself.
+        /// </summary>
+        [Test]
+        [TestCase(DissociationType.PD)]
+        [TestCase(DissociationType.PSD)]
+        [TestCase(DissociationType.SID)]
+        [TestCase(DissociationType.BIRD)]
+        [TestCase(DissociationType.IRMPD)]
+        [TestCase(DissociationType.SORI)]
+        [TestCase(DissociationType.ISCID)]
+        [TestCase(DissociationType.UVPD)]
+        [TestCase(DissociationType.NETD)]
+        [TestCase(DissociationType.LowCID)]
+        [TestCase(DissociationType.aEPD)]
+        [TestCase(DissociationType.Unknown)]
+        [TestCase(DissociationType.AnyActivationType)]
+        [TestCase(DissociationType.Autodetect)]
+        public static void DeprecatedModDissociationTypeResolvesNamesTheOldSwitchDidNot(DissociationType member)
+        {
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            Assert.That(PtmListLoader.ModDissociationType(member.ToString()), Is.EqualTo(member));
+#pragma warning restore CS0618
+        }
+
+        /// <summary>
+        /// The formal-charge overload has to pass the dictionary through, not merely accept it. Comparing
+        /// the two entry points alone would not catch a forward that dropped the argument -- both would
+        /// return modifications and both would agree -- so this also pins the effect the dictionary has.
+        /// The probe carries an explicit MM line because the adjustment is only reached when the mass is
+        /// already set when the entry closes, which a CF-only modification is not.
+        /// </summary>
+        [Test]
+        public static void DeprecatedReadModsFromFileWithFormalChargesForwardsTheDictionary()
+        {
+            const string probe =
+                "ID   FormalChargeProbe\n" +
+                "MT   Test\n" +
+                "PP   Anywhere.\n" +
+                "TG   K\n" +
+                "MM   100\n" +
+                "DR   RESID; AA0441.\n" +
+                "//\n";
+
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "formalChargeProbe.txt");
+            File.WriteAllText(path, probe);
+
+            try
+            {
+                var formalCharges = new Dictionary<string, int> { { "RESID; AA0441", 1 } };
+
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+                var viaDeprecated = PtmListLoader.ReadModsFromFile(path, formalCharges, out var deprecatedWarnings).ToList();
+#pragma warning restore CS0618
+                var viaReplacement = ModificationLoader.ReadModsFromFile(path, formalCharges, out var replacementWarnings).ToList();
+                var withoutFormalCharges = ModificationLoader.ReadModsFromFile(path, out _).ToList();
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(viaDeprecated.Select(Describe), Is.EqualTo(viaReplacement.Select(Describe)));
+                    Assert.That(deprecatedWarnings, Has.Count.EqualTo(replacementWarnings.Count));
+                    Assert.That(withoutFormalCharges.Single().MonoisotopicMass.Value, Is.EqualTo(100).Within(1e-9));
+                    Assert.That(viaDeprecated.Single().MonoisotopicMass.Value,
+                        Is.EqualTo(100 - Constants.ProtonMass).Within(1e-9),
+                        "the formal charge dictionary did not reach the parser");
+                });
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        /// <summary>
+        /// The StreamReader and string overloads forward too. Both are given the same file the reader
+        /// overload above uses, so a difference here is the forward rather than the input.
+        /// </summary>
+        [Test]
+        public static void DeprecatedStreamAndStringOverloadsAgreeWithTheirReplacements()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "ModificationTests", "ModsWithComments.txt");
+            var formalCharges = new Dictionary<string, int>();
+
+            List<Modification> viaDeprecatedStream;
+            using (var reader = new StreamReader(path))
+            {
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+                viaDeprecatedStream = PtmListLoader.ReadModsFromFile(reader, formalCharges, out _, path).ToList();
+#pragma warning restore CS0618
+            }
+
+            List<Modification> viaReplacementStream;
+            using (var reader = new StreamReader(path))
+            {
+                viaReplacementStream = ModificationLoader.ReadModsFromFile(reader, formalCharges, out _, path).ToList();
+            }
+
+            string fileText = File.ReadAllText(path);
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            var viaDeprecatedString = PtmListLoader.ReadModsFromString(fileText, out var deprecatedWarnings).ToList();
+#pragma warning restore CS0618
+            var viaReplacementString = ModificationLoader.ReadModsFromString(fileText, out var replacementWarnings).ToList();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(viaDeprecatedStream, Is.Not.Empty);
+                Assert.That(viaDeprecatedStream.Select(Describe), Is.EqualTo(viaReplacementStream.Select(Describe)));
+                Assert.That(viaDeprecatedString.Select(Describe), Is.EqualTo(viaReplacementString.Select(Describe)));
+                Assert.That(deprecatedWarnings, Has.Count.EqualTo(replacementWarnings.Count));
+
+                // the two routes into the same file agree, so neither overload is quietly parsing less
+                Assert.That(viaDeprecatedString.Select(Describe), Is.EqualTo(viaDeprecatedStream.Select(Describe)));
+            });
+        }
+
+        /// <summary>
+        /// The last forwarding member. The entry carries two dissociation types so the comparison is over
+        /// something with structure rather than a single key.
+        /// </summary>
+        [Test]
+        public static void DeprecatedDiagnosticIonsAndNeutralLossesAgreesWithItsReplacement()
+        {
+            const string entry = "HCD:H2O or ETD:NH3 or MPD:18.010565";
+
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            var viaDeprecated = PtmListLoader.DiagnosticIonsAndNeutralLosses(entry, new Dictionary<DissociationType, List<double>>());
+#pragma warning restore CS0618
+            var viaReplacement = ModificationLoader.DiagnosticIonsAndNeutralLosses(entry, new Dictionary<DissociationType, List<double>>());
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Flatten(viaDeprecated), Is.EqualTo(Flatten(viaReplacement)));
+                Assert.That(viaDeprecated.Keys, Is.EquivalentTo(new[]
+                    { DissociationType.HCD, DissociationType.ETD, DissociationType.IRMPD }));
+            });
+        }
+
+        /// <summary>
+        /// ParseDissociationType tests its argument before dereferencing it. Its contract is "or null when
+        /// it names nothing recognised", and a null name recognises nothing, so it returns null rather
+        /// than throwing -- which matters now that it is a public helper rather than inline code.
+        /// </summary>
+        [Test]
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("   ")]
+        [TestCase("NotADissociationType")]
+        [TestCase("7")]
+        [TestCase("99")]
+        [TestCase("-1")]
+        [TestCase("CID,HCD")]
+        public static void ParseDissociationTypeReturnsNullRatherThanThrowing(string key)
+        {
+            Assert.That(ModificationLoader.ParseDissociationType(key), Is.Null);
+#pragma warning disable CS0618 // deliberately exercising the deprecated entry point
+            Assert.That(PtmListLoader.ModDissociationType(key), Is.Null);
+#pragma warning restore CS0618
+        }
+
     }
 }

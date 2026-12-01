@@ -65,7 +65,6 @@ public static class ModificationLoader
     /// <summary>
     /// Reads a list of modifications from a stream reader.
     /// </summary>
-    /// <param name="ptmListLocation"></param>
     /// <returns></returns>
     public static IEnumerable<Modification> ReadModsFromFile(StreamReader uniprot_mods, Dictionary<string, int> formalChargesDictionary, out List<(Modification, string)> filteredModificationsWithWarnings, string? fileLocation = null)
     {
@@ -271,6 +270,10 @@ public static class ModificationLoader
                         break;
 
                     case "KW": // ; Separated keywords
+                        // Keywords are read without comment stripping: MODOMICS uses '#' as the one-letter code of Gm
+                        modValue = line.Length > 5 ? line.Substring(5).Trim() : null;
+                        if (string.IsNullOrEmpty(modValue))
+                            break;
                         _keywords = new List<string>(modValue.TrimEnd('.').Split(new string[] { "; " }, StringSplitOptions.None));
                         break;
 
@@ -356,6 +359,7 @@ public static class ModificationLoader
                         break;
 
                     case "//":
+                        _databaseReference = AddUniprotUnimodCrossReference(_accession, _databaseReference);
                         if (_target == null || _target.Count == 0) //This happens for FT=CROSSLINK modifications. We ignore these for now.
                         {
                             _target = new List<ModificationMotif> { null };
@@ -397,8 +401,70 @@ public static class ModificationLoader
     }
 
     /// <summary>
-    /// Subtract the mass of a proton for every formal charge on a modification.
+    /// Unimod cross-references for UniProt modifications that UniProt itself does not link to Unimod,
+    /// keyed by UniProt PTM accession (embedded resource UniprotUnimodCrossReferences.tsv; its header
+    /// says when a row may be added).
     /// </summary>
+    internal static IReadOnlyDictionary<string, string> UniprotUnimodCrossReferences => LazyUniprotUnimodCrossReferences.Value;
+
+    private static readonly Lazy<IReadOnlyDictionary<string, string>> LazyUniprotUnimodCrossReferences = new(() =>
+    {
+        var assembly = typeof(ModificationLoader).Assembly;
+        using var stream = assembly.GetManifestResourceStream($"{assembly.GetName().Name}.Resources.UniprotUnimodCrossReferences.tsv");
+        using var reader = new StreamReader(stream!);
+        return ReadUnimodCrossReferences(reader);
+    });
+
+    /// <summary>
+    /// Reads "UniProt PTM accession TAB Unimod record id [TAB name ...]" lines; '#' lines and blank lines
+    /// are skipped. Columns after the second are for human review and are ignored.
+    /// </summary>
+    internal static Dictionary<string, string> ReadUnimodCrossReferences(TextReader reader)
+    {
+        var crossReferences = new Dictionary<string, string>();
+        string? line;
+        int lineNumber = 0;
+        while ((line = reader.ReadLine()) != null)
+        {
+            lineNumber++;
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#'))
+                continue;
+            var fields = line.Split('\t');
+            if (fields.Length < 2 || !fields[0].StartsWith("PTM-")
+                || !int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                throw new MzLibException($"Unimod cross-reference line {lineNumber} is not 'PTM-nnnn<TAB>unimod id': '{line}'");
+            crossReferences.Add(fields[0], fields[1]);
+        }
+        return crossReferences;
+    }
+
+    /// <summary>
+    /// Adds the curated Unimod cross-reference for a UniProt accession to the entry's database references,
+    /// unless the entry already has a Unimod reference of its own, which always wins. Every motif expansion
+    /// of the entry shares the returned dictionary, so all of them get it.
+    /// </summary>
+    private static Dictionary<string, IList<string>> AddUniprotUnimodCrossReference(string accession, Dictionary<string, IList<string>> databaseReference)
+    {
+        if (accession == null || !UniprotUnimodCrossReferences.TryGetValue(accession, out string unimodId))
+            return databaseReference;
+        if (databaseReference != null && databaseReference.ContainsKey("Unimod"))
+            return databaseReference;
+
+        databaseReference ??= new Dictionary<string, IList<string>>();
+        databaseReference.Add("Unimod", new List<string> { unimodId });
+        return databaseReference;
+    }
+
+    /// <summary>
+    /// Remove one hydrogen from the formula for every formal charge on a modification, and take the
+    /// mass from the corrected formula. Without a formula, subtract the mass of a proton per charge.
+    /// </summary>
+    /// <remarks>
+    /// The mass comes from the formula because UniProt does not write the MM of a charged
+    /// modification one way. For most it is the cation's mass (formula mass minus one electron), which
+    /// minus a proton lands exactly on the corrected formula. For N,N,N-trimethylglycine (ptmlist
+    /// 2026_03) it is the neutral formula mass, which minus a proton is one electron mass too high.
+    /// </remarks>
     /// <param name="_monoisotopicMass"></param>
     /// <param name="_chemicalFormula"></param>
     /// <param name="_databaseReference"></param>
@@ -410,13 +476,14 @@ public static class ModificationLoader
         {
             if (formalChargesDictionary.ContainsKey(dbAndAccession))
             {
-                if (_monoisotopicMass.HasValue)
-                {
-                    _monoisotopicMass -= formalChargesDictionary[dbAndAccession] * Constants.ProtonMass;
-                }
                 if (_chemicalFormula != null)
                 {
                     _chemicalFormula.Remove(PeriodicTable.GetElement("H"), formalChargesDictionary[dbAndAccession]);
+                    _monoisotopicMass = _chemicalFormula.MonoisotopicMass;
+                }
+                else if (_monoisotopicMass.HasValue)
+                {
+                    _monoisotopicMass -= formalChargesDictionary[dbAndAccession] * Constants.ProtonMass;
                 }
                 break;
             }
@@ -425,10 +492,40 @@ public static class ModificationLoader
     }
 
     /// <summary>
+    /// Resolves the dissociation type named at the start of a diagnostic ion or neutral loss entry,
+    /// or null when it names nothing recognised.
+    /// </summary>
+    /// <param name="dissociationTypeName">The text before the colon in a diagnostic ion or neutral loss entry.</param>
+    /// <returns>
+    /// The resolved type, or null for a null, empty or unrecognised name. Only member names resolve:
+    /// numeric strings ("7", "99") and comma-joined names return null.
+    /// </returns>
+    /// <remarks>
+    /// The two special cases are tested before the generic parse, and have to be. "MPD" is itself an
+    /// enum member -- MS:1000435 photodissociation, the parent of MS:1000262 IRMPD -- so a generic parse
+    /// succeeds and silently shadows the intended IRMPD mapping. "Any" has no member at all, since the
+    /// enum spells it AnyActivationType, so a generic parse resolves it to nothing and the entry is
+    /// dropped. Both spellings are what the mods file format has always accepted.
+    /// </remarks>
+    public static DissociationType? ParseDissociationType(string dissociationTypeName) =>
+        dissociationTypeName switch
+        {
+            null => null,
+            _ when dissociationTypeName.Equals("Any", StringComparison.InvariantCultureIgnoreCase)
+                => DissociationType.AnyActivationType,
+            _ when dissociationTypeName.Equals("MPD", StringComparison.InvariantCultureIgnoreCase)
+                => DissociationType.IRMPD,
+            _ => Enum.TryParse(dissociationTypeName, true, out DissociationType parsed)
+                 && string.Equals(Enum.GetName(parsed), dissociationTypeName.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? parsed : null
+        };
+
+    /// <summary>
     /// Parse diagnostic ion and neutral loss strings
     /// </summary>
-    /// <param name="oneEntry"></param>
-    /// <returns></returns>
+    /// <param name="oneEntry">One diagnostic ion or neutral loss entry, whose alternatives are separated by " or ".</param>
+    /// <param name="dAndNDictionary">The dictionary to add the parsed values to.</param>
+    /// <returns>The dictionary with the entry's values added, or null if the entry could not be parsed.</returns>
     public static Dictionary<DissociationType, List<double>> DiagnosticIonsAndNeutralLosses(string oneEntry, Dictionary<DissociationType, List<double>> dAndNDictionary)
     {
         try
@@ -461,10 +558,7 @@ public static class ModificationLoader
                 }
                 else if (entryKeyValue.Length == 2)  // an entry with two values is assumed to have a dissociation type and a neutral loss formula or mass
                 {
-                    DissociationType? dt = Enum.TryParse(entryKeyValue[0], true, out DissociationType parsedDt) ? parsedDt : null;
-
-                    if (dt is null && entryKeyValue[0].Equals("MPD", StringComparison.InvariantCultureIgnoreCase))
-                        dt = DissociationType.IRMPD;
+                    DissociationType? dt = ParseDissociationType(entryKeyValue[0]);
 
                     if (dt != null)
                     {
@@ -678,11 +772,53 @@ public static class ModificationLoader
             .OfType<oboTerm>()
             .Where(b => b.xref_analog != null && b.xref_analog.Any(c => c.dbname.Equals("FormalCharge")));
 
-        Regex digitsOnly = new(@"[^\d]");
         return modsWithFormalCharges.ToDictionary(
             b => "PSI-MOD; " + b.id,
-            b => int.Parse(digitsOnly.Replace(
-                b.xref_analog.First(c => c.dbname.Equals("FormalCharge")).name, "")));
+            b => ParseFormalCharge(b.xref_analog.First(c => c.dbname.Equals("FormalCharge")).name));
+    }
+
+    /// <summary>
+    /// Get formal charges dictionary from a PSI-MOD formal-charge table: one
+    /// "accession TAB signed charge" pair per line (for example "MOD:00083	1"). Blank lines and
+    /// lines starting with '#' are skipped. Keys have the same "PSI-MOD; MOD:nnnnn" form as
+    /// <see cref="GetFormalChargesDictionary(obo)"/>, so either dictionary can be passed to ReadModsFromFile.
+    /// </summary>
+    public static Dictionary<string, int> ReadFormalChargesDictionary(string formalChargesLocation)
+    {
+        using var reader = new StreamReader(formalChargesLocation);
+        return ReadFormalChargesDictionary(reader);
+    }
+
+    /// <summary>
+    /// Get formal charges dictionary from a PSI-MOD formal-charge table read from a reader.
+    /// </summary>
+    public static Dictionary<string, int> ReadFormalChargesDictionary(TextReader reader)
+    {
+        var formalCharges = new Dictionary<string, int>();
+        string? line;
+        int lineNumber = 0;
+        while ((line = reader.ReadLine()) != null)
+        {
+            lineNumber++;
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#'))
+                continue;
+            var fields = line.Split('\t');
+            if (fields.Length != 2 || !fields[0].StartsWith("MOD:")
+                || !int.TryParse(fields[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int charge))
+                throw new MzLibException($"Formal charge table line {lineNumber} is not 'MOD:nnnnn<TAB>charge': '{line}'");
+            formalCharges.Add("PSI-MOD; " + fields[0], charge);
+        }
+        return formalCharges;
+    }
+
+    /// <summary>
+    /// PSI-MOD writes a formal charge as magnitude then sign ("1+", "2-"). The sign has to be read
+    /// separately: keeping only the digits turns every negative charge positive.
+    /// </summary>
+    private static int ParseFormalCharge(string formalCharge)
+    {
+        int magnitude = int.Parse(Regex.Replace(formalCharge, @"[^\d]", ""));
+        return formalCharge.Contains('-') ? -magnitude : magnitude;
     }
 
     /// <summary>

@@ -6,13 +6,13 @@ using MzLibUtil;
 using PredictionClients.Koina.AbstractClasses;
 using PredictionClients.Koina.Interfaces;
 
-namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
+namespace PredictionClients.Koina.AbstractClasses
 {
     /// <summary>
     /// Represents the prediction results for a single peptide, containing detectability probability scores
     /// for each detectability class from a detectability prediction model.
     /// </summary>
-    /// <param name="FullSequence">Original peptide sequence provided by the user (mzLib format)</param>
+    /// <param name="FullSequence">Original peptide sequence as provided by the user</param>
     /// <param name="DetectabilityProbabilities">Probability scores for each detectability class (Not Detectable, Low, Intermediate, High)</param>
     /// <param name="Warning">Warning message if any issues occurred during prediction</param>
     public record PeptideDetectabilityPrediction(
@@ -29,11 +29,15 @@ namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
     /// Represents the input parameters for detectability prediction models from the Koina API.
     /// This record captures the input information required for peptide detectability prediction.
     /// </summary>
-    /// <param name="FullSequence">Peptide sequence with modifications in mzLib format</param>
+    /// <param name="FullSequence">Peptide sequence with modifications, in mzLib format unless <see cref="SequenceParser"/> names another</param>
     public record DetectabilityPredictionInput(
         string FullSequence
     )
     {
+        /// <summary>
+        /// Parser for <see cref="FullSequence"/>; null reads it as an mzLib sequence.
+        /// </summary>
+        public ISequenceParser? SequenceParser { get; init; }
         public string? ValidatedFullSequence { get; set; }
         public WarningException? SequenceWarning { get; set; }
     }
@@ -63,6 +67,11 @@ namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
     /// - In silico peptide screening prior to synthesis
     /// 
     /// API Documentation: https://koina.wilhelmlab.org/docs#post-/pfly_2024_fine_tuned/infer
+    ///
+    /// Thread safety: instances are NOT thread-safe. Predict and related methods
+    /// mutate instance state (ModelInputs, ValidInputsMask, Predictions); callers must not invoke
+    /// these methods concurrently on the same instance, nor read Predictions while a call is in flight.
+    /// Use one instance per concurrent caller (or serialize externally) when sharing across pipelines.
     /// </remarks>
     public abstract class DetectabilityModel : KoinaModelBase<DetectabilityPredictionInput, PeptideDetectabilityPrediction>, IPredictor<DetectabilityPredictionInput, PeptideDetectabilityPrediction>
     {
@@ -129,7 +138,7 @@ namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
 
             for (int i = 0; i < ModelInputs.Count; i++)
             {
-                var cleanedSequence = TryCleanSequence(ModelInputs[i].FullSequence, out var apiSequence, out var modHandlingWarning);
+                var cleanedSequence = TryCleanSequence(ModelInputs[i].FullSequence, ModelInputs[i].SequenceParser, out var apiSequence, out var modHandlingWarning);
 
                 if (cleanedSequence != null && apiSequence != null)
                 {
@@ -146,37 +155,12 @@ namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
             #endregion
 
             var predictions = new List<PeptideDetectabilityPrediction>();
+            IReadOnlyDictionary<int, WarningException> refusedInputs = new Dictionary<int, WarningException>();
             if (validInputs.Count > 0)
             {
-                #region Request Batching, Throttling Setup
-                var batchedRequests = ToBatchedRequests(validInputs);
-                var batchChunks = batchedRequests.Chunk(MaxNumberOfBatchesPerRequest).ToList();
-                // We calculate a dynamic timeout based on the number of batches at (BenchmarkedTimeForOneMaxBatchSizeInMilliseconds x 2)ms/batch
-                // for buffer to ensure we don't hit timeouts during processing plus throttling time.
-                // Note: the time per batch is benchmarked for the entire Predict() method, so it includes some overhead beyond just the API call. Large peptide
-                // requests will not necessarily scale linearly, so this is a rough estimate to provide a reasonable timeout and is an aggressive 
-                // upper bound to avoid timeouts.
-                int sessionTimeoutInMinutes = (int)Math.Ceiling((batchedRequests.Count * 2 * BenchmarkedTimeForOneMaxBatchSizeInMilliseconds + ThrottlingDelayInMilliseconds * batchChunks.Count) / 6e4); // 60000ms/min
-                sessionTimeoutInMinutes = Math.Max(sessionTimeoutInMinutes, 1); // Ensure a minimum timeout of 1 min
-                #endregion
-
                 #region Throttled API Requests and Response Processing
-                var responses = new List<string>();
-                using var _http = new HTTP(timeoutInMinutes: sessionTimeoutInMinutes);
-
-                for (int i = 0; i < batchChunks.Count; i++)
-                {
-                    var batchChunk = batchChunks[i];
-                    var responseChunk = await Task.WhenAll(batchChunk.Select(request => _http.InferenceRequest(ModelName, request)));
-                    responses.AddRange(responseChunk);
-
-                    if (i < batchChunks.Count - 1) // No need to throttle after the last batch
-                    {
-                        await Task.Delay(ThrottlingDelayInMilliseconds);
-                    }
-                }
-
-                predictions = ResponseToPredictions(responses, validInputs);
+                // An input the model refuses is set false in ValidInputsMask, and the rest keep their predictions.
+                (predictions, refusedInputs) = await RequestPredictionsAsync(validInputs, ValidInputsMask, ResponseToPredictions);
                 #endregion
             }
 
@@ -203,15 +187,30 @@ namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
                     ));
                 }
             }
+
+            // An input the model refused carries Koina's reason rather than a validation warning.
+            foreach (var (index, warning) in refusedInputs)
+                realignedPredictions[index] = realignedPredictions[index] with { Warning = warning };
             #endregion
 
             Predictions = realignedPredictions;
             return Predictions;
         }
 
+        private readonly object _predictLock = new();
+
         public List<PeptideDetectabilityPrediction> Predict(List<DetectabilityPredictionInput> modelInputs)
         {
-            return AsyncThrottledPredictor(modelInputs).GetAwaiter().GetResult();
+            // Offload to Task.Run so the awaited continuations inside AsyncThrottledPredictor run on
+            // the ThreadPool (no SynchronizationContext) rather than trying to resume on a blocked
+            // caller thread. Calling .GetAwaiter().GetResult() directly would deadlock under a
+            // single-threaded SynchronizationContext (WinForms/WPF/ASP.NET non-Core). The lock
+            // serializes concurrent callers against the shared instance state. See
+            // FragmentIntensityModel.Predict for the full rationale (stopgap Option A).
+            lock (_predictLock)
+            {
+                return Task.Run(() => AsyncThrottledPredictor(modelInputs)).GetAwaiter().GetResult();
+            }
         }
 
         /// <summary>
@@ -269,7 +268,7 @@ namespace PredictionClients.Koina.SupportedModels.FlyabilityModels
                 var peptideFlyabilityClassProbs = detectabilityPredictions[i].Select(p => (double)p).ToList();
                 predictions.Add(new PeptideDetectabilityPrediction(
                     requestInputs[i].FullSequence,
-                    ValidatedFullSequence: ModelInputs[i].ValidatedFullSequence ?? null,
+                    ValidatedFullSequence: requestInputs[i].ValidatedFullSequence,
                     (
                         NotDetectable: peptideFlyabilityClassProbs[0],
                         LowDetectability: peptideFlyabilityClassProbs[1],

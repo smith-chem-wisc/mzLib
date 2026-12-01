@@ -12,6 +12,7 @@ using Omics.SpectralLibrary;
 using Omics.SpectrumMatch;
 using Readers;
 using Readers.SpectralLibrary;
+using SpectralLibraryClass = Readers.SpectralLibrary.SpectralLibrary;
 using Assert = NUnit.Framework.Legacy.ClassicAssert;
 
 namespace Test.FileReadingTests.SpectralLibraryTests
@@ -99,7 +100,7 @@ namespace Test.FileReadingTests.SpectralLibraryTests
 
             // Parse the first internal ion line
             string ionLine1 = "401.5\t1\t\"bIb[3-6]^1/0ppm\"";
-            var parsedIon1 = SpectralLibrary.ReadFragmentIon(ionLine1, fragmentSplit, neutralLossSplit, "PEPTIDEK");
+            var parsedIon1 = SpectralLibraryClass.ReadFragmentIon(ionLine1, fragmentSplit, neutralLossSplit, "PEPTIDEK");
 
             Assert.IsTrue(parsedIon1.IsInternalFragment,
                 "Parsed ion should be recognized as internal fragment");
@@ -115,7 +116,7 @@ namespace Test.FileReadingTests.SpectralLibraryTests
 
             // Parse the second internal ion line
             string ionLine2 = "351.3\t0.8\t\"bIb[2-5]^1/0ppm\"";
-            var parsedIon2 = SpectralLibrary.ReadFragmentIon(ionLine2, fragmentSplit, neutralLossSplit, "PEPTIDEK");
+            var parsedIon2 = SpectralLibraryClass.ReadFragmentIon(ionLine2, fragmentSplit, neutralLossSplit, "PEPTIDEK");
 
             Assert.IsTrue(parsedIon2.IsInternalFragment,
                 "Parsed ion should be recognized as internal fragment");
@@ -141,7 +142,7 @@ namespace Test.FileReadingTests.SpectralLibraryTests
 
             foreach (var (ionLine, expectedPrimary, expectedSecondary, expectedStart, expectedEnd, expectedCharge) in testCases)
             {
-                var parsedIon = SpectralLibrary.ReadFragmentIon(ionLine, fragmentSplit, neutralLossSplit, "TESTPEPTIDE");
+                var parsedIon = SpectralLibraryClass.ReadFragmentIon(ionLine, fragmentSplit, neutralLossSplit, "TESTPEPTIDE");
 
                 Assert.IsTrue(parsedIon.IsInternalFragment,
                     $"Ion from '{ionLine}' should be internal fragment");
@@ -168,7 +169,7 @@ namespace Test.FileReadingTests.SpectralLibraryTests
             string malformedLine = "401.5\t1\t\"xyz123abc/0ppm\"";
 
             var ex = Assert.Throws<MzLibUtil.MzLibException>(() =>
-                SpectralLibrary.ReadFragmentIon(malformedLine, fragmentSplit, neutralLossSplit, "PEPTIDE"));
+                SpectralLibraryClass.ReadFragmentIon(malformedLine, fragmentSplit, neutralLossSplit, "PEPTIDE"));
 
             NUnit.Framework.Assert.That(ex.Message, Does.Contain("Unable to parse fragment ion annotation"));
             NUnit.Framework.Assert.That(ex.Message, Does.Contain("xyz123abc"));

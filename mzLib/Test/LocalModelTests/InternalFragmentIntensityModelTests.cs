@@ -2,6 +2,7 @@
 using Omics.Fragmentation;
 using PredictionClients.LocalModels;
 using Readers.SpectralLibrary;
+using SpectralLibraryClass = Readers.SpectralLibrary.SpectralLibrary;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -509,7 +510,7 @@ namespace Test.LocalModelTests
                 TestContext.CurrentContext.TestDirectory,
                 "internalFragmentLibraryTest.msp");
 
-            SpectralLibrary? savedLib = null;
+            SpectralLibraryClass? savedLib = null;
             try
             {
                 var model = new InternalFragmentIntensityModel(
@@ -521,7 +522,7 @@ namespace Test.LocalModelTests
 
                 Assert.That(File.Exists(outPath), Is.True, "MSP file should have been written");
 
-                savedLib = new SpectralLibrary(new List<string> { outPath });
+                savedLib = new SpectralLibraryClass(new List<string> { outPath });
                 var savedSpectra = savedLib.GetAllLibrarySpectra().ToList();
 
                 Assert.That(savedSpectra.Count, Is.EqualTo(model.PredictedSpectra.Count),
@@ -580,7 +581,7 @@ namespace Test.LocalModelTests
                 TestContext.CurrentContext.TestDirectory,
                 "internalFragmentRoundTripTest.msp");
 
-            SpectralLibrary? savedLib = null;
+            SpectralLibraryClass? savedLib = null;
             try
             {
                 var model = new InternalFragmentIntensityModel(
@@ -590,7 +591,7 @@ namespace Test.LocalModelTests
 
                 await model.RunInferenceAsync();
 
-                savedLib = new SpectralLibrary(new List<string> { outPath });
+                savedLib = new SpectralLibraryClass(new List<string> { outPath });
                 foreach (var spectrum in savedLib.GetAllLibrarySpectra())
                     foreach (var ion in spectrum.MatchedFragmentIons)
                         Assert.That(ion.IsInternalFragment, Is.True,

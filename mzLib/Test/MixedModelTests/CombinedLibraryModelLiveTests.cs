@@ -3,6 +3,7 @@ using PredictionClients.Koina.SupportedModels.FragmentIntensityModels;
 using PredictionClients.LocalModels;
 using PredictionClients.MixedModels;
 using Readers.SpectralLibrary;
+using SpectralLibraryClass = Readers.SpectralLibrary.SpectralLibrary;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -162,7 +163,7 @@ namespace Test.MixedModelTests
                 TestContext.CurrentContext.TestDirectory,
                 "combinedLibraryRoundTripTest.msp");
 
-            SpectralLibrary? savedLib = null;
+            SpectralLibraryClass? savedLib = null;
             try
             {
                 await ExternalServiceTestHelper.RunAsync("Koina", async () =>
@@ -183,7 +184,7 @@ namespace Test.MixedModelTests
 
                     Assert.That(File.Exists(outPath), Is.True);
 
-                    savedLib = new SpectralLibrary(new List<string> { outPath });
+                    savedLib = new SpectralLibraryClass(new List<string> { outPath });
                     var savedSpectra = savedLib.GetAllLibrarySpectra().ToList();
 
                     Assert.That(savedSpectra, Is.Not.Empty);
