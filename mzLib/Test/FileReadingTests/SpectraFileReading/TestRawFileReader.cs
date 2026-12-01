@@ -169,6 +169,11 @@ namespace Test.FileReadingTests.SpectraFileReading
             var tooFar = ThermoRawFileReader.RefineIsolationMz(500.2, spectrum, isDataDependent: true);
             NUnit.Framework.Assert.That(tooFar.IsolationMz, Is.EqualTo(500.2));
             NUnit.Framework.Assert.That(tooFar.SelectedIonIntensity, Is.Null);
+
+            // No header m/z, or no peaks to move onto: nothing moves
+            NUnit.Framework.Assert.That(ThermoRawFileReader.RefineIsolationMz(null, spectrum, isDataDependent: true), Is.EqualTo(((double?)null, (double?)null)));
+            var empty = new MzSpectrum(Array.Empty<double>(), Array.Empty<double>(), false);
+            NUnit.Framework.Assert.That(ThermoRawFileReader.RefineIsolationMz(500.0, empty, isDataDependent: true), Is.EqualTo(((double?)500.0, (double?)null)));
         }
 
         /// <summary>
