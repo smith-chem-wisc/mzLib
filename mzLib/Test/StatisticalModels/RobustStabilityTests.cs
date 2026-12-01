@@ -170,8 +170,7 @@ public class RobustStabilityTests
     [TestCaseSource(nameof(Degenerate))]
     public void ReweightingThatSettlesOnADegeneratePoint_FallsBackToOneRound(string feature)
     {
-        // Ruled 2026-11-30: a fit that settles with a weight below 1e-6, or a weighted pwrss below 1e-8 of the unweighted
-        // fit's, has not settled. Each of these settled so under the weights rule alone (se 10^2 to 10^5, against master's
+        // Ruled 2026-11-30 and 2026-12-01: a fit that settles with a weight below 1e-6 has not settled. Each of these settled so under the weights rule alone (se 10^2 to 10^5, against master's
         // one-round 0.4 to 1.9); now each is the one-round fit, exactly, and flagged.
         var (problem, common) = Load(feature, reverse: false);
         var names = Enumerable.Range(0, common).Select(j => "c" + j).ToList();

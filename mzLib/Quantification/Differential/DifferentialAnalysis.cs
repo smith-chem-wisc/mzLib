@@ -190,8 +190,7 @@ public static class DifferentialConstants
     public const string DfResidual = "moderated_residual";
     /// <summary>The robust rule (DATA-DEFINITIONS v3.21).</summary>
     public const string RobustRule = "huber 1.345, MAD about 0, until no weight changes by more than 1e-8 (1,000 rounds), " +
-        "else one round (also when it settles with a weight below 1e-6 or a residual sum of squares below 1e-8 of the " +
-        "unweighted fit's); not applied at 4 or fewer residual df within samples";
+        "else one round (also when it settles with a weight below 1e-6); not applied at 4 or fewer residual df within samples";
     /// <summary>The adjustment.</summary>
     public const string Adjustment = "benjamini_hochberg";
     /// <summary>Support rule: no usable unique peptide.</summary>
@@ -839,7 +838,7 @@ public static class DifferentialAnalysis
                         Decide(DifferentialDecisionRules.RobustFellBack, design.Stratum, members[i].Group, null,
                             fit.RobustDegenerate[i] == true
                                 ? $"robust reweighting settled after {fit.RobustIterations[i]} round(s) on a degenerate point (a weight " +
-                                  "below 1e-6, or a weighted residual sum of squares below 1e-8 of the unweighted fit's)"
+                                  "below 1e-6)"
                                 : $"robust reweighting did not settle within {fit.RobustIterations[i]} round(s)",
                             "fitted on the first round's weights (one round, as msqrob2 maxitRob = 1); robust_fell_back = true");
                 }

@@ -17,9 +17,8 @@
 # - Reweighting: msqrob2 1.20.0's weights, MASS::psi.huber(r / mad(r, 0)) on the response residuals r, refitted from
 #   scratch with the weights in the call, until no weight changes by more than 1e-8 between rounds (from the second round
 #   on), within 1,000 rounds; else one round (GR-22 as amended 2026-11-03).
-# - A fit that settles on a degenerate point, with a weight below 1e-6 or a weighted residual sum of squares (lme4's
-#   pwrss; for lm, the weighted RSS) below 1e-8 of the unweighted fit's, counts as not settled: one round (ruled
-#   2026-11-30, after ROBUSTSTAB's second stop).
+# - A fit that settles on a degenerate point, with a weight below 1e-6, counts as not settled: one round (ruled
+#   2026-11-30, after ROBUSTSTAB's second stop, with only its weight test kept on 2026-12-01).
 # - REML, bobyqa rhoend 1e-12, as every robust fixture of mzLib's.
 
 suppressPackageStartupMessages({ library(lme4); library(MASS) })
@@ -30,8 +29,7 @@ here <- if (length(script) == 1) dirname(normalizePath(script)) else getwd()
 fmt <- function(v) ifelse(is.na(v), "NA", sprintf("%.17g", v))
 ctrl <- lmerControl(optimizer = "bobyqa", optCtrl = list(rhobeg = 0.2, rhoend = 1e-12, maxfun = 1e5),
                     check.conv.singular = "ignore", check.conv.grad = "ignore", calc.derivs = FALSE)
-maxitRob <- 1000; tolWeights <- 1e-8; minWithinDf <- 5; degenerateWeight <- 1e-6; degeneratePwrss <- 1e-8
-pwrss <- function(model) if (inherits(model, "lm")) sum(weights(model) * residuals(model)^2) else model@devcomp$cmp[["pwrss"]]
+maxitRob <- 1000; tolWeights <- 1e-8; minWithinDf <- 5; degenerateWeight <- 1e-6
 
 fitWith <- function(f, d, terms, w) {
   d$w <- w
@@ -79,7 +77,6 @@ fitOne <- function(feature) {
   f <- as.formula(paste("y ~ 0 +", fixed, random))
 
   model <- fitWith(f, d, terms, rep(1, n))
-  unweighted <- pwrss(model)
   weights <- rep(1, n); it <- 0; converged <- NA; fellBack <- NA; degenerate <- NA
   reweighted <- is.na(w) || w >= minWithinDf
   if (reweighted) {
@@ -92,7 +89,7 @@ fitOne <- function(feature) {
       if (it == 1) first <- weights
       model <- fitWith(f, d, terms, weights)
       if (it > 1 && change <= tolWeights) {
-        degenerate <- min(weights) < degenerateWeight || pwrss(model) < degeneratePwrss * unweighted
+        degenerate <- min(weights) < degenerateWeight
         converged <- !degenerate
         break
       }

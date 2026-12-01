@@ -239,10 +239,9 @@ namespace StatisticalModels
         /// </summary>
         public IReadOnlyList<bool?> RobustApplied => RobustAppliedValues;
         /// <summary>
-        /// Whether reweighting settled on a degenerate point (QuantProject ROBUSTSTAB, ruled 2026-11-30): a weight below
-        /// <see cref="NestedMixedModel.RobustDegenerateWeight"/>, or a weighted penalised residual sum of squares below
-        /// <see cref="NestedMixedModel.RobustDegeneratePwrss"/> of the unweighted fit's. Such a fit is not counted as
-        /// settled: it falls back to one round (<see cref="RobustFellBack"/> true). Null when the fit was not reweighted.
+        /// Whether reweighting settled on a degenerate point (QuantProject ROBUSTSTAB, ruled 2026-11-30 and 2026-12-01): with
+        /// a weight below <see cref="NestedMixedModel.RobustDegenerateWeight"/>. Such a fit is not counted as settled: it
+        /// falls back to one round (<see cref="RobustFellBack"/> true). Null when the fit was not reweighted.
         /// </summary>
         public IReadOnlyList<bool?> RobustDegenerate => RobustDegenerateValues;
         /// <summary>
@@ -460,10 +459,6 @@ namespace StatisticalModels
     public static class NestedMixedModel
     {
         /// <summary>
-        /// Every <see cref="FeatureFitStatus"/> that <see cref="Fit"/> can report, in enum order. A caller that summarises
-        /// outcomes, e.g. one count per status, reads this instead of the whole enum.
-        /// </summary>
-        /// <summary>
         /// The fewest within-level residual df (<see cref="NestedMixedModelFit.WithinLevelDf"/>) at which a fit is
         /// reweighted (QuantProject ROBUSTSTAB, ruled 2026-11-30: none at 4 or fewer). Below it the residuals that MAD reads
         /// span too few dimensions: the scale collapses towards 0 and the weights with it.
@@ -480,17 +475,16 @@ namespace StatisticalModels
 
         /// <summary>
         /// Reweighting that settles with any weight below this has collapsed onto a few observations (the MAD scale of the
-        /// rest near 0): it is treated as not settled and falls back to one round (QuantProject ROBUSTSTAB, ruled 2026-11-30;
-        /// one round is msqrob2's own default, and MASS's rlm stops when its MAD scale reaches 0).
+        /// rest near 0): it is treated as not settled and falls back to one round (QuantProject ROBUSTSTAB, ruled
+        /// 2026-11-30, the rule's only test since 2026-12-01; one round is msqrob2's own default, and MASS's rlm stops when
+        /// its MAD scale reaches 0).
         /// </summary>
         public const double RobustDegenerateWeight = 1e-6;
 
         /// <summary>
-        /// Reweighting that settles with a weighted penalised residual sum of squares below this fraction of the unweighted
-        /// fit's has driven the residual variance towards 0: treated as not settled, as <see cref="RobustDegenerateWeight"/>.
+        /// Every <see cref="FeatureFitStatus"/> that <see cref="Fit"/> can report, in enum order. A caller that summarises
+        /// outcomes, e.g. one count per status, reads this instead of the whole enum.
         /// </summary>
-        public const double RobustDegeneratePwrss = 1e-8;
-
         public static IReadOnlyList<FeatureFitStatus> ReportedStatuses { get; } = Array.AsReadOnly(new[]
         {
             FeatureFitStatus.Fitted, FeatureFitStatus.TooFewObservations, FeatureFitStatus.RankDeficient,
@@ -831,11 +825,10 @@ namespace StatisticalModels
                     // sum of squares is steered by rounding when that sum is near 0, and stops slow features short).
                     // Reweighting that does not settle (round limit; a later round's zero MAD or failed refit) falls back to
                     // msqrob2's default of one round, the first round's weights and fit (GR-22 amended 2026-11-03), and is
-                    // flagged. So does reweighting that settles on a degenerate point (ROBUSTSTAB, ruled 2026-11-30): a weight
-                    // below RobustDegenerateWeight or a pwrss below RobustDegeneratePwrss of the unweighted fit's. Only a first
-                    // round that cannot be formed leaves the feature NotConverged, out of moderation, with its rounds and
-                    // weights kept so it can be told from a plain fit.
-                    double unweightedR2 = best.R2;
+                    // flagged. So does reweighting that settles on a degenerate point (ROBUSTSTAB, ruled 2026-11-30 and
+                    // 2026-12-01): with a weight below RobustDegenerateWeight. Only a first round that cannot be formed leaves
+                    // the feature NotConverged, out of moderation, with its rounds and weights kept so it can be told from a
+                    // plain fit.
                     int iteration = 0;
                     bool converged = false, degenerate = false;
                     var previous = (double[])_w.Clone();
@@ -858,7 +851,7 @@ namespace StatisticalModels
                         // The first round's weights are compared with no weights at all; from the second on, with the last.
                         if (iteration > 1 && largestChange <= RobustWeightTolerance)
                         {
-                            degenerate = _w.Min() < RobustDegenerateWeight || best.R2 < RobustDegeneratePwrss * unweightedR2;
+                            degenerate = _w.Min() < RobustDegenerateWeight;
                             converged = !degenerate;
                             break;
                         }
