@@ -612,7 +612,7 @@ namespace Readers
         internal static (double? IsolationMz, double? SelectedIonIntensity) RefineIsolationMz(double? headerIsolationMz,
             MzSpectrum spectrum, bool isDataDependent)
         {
-            if (!headerIsolationMz.HasValue || spectrum.Size == 0)
+            if (!isDataDependent || !headerIsolationMz.HasValue || spectrum.Size == 0)
             {
                 return (headerIsolationMz, null);
             }
