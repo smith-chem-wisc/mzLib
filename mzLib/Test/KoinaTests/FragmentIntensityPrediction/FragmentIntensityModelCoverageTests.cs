@@ -152,7 +152,7 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
                 "PEPTIDEK", "PEPTIDEK", 2,
                 FragmentAnnotations: new List<string> { "b2+1", "y3+1" },
                 FragmentMZs: new List<double> { 227.0, 375.0 },
-                FragmentIntensities: new List<double> { 0.9, 0.4 });
+                FragmentIntensities: new List<double> { 0.9, 0.4 }) { CleanedFullSequence = "PEPTIDEK" };
             model.Seed(new List<PeptideFragmentIntensityPrediction> { prediction }, new[] { true });
 
             var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 30.0 }, out var warning);
@@ -165,6 +165,43 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
             Assert.That(warning!.Message, Does.Contain("No file path"));
         }
 
+        /// <summary>
+        /// Predicted times are iRT, so the spectra say so: an .msp written from them carries iRT=, and converting
+        /// it to .msl gives iRT, not run minutes (an .msp RT= time is run minutes). A missing time has no scale.
+        /// </summary>
+        [Test]
+        public void GenerateLibrarySpectra_DeclaresPredictedTimesAsIrt_SoAWrittenMspReadsBackAsIrt()
+        {
+            var model = new CoverageModel();
+            PeptideFragmentIntensityPrediction Prediction(string sequence) => new(
+                sequence, sequence, 2,
+                FragmentAnnotations: new List<string> { "b2+1", "y3+1" },
+                FragmentMZs: new List<double> { 227.0, 375.0 },
+                FragmentIntensities: new List<double> { 0.9, 0.4 }) { CleanedFullSequence = sequence };
+            model.Seed(new List<PeptideFragmentIntensityPrediction> { Prediction("PEPTIDEK"), Prediction("SAMPLERK") }, new[] { true, true });
+
+            string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KoinaPredictedIrt_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(directory);
+            try
+            {
+                string msp = System.IO.Path.Combine(directory, "predicted.msp");
+                var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 30.5, null }, out _, msp);
+
+                var bySequence = spectra.ToDictionary(s => s.Sequence);
+                Assert.That(bySequence["PEPTIDEK"].RetentionTimeIsIrt, Is.True);
+                Assert.That(bySequence["SAMPLERK"].RetentionTimeIsIrt, Is.Null);
+                Assert.That(System.IO.File.ReadAllText(msp), Does.Contain(" iRT=30.5").And.Not.Contain(" RT="));
+
+                using var library = Readers.SpectralLibrary.MslConverter.FromMspFile(msp);
+                var entry = library.GetAllEntries().Single(e => e.FullSequence == "PEPTIDEK");
+                Assert.That((entry.RetentionTime, entry.RtIsCalibrated), Is.EqualTo((30.5, false)));
+            }
+            finally
+            {
+                System.IO.Directory.Delete(directory, recursive: true);
+            }
+        }
+
         [Test]
         public void GenerateLibrarySpectra_FiltersLowIntensityAndImpossibleIons()
         {
@@ -173,7 +210,7 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
                 "PEPTIDEK", "PEPTIDEK", 2,
                 FragmentAnnotations: new List<string> { "b2+1", "y3+1", "y4+1" },
                 FragmentMZs: new List<double> { 227.0, 375.0, 400.0 },
-                FragmentIntensities: new List<double> { 0.9, -1.0, 1e-9 });
+                FragmentIntensities: new List<double> { 0.9, -1.0, 1e-9 }) { CleanedFullSequence = "PEPTIDEK" };
             model.Seed(new List<PeptideFragmentIntensityPrediction> { prediction }, new[] { true });
 
             var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 30.0 }, out _, minIntensityFilter: 1e-4);
@@ -190,7 +227,7 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
                 "PEPTIDEK", "PEPTIDEK", 2,
                 FragmentAnnotations: new List<string> { "b2+1" },
                 FragmentMZs: new List<double> { 227.0 },
-                FragmentIntensities: new List<double> { 0.9 });
+                FragmentIntensities: new List<double> { 0.9 }) { CleanedFullSequence = "PEPTIDEK" };
             model.Seed(
                 new List<PeptideFragmentIntensityPrediction> { prediction, prediction },
                 new[] { true, true });
@@ -219,7 +256,7 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
             var model = new CoverageModel();
             var prediction = new PeptideFragmentIntensityPrediction(
                 "PEPTIDEK", "PEPTIDEK", 2,
-                new List<string> { "b2+1" }, new List<double> { 227.0 }, new List<double> { 0.9 });
+                new List<string> { "b2+1" }, new List<double> { 227.0 }, new List<double> { 0.9 }) { CleanedFullSequence = "PEPTIDEK" };
             model.Seed(new List<PeptideFragmentIntensityPrediction> { prediction }, new[] { true });
 
             Assert.Throws<ArgumentException>(
@@ -237,11 +274,11 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
             var model = new CoverageModel(FragmentIonMappingMode.MapToValidatedFullSequence);
             var prediction = new PeptideFragmentIntensityPrediction(
                 FullSequence: "PEPM[Common Variable:Oxidation on M]TIDEK", // requested (modified)
-                ValidatedFullSequence: "PEPMTIDEK",                        // cleaned: incompatible mod stripped
+                ValidatedFullSequence: "PEPMTIDEK",                        // sent to Koina: incompatible mod stripped
                 PrecursorCharge: 2,
                 FragmentAnnotations: new List<string> { "b2+1", "y3+1" },
                 FragmentMZs: new List<double> { 227.0, 375.0 },
-                FragmentIntensities: new List<double> { 0.9, 0.4 });
+                FragmentIntensities: new List<double> { 0.9, 0.4 }) { CleanedFullSequence = "PEPMTIDEK" };
             model.Seed(new List<PeptideFragmentIntensityPrediction> { prediction }, new[] { true });
 
             var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 30.0 }, out _);
@@ -263,7 +300,7 @@ namespace Test.KoinaTests.FragmentIntensityPrediction
                 "PEPTIDEK", "PEPTIDEK", 2,
                 FragmentAnnotations: new List<string> { "y3+1", "y3-H2O+1" },
                 FragmentMZs: new List<double> { 0.0, 0.0 },   // recomputed from theoretical products
-                FragmentIntensities: new List<double> { 0.7, 0.5 });
+                FragmentIntensities: new List<double> { 0.7, 0.5 }) { CleanedFullSequence = "PEPTIDEK" };
             model.Seed(new List<PeptideFragmentIntensityPrediction> { prediction }, new[] { true });
 
             var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 30.0 }, out _);

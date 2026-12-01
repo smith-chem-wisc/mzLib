@@ -143,7 +143,7 @@ namespace Test.KoinaTests
         {
             var result = new IrtTmtProbe().Clean("[Common Fixed:TMTpro on N-terminus]PEPTIDEK", out var api, out var warning);
 
-            Assert.That(result, Is.EqualTo(api));
+            Assert.That(result, Is.EqualTo("[Common Fixed:TMTpro on N-terminus]PEPTIDEK"), "the input's own label, not another mod with the same UNIMOD id");
             Assert.That(warning, Is.Null);
             Assert.That(api, Does.StartWith("[UNIMOD:2016]-"), "TMTpro on N-terminus should serialize to UNIMOD:2016.");
         }
@@ -315,9 +315,10 @@ namespace Test.KoinaTests
             var fromMzLib = model.Clean("[Multiplex Label:TMT6-plex on X]PEPS[Common Biological:Phosphorylation on S]IDEK", out var mzLibApi, out _);
             var fromProForma = model.CleanWithParser("[UNIMOD:737]-PEPS[UNIMOD:21]IDEK", ProFormaSequenceParser.Instance, out var proFormaApi, out var proFormaWarning);
 
-            Assert.That(fromMzLib, Is.EqualTo(expected));
-            Assert.That(fromProForma, Is.EqualTo(expected));
+            Assert.That(mzLibApi, Is.EqualTo(expected));
             Assert.That(proFormaApi, Is.EqualTo(mzLibApi));
+            Assert.That(fromMzLib is null, Is.EqualTo(expected is null));
+            Assert.That(fromProForma is null, Is.EqualTo(expected is null));
             Assert.That(proFormaWarning?.Message, Does.Contain("UNIMOD:21"));
         }
 
@@ -346,6 +347,32 @@ namespace Test.KoinaTests
             var fragData = DataForInput(batches[0], "fragmentation_types");
             Assert.That(fragData, Is.Not.Null, "TMT request must include a fragmentation_types input.");
             Assert.That(fragData!.Cast<string>(), Does.Contain(fragType));
+        }
+
+        [Test]
+        public void Ms2PipCidTmt_TryCleanSequence_AcceptsSequenceWithoutNTerminalLabel(
+            [Values] SequenceConversionHandlingMode mode)
+        {
+            var result = new Ms2PipCidTmtProbe(mode).Clean("PEPTIDEK", out var api, out var warning);
+
+            Assert.That(result, Is.EqualTo("PEPTIDEK"));
+            Assert.That(api, Is.EqualTo("PEPTIDEK"));
+            Assert.That(warning, Is.Null);
+        }
+
+        [Test]
+        public void Ms2PipCidTmt_UsePrimarySequence_ReturnsBareSequenceForLabeledInput()
+        {
+            const string labelled = "[Common Fixed:TMT6plex on N-terminus]PEPTIDEK";
+
+            var kept = new Ms2PipCidTmtProbe().Clean(labelled, out var keptApi, out _);
+            var stripped = new Ms2PipCidTmtProbe(SequenceConversionHandlingMode.UsePrimarySequence).Clean(labelled, out var strippedApi, out var warning);
+
+            Assert.That(kept, Is.EqualTo(labelled));
+            Assert.That(keptApi, Is.EqualTo("[UNIMOD:737]-PEPTIDEK"));
+            Assert.That(stripped, Is.EqualTo("PEPTIDEK"));
+            Assert.That(strippedApi, Is.EqualTo("PEPTIDEK"));
+            Assert.That(warning?.Message, Does.Contain("modifications were removed"));
         }
 
         [Test]
@@ -427,6 +454,15 @@ namespace Test.KoinaTests
 
             public string? CleanWithParser(string sequence, ISequenceParser sourceParser, out string? api, out WarningException? warning)
                 => TryCleanSequence(sequence, sourceParser, out api, out warning);
+        }
+
+        private sealed class Ms2PipCidTmtProbe : Ms2PipCIDTMT
+        {
+            public Ms2PipCidTmtProbe(SequenceConversionHandlingMode mode = SequenceConversionHandlingMode.ReturnNull)
+                : base(modHandlingMode: mode) { }
+
+            public string? Clean(string sequence, out string? api, out WarningException? warning)
+                => TryCleanSequence(sequence, null, out api, out warning);
         }
 
         /// <summary>
