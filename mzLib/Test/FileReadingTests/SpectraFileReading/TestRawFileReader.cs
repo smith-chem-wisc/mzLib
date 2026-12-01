@@ -150,6 +150,44 @@ namespace Test.FileReadingTests.SpectraFileReading
         }
 
         /// <summary>
+        /// A DIA scan's isolation window is fixed by the method, so its header m/z stands even with a fragment peak 0.05
+        /// m/z away. A data-dependent scan's m/z still moves onto that peak (its selected ion), and only within 0.1 m/z.
+        /// </summary>
+        [Test]
+        public void OnlyADataDependentScanMovesItsIsolationMzOntoItsOwnPeak()
+        {
+            var spectrum = new MzSpectrum(new[] { 499.0, 500.05, 501.0 }, new[] { 10.0, 20.0, 30.0 }, false);
+
+            var dia = ThermoRawFileReader.RefineIsolationMz(500.0, spectrum, isDataDependent: false);
+            NUnit.Framework.Assert.That(dia.IsolationMz, Is.EqualTo(500.0));
+            NUnit.Framework.Assert.That(dia.SelectedIonIntensity, Is.Null);
+
+            var dda = ThermoRawFileReader.RefineIsolationMz(500.0, spectrum, isDataDependent: true);
+            NUnit.Framework.Assert.That(dda.IsolationMz, Is.EqualTo(500.05));
+            NUnit.Framework.Assert.That(dda.SelectedIonIntensity, Is.EqualTo(20.0));
+
+            var tooFar = ThermoRawFileReader.RefineIsolationMz(500.2, spectrum, isDataDependent: true);
+            NUnit.Framework.Assert.That(tooFar.IsolationMz, Is.EqualTo(500.2));
+            NUnit.Framework.Assert.That(tooFar.SelectedIonIntensity, Is.Null);
+        }
+
+        /// <summary>
+        /// Real DDA scans are data dependent, so they move as before: sliced_ethcd.raw's scan 6 (an ETD scan) reads
+        /// 797.1675 in its filter and lands on its peak at 797.1041.
+        /// </summary>
+        [Test]
+        public void ADataDependentScanFromARawFileStillMovesOntoItsSelectedIon()
+        {
+            string filePath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DataFiles", "sliced_ethcd.raw");
+            var scan = MsDataFileReader.GetDataFile(filePath).GetAllScansList().Single(s => s.OneBasedScanNumber == 6);
+
+            NUnit.Framework.Assert.That(scan.ScanFilter, Does.Contain(" d "));
+            NUnit.Framework.Assert.That(scan.IsolationMz, Is.EqualTo(797.10406).Within(1e-5));
+            NUnit.Framework.Assert.That(scan.SelectedIonMZ, Is.EqualTo(scan.IsolationMz));
+            NUnit.Framework.Assert.That(scan.SelectedIonIntensity, Is.Not.Null);
+        }
+
+        /// <summary>
         /// Tests LoadAllStaticData for ThermoRawFileReader
         /// </summary>
         /// <param name="infile"></param>
