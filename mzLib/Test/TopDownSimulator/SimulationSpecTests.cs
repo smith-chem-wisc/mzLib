@@ -142,12 +142,28 @@ public class SimulationSpecTests
     }
 
     [Test]
-    public void DisabledJitterReconstructsAsNull()
+    public void DisabledJitterReconstructsAsNoneNotNull()
     {
+        // A null jitter means "Orbitrap default" to Simulator.WriteMzml, so a disabled block must
+        // come back as PeakJitterModel.None or the simulator switches the jitter back on.
         var noise = SimNoise.FromModels(new NoiseFloorModel(), PeakJitterModel.None, seed: 0);
 
         Assert.That(noise.Jitter.Enabled, Is.False);
-        Assert.That(noise.ToJitterModel(), Is.Null);
+        Assert.That(noise.ToJitterModel(), Is.SameAs(PeakJitterModel.None));
+        Assert.That(noise.ToJitterModel().IsActive, Is.False);
+    }
+
+    [Test]
+    public void DisabledJitterSurvivesAFileRoundTrip()
+    {
+        var spec = SimSpec.FromModels(TwoModels(), 3, 40, new ConstantPeakWidth(0.01), ScanTimes(),
+            noise: SimNoise.FromModels(new NoiseFloorModel(), jitter: null, seed: 7));
+        spec.Write(_tempPath);
+
+        var read = SimSpec.Read(_tempPath);
+
+        Assert.That(read.Noise!.Jitter.Enabled, Is.False);
+        Assert.That(read.Noise.ToJitterModel().IsActive, Is.False);
     }
 
     [Test]

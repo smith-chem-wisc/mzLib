@@ -181,8 +181,12 @@ public sealed record SimNoise(long Seed, SimNoiseFloor Floor, SimNoiseJitter Jit
 
     public NoiseFloorModel ToFloorModel() => Floor.ToModel();
 
-    /// <summary>The jitter model, or null when disabled (no jitter is applied).</summary>
-    public PeakJitterModel? ToJitterModel() => Jitter.ToModel();
+    /// <summary>
+    /// The jitter model; <see cref="PeakJitterModel.None"/> when disabled. Never null: the
+    /// <see cref="Simulator"/> entry points read a null jitter as "use the Orbitrap default", which
+    /// would switch a disabled jitter back on.
+    /// </summary>
+    public PeakJitterModel ToJitterModel() => Jitter.ToModel();
 }
 
 /// <summary>Added FT noise floor — mirrors <see cref="NoiseFloorModel"/>'s scalar knobs.</summary>
@@ -230,8 +234,12 @@ public sealed record SimNoiseJitter(
                 m.LogIntensitySigmaAtUnitSignalToNoise, m.LogIntensitySigmaFloor,
                 m.CommonModeLogIntensitySigma, m.DropPeaksFallingBelowFloor);
 
-    public PeakJitterModel? ToModel() => !Enabled
-        ? null
+    /// <summary>
+    /// The jitter model this block describes; <see cref="PeakJitterModel.None"/> when disabled,
+    /// never null (a null jitter means "Orbitrap default" to the <see cref="Simulator"/>).
+    /// </summary>
+    public PeakJitterModel ToModel() => !Enabled
+        ? PeakJitterModel.None
         : new PeakJitterModel
         {
             MzPpmAtUnitSignalToNoise = MzPpmAtUnitSignalToNoise,
