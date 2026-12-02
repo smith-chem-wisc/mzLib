@@ -54,8 +54,11 @@ public sealed class ProfileCentroider
     private readonly Envelope[] _envelopes;
     private readonly IPeakWidthModel _widthModel;
 
+    /// <param name="coalescence">Render merged charge states as one narrower peak (<see cref="ChargeStateCoalescence"/>);
+    /// null keeps every isotopologue as its own component.</param>
     public ProfileCentroider(
-        IReadOnlyList<ProteoformModel> proteoforms, int minCharge, int maxCharge, IPeakWidthModel widthModel)
+        IReadOnlyList<ProteoformModel> proteoforms, int minCharge, int maxCharge, IPeakWidthModel widthModel,
+        ChargeStateCoalescence? coalescence = null)
     {
         if (proteoforms is null) throw new ArgumentNullException(nameof(proteoforms));
         if (minCharge < 1 || maxCharge < minCharge)
@@ -75,6 +78,15 @@ public sealed class ProfileCentroider
             {
                 double fz = model.ChargeDistribution.Evaluate(z);
                 if (!(fz > 0) || n == 0) continue;
+
+                if (coalescence != null && coalescence.Applies(kernel, z, widthModel))
+                {
+                    // One unit-area Gaussian for the whole merged charge state.
+                    var (mu, sigma) = coalescence.Peak(kernel, z, widthModel);
+                    envelopes.Add(new Envelope(p, fz, new[] { mu }, new[] { 1 / (sigma * Math.Sqrt(2 * Math.PI)) },
+                        new[] { 1.0 / (2 * sigma * sigma) }, new[] { sigma }));
+                    continue;
+                }
 
                 var centers = new double[n];
                 var heights = new double[n];

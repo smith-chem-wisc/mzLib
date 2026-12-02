@@ -20,7 +20,14 @@ public sealed class ForwardModel
     private readonly int _maxCharge;
     private readonly IPeakWidthModel _widthModel;
 
-    public ForwardModel(IEnumerable<ProteoformModel> proteoforms, int minCharge, int maxCharge, IPeakWidthModel widthModel)
+    /// <summary>Per species and charge (index z − minCharge), the coalesced peak, or null where the isotopologues are
+    /// rendered (no coalescence supplied, or the charge state is resolved).</summary>
+    private readonly (double Mu, double Sigma)?[][] _coalesced;
+
+    /// <param name="coalescence">Render merged charge states as one narrower peak (<see cref="ChargeStateCoalescence"/>);
+    /// null keeps the isotopologue sum everywhere.</param>
+    public ForwardModel(IEnumerable<ProteoformModel> proteoforms, int minCharge, int maxCharge, IPeakWidthModel widthModel,
+        ChargeStateCoalescence? coalescence = null)
     {
         if (minCharge < 1 || maxCharge < minCharge)
             throw new ArgumentException("Charge range must satisfy 1 ≤ minCharge ≤ maxCharge.");
@@ -31,7 +38,19 @@ public sealed class ForwardModel
         _minCharge = minCharge;
         _maxCharge = maxCharge;
         _widthModel = widthModel ?? throw new ArgumentNullException(nameof(widthModel));
+        _coalesced = _species.Select(s => Enumerable.Range(minCharge, maxCharge - minCharge + 1)
+            .Select(z => coalescence != null && coalescence.Applies(s.Kernel, z, _widthModel)
+                ? coalescence.Peak(s.Kernel, z, _widthModel)
+                : ((double Mu, double Sigma)?)null)
+            .ToArray()).ToArray();
     }
+
+    /// <summary>One (species, charge) envelope's unit-area profile at <paramref name="mz"/>: the coalesced peak where
+    /// there is one, the isotopologue sum otherwise.</summary>
+    private double EnvelopeAt(int species, IsotopeEnvelopeKernel kernel, double mz, int z) =>
+        _coalesced[species][z - _minCharge] is { } peak
+            ? ChargeStateCoalescence.Evaluate(mz, peak.Mu, peak.Sigma)
+            : kernel.Evaluate(mz, z, _widthModel);
 
     public ForwardModel(IEnumerable<ProteoformModel> proteoforms, int minCharge, int maxCharge, double sigmaMz)
         : this(proteoforms, minCharge, maxCharge, new ConstantPeakWidth(sigmaMz))
@@ -47,8 +66,9 @@ public sealed class ForwardModel
     public double Evaluate(double t, double mz)
     {
         double total = 0;
-        foreach (var (model, kernel) in _species)
+        for (int p = 0; p < _species.Count; p++)
         {
+            var (model, kernel) = _species[p];
             double rt = model.RtProfile.Evaluate(t);
             if (rt <= 0) continue;
 
@@ -57,7 +77,7 @@ public sealed class ForwardModel
             {
                 double fz = model.ChargeDistribution.Evaluate(z);
                 if (fz <= 0) continue;
-                chargeSum += fz * kernel.Evaluate(mz, z, _widthModel);
+                chargeSum += fz * EnvelopeAt(p, kernel, mz, z);
             }
             total += model.Abundance * rt * chargeSum;
         }
@@ -81,8 +101,9 @@ public sealed class ForwardModel
         var rtScaledAbundances = new double[scanTimes.Length];
         double[] kernelValues = Array.Empty<double>();
 
-        foreach (var (model, kernel) in _species)
+        for (int p = 0; p < _species.Count; p++)
         {
+            var (model, kernel) = _species[p];
             bool anyScanContributes = false;
             for (int s = 0; s < scanTimes.Length; s++)
             {
@@ -120,7 +141,7 @@ public sealed class ForwardModel
                     kernelValues = new double[span];
 
                 for (int b = 0; b < span; b++)
-                    kernelValues[b] = kernel.Evaluate(mzGrid[start + b], z, _widthModel);
+                    kernelValues[b] = EnvelopeAt(p, kernel, mzGrid[start + b], z);
 
                 for (int s = 0; s < scanTimes.Length; s++)
                 {
