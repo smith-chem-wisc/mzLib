@@ -18,42 +18,48 @@ Read from Thermo's centroid stream through mzLib, and as profile where noted.
 
 ## 1. Merged charge states are narrower than envelope ⊕ instrument (*measured*, *PR* Alexander-Sol/mzLib#4)
 
-Where isotopologues merge, real charge states are 0.38–0.64 times the FWHM of the averagine envelope combined with
-the instrument width:
+**Real merged charge states are lobed** (see section 2), so their width has to be measured over the whole peak. Here
+that is the first rise above half height to the last fall below it, not the tallest lobe. As a ratio to the averagine
+envelope ⊕ instrument FWHM, median over merged charge states:
 
-| Protein | FD1 / FD2 / FD3 |
-|---|---|
-| Thioredoxin (11.9 kDa) | 0.64 / 0.53 / 0.62 |
-| Protein G (21.4 kDa) | 0.51 / 0.48 / 0.45 |
-| Carbonic anhydrase II (29.0 kDa) | 0.41 / 0.39 / 0.38 |
-| Protein A/G (50.5 kDa) | 0.44 / 0.46 / 0.42 |
+| Protein | Q Exactive 17.5k, FD1 / FD2 / FD3 | Exploris 240 15k, PXD059108 (3 runs) |
+|---|---|---|
+| Thioredoxin (11.9 kDa) | 0.78 / 0.67 / 0.63 | 0.83 / 0.82 / 0.81 |
+| Protein G (21.4 kDa) | 0.76 / 0.70 / 0.69 | 0.66 / 0.67 / 0.66 |
+| Carbonic anhydrase II (29.0 kDa) | 0.50 / 0.52 / 0.50 | 0.57 / 0.60 / 0.56 |
+| Protein A/G (50.5 kDa) | 0.55 / 0.52 / 0.45 | 0.60 / 0.57 / 0.58 |
 
-A sum of isotopologue Gaussians cannot be narrower than the envelope, so at low R the forward model renders these
-about twice as wide as the instrument shows them.
-- **The PR:** `ChargeStateCoalescence`, an opt-in, data-calibrated width with one scale of 0.412 fitted on FD1.
-- **Where that scale holds:** it fits carbonic anhydrase and Protein A/G; thioredoxin and Protein G are wider.
+- **Narrower than the envelope, always.** A sum of isotopologue Gaussians cannot be narrower than the envelope, so at
+  low R the forward model renders these too wide.
+- **The PR:** `ChargeStateCoalescence`, an opt-in, data-calibrated width.
+- **Correction.** Its first scale, 0.412, was fitted on tallest-lobe widths (0.38–0.64) and is too narrow. Whole-peak
+  ratios have a middle near 0.6 and vary by protein, 0.45–0.83. Mass does not explain the spread. A refit is to
+  follow.
 - **Mechanism:** not modelled.
-- **Also seen:** some merged charge states carry a shoulder that centroids into 2–3 peaks.
 
-## 2. Where a merged charge state's apex sits (*measured*, *open*)
+## 2. Merged charge states are lobed and clipped, and their apex is a poor mass estimate (*measured*)
 
-- **Envelope skew.** Protein isotope envelopes are right-skewed, so the apex of the isotopologue sum sits below
-  the envelope mean, the average mass. Modelled as averagine convolved with the Orbitrap line shape (FWHM
-  (m/z)^1.5 / (R200·√200)), it is a steady 0.50–0.56 Da below in mass at 17,500, for 10–70 kDa. This forward model
-  gets that part right already.
-- **Real apexes sit lower still.** Measured on profile data, medians over merged charge states, (apex m/z −
-  average-mass m/z) × z:
+On profile data from both instruments (thioredoxin at z 8–10, for example):
+- **Lobed.** Merged charge states show two or more maxima about 0.23–0.33 Th apart (about 1.2 instrument FWHM; 2–3 Da
+  at these charges). Which lobe is tallest changes from scan to scan, and the instrument writes one centroid per
+  lobe.
+- **Clipped.** The wings drop to exactly zero, the high-mass tail especially: nothing is stored below threshold.
+- **Where it sits.** As (m/z − average-mass m/z) × z, median over merged charge states:
 
-  | Protein | FD1 / FD2 / FD3 (Da) |
-  |---|---|
-  | Thioredoxin | −1.32 / −0.89 / −0.33 |
-  | Protein G | −1.38 / −2.14 / −1.38 |
-  | Carbonic anhydrase II | +0.17 / +0.20 / +0.34 |
-  | Protein A/G | −1.31 / −0.48 / −1.86 |
+  | Protein | apex (tallest lobe), Q Exactive / Exploris | whole-peak intensity-weighted mean, Q Exactive / Exploris |
+  |---|---|---|
+  | Thioredoxin | −1.32 / −0.89 / −0.33 and −1.52 / −1.53 / −1.41 Da | −0.70 / −0.46 / −0.43 and −0.67 / −0.64 / −0.66 Da |
+  | Protein G | −1.38 / −2.14 / −1.38 and −0.51 / −1.37 / −1.57 Da | −0.57 / −1.06 / −0.85 and −0.42 / −0.60 / −0.54 Da |
 
-  - The run-to-run spread (about 1 Da) points to m/z calibration.
-  - Carbonic anhydrase's offset fits the datasheet's note that it may be partly deamidated.
-- **Still to separate:** calibration, truth masses and peak physics. Until then, model only the skew.
+- **Not truth, not calibration.** At R 120,000 (PXD059108, Q Exactive HF-X) the datasheet monoisotopic masses of
+  thioredoxin, Protein G and IGF-I are confirmed within 5 ppm. Carbonic anhydrase is about +1 Da (deamidated). A
+  1 Da shift at 12–21 kDa would take 50–80 ppm of miscalibration.
+- **For a simulator.**
+  - Envelope skew alone, the convolution of averagine with the line shape, puts the apex about 0.55 Da below the
+    mean, and this forward model already does that.
+  - Real peaks add lobes and clipping. A Gaussian line shape cannot produce lobes; a line shape with an
+    absorption-mode part (enhanced FT) might, but that is a hypothesis, not verified.
+  - Without them, simulated data will flatter any algorithm that reads a charge state at its tallest peak.
 
 ## 3. Centroid dynamic range: real scans stop about two decades down (*measured*)
 
