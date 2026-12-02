@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Omics.BioPolymerGroup;
 
 /// <summary>
@@ -41,13 +43,15 @@ public class SiteSpecificModificationOccupancy
     /// Format: position{zeroBasedPosition}[{modName},info:occupancy={fraction}({mod observation at site}/{total site observations})]
     /// We report the zero-based position to be consistent with residue positions. This way N-terminal pos=0,
     /// C-terminal pos=length+1, and side chain modifications are at positions 1 through length.
+    /// The intensity pair is written exactly ("R", invariant culture), so the fraction can be recomputed from it;
+    /// the fraction itself keeps four decimals.
     /// </summary>
     public string ToModInfoString(bool intensityBased=false)
     {
         if (intensityBased)
         {
             string occupancy = IntensityBasedStoichiometry.ToString("F4");
-            string fractional = $"{ModifiedIntensity:G4}/{TotalIntensity:G4}";
+            string fractional = $"{ModifiedIntensity.ToString("R", CultureInfo.InvariantCulture)}/{TotalIntensity.ToString("R", CultureInfo.InvariantCulture)}";
             return $"pos{OneIsNTerminusPositionInBioPolymer - 1}[{ModificationIdWithMotif},info:fraction={occupancy}({fractional})]";
         }
         else

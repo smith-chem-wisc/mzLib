@@ -1,0 +1,2 @@
+# The example is compared byte for byte with what the writer writes, so git must never convert it.
+* -text
