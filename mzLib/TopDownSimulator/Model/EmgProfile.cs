@@ -17,22 +17,28 @@ public sealed record EmgProfile(double Mu, double Sigma, double Tau)
             return Math.Exp(-0.5 * z0 * z0) / (Sigma * Math.Sqrt(2 * Math.PI));
         }
 
+        // EMG(t) = 1/(2τ) · exp(σ²/2τ² + (μ−t)/τ) · erfc(w),  w = (σ²/τ − (t−μ)) / (σ√2).
+        // For w > 0 the exponential overflows once τ ≪ σ while erfc(w) underflows (∞·0 = NaN), so that side uses the
+        // identical form 1/(2τ) · exp(−(t−μ)²/2σ²) · erfcx(w), with erfcx(w) = exp(w²)·erfc(w) evaluated directly.
+        // For w ≤ 0 the textbook exponent is ≤ −σ²/2τ², so it cannot overflow there.
+        double d = t - Mu;
+        double w = (Sigma * Sigma / Tau - d) / (Sigma * Math.Sqrt(2));
+        if (w > 0)
+            return Math.Exp(-d * d / (2 * Sigma * Sigma)) * Erfcx(w) / (2 * Tau);
+
         double arg = (Mu - t) / Tau + Sigma * Sigma / (2 * Tau * Tau);
-        double z = (t - Mu - Sigma * Sigma / Tau) / (Sigma * Math.Sqrt(2));
-        return Math.Exp(arg) / (2 * Tau) * Erfc(-z);
+        return Math.Exp(arg) * (2.0 - Erfcx(-w) * Math.Exp(-w * w)) / (2 * Tau);
     }
 
-    private static double Erfc(double x) => 1.0 - Erf(x);
-
-    // Abramowitz & Stegun 7.1.26 — accurate to ~1.5e-7, adequate for RT modeling.
-    private static double Erf(double x)
+    /// <summary>
+    /// Scaled complementary error function exp(x²)·erfc(x) for x ≥ 0, with fractional error below 1.2e-7 everywhere
+    /// (Numerical Recipes' Chebyshev erfc, erfc(x) = t·exp(−x² + P(t)), t = 1/(1 + x/2), so erfcx(x) = t·exp(P(t))
+    /// without forming exp(x²)).
+    /// </summary>
+    private static double Erfcx(double x)
     {
-        double sign = Math.Sign(x);
-        x = Math.Abs(x);
-        const double a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741;
-        const double a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
-        double t = 1.0 / (1.0 + p * x);
-        double y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.Exp(-x * x);
-        return sign * y;
+        double t = 1.0 / (1.0 + 0.5 * x);
+        return t * Math.Exp(-1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 +
+            t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
     }
 }
