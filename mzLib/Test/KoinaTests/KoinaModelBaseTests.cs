@@ -19,11 +19,11 @@ public class KoinaModelBaseTests
         private readonly Func<string, CanonicalSequence?> _parse;
         private readonly Func<CanonicalSequence, string?> _serialize;
 
-        public FakeSequenceConverter(Func<string, CanonicalSequence?> parse, Func<CanonicalSequence, string?> serialize, string? parserFormatName = null)
+        public FakeSequenceConverter(Func<string, CanonicalSequence?> parse, Func<CanonicalSequence, string?> serialize)
         {
             _parse = parse;
             _serialize = serialize;
-            Parser = new FakeSequenceParser(parse, formatName: parserFormatName);
+            Parser = new FakeSequenceParser(parse);
         }
 
         public string FormatName => "fake-fake";
@@ -104,20 +104,12 @@ public class KoinaModelBaseTests
 
         public string? TryClean(string sequence, out string? apiSequence, out WarningException? warning)
         {
-            return TryCleanWithParser(sequence, null, out apiSequence, out warning);
+            return TryCleanSequence(sequence, null, out apiSequence, out warning);
         }
 
         public string? TryCleanWithParser(string sequence, ISequenceParser? sourceParser, out string? apiSequence, out WarningException? warning)
         {
-            var validated = TryCleanSequence(sequence, sourceParser, out var koinaSequence, out warning);
-            apiSequence = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-            return validated;
-        }
-
-        public string? SerializeForKoina(string sequence, out WarningException? warning)
-        {
-            TryCleanSequence(sequence, null, out var koinaSequence, out _);
-            return SerializeKoinaSequence(koinaSequence!.Value, out warning);
+            return TryCleanSequence(sequence, sourceParser, out apiSequence, out warning);
         }
 
         public static ISequenceConverter BuildConverter(IReadOnlySet<int> allowedUnimodIds)
@@ -399,29 +391,13 @@ public class KoinaModelBaseTests
     }
 
     [Test]
-    public void TryCleanSequence_ParserWithNoRegisteredSerializer_FailsWithAWarningNamingTheFormat(
-        [Values(SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements)] SequenceConversionHandlingMode mode)
+    public void TryCleanSequence_ParserWithNoRegisteredSerializer_ThrowsNamingTheFormat([Values] SequenceConversionHandlingMode mode)
     {
         var parser = new FakeSequenceParser(_ => CanonicalSequence.Unmodified("PEPTIDEK", "unwritable"), formatName: "unwritable");
         var model = new KoinaModelHarness(KoinaModelHarness.BuildConverter(new HashSet<int>()), mode);
 
-        var result = model.TryCleanWithParser("PEPTIDEK", parser, out var apiSequence, out var warning);
-
-        Assert.That(result, Is.Null);
-        Assert.That(apiSequence, Is.Null);
-        Assert.That(warning?.Message, Does.Contain("'unwritable'"));
-    }
-
-    [Test]
-    public void TryCleanSequence_NullSourceParser_WritesInTheConvertersOwnParsersFormat()
-    {
-        var converter = new FakeSequenceConverter(_ => CanonicalSequence.Unmodified("PEPTIDEK", "unwritable"), _ => "PEPTIDEK", "unwritable");
-        var model = new KoinaModelHarness(converter);
-
-        var result = model.TryClean("PEPTIDEK", out _, out var warning);
-
-        Assert.That(result, Is.Null);
-        Assert.That(warning?.Message, Does.Contain("'unwritable'"));
+        Assert.That(() => model.TryCleanWithParser("PEPTIDEK", parser, out _, out _),
+            Throws.InvalidOperationException.With.Message.Contains("'unwritable'"));
     }
 
     // No catalog name is normalized to an RNA modification today, so this pins the lookups themselves.
@@ -442,16 +418,6 @@ public class KoinaModelBaseTests
         Assert.That(used.GetType(), Is.EqualTo(registered.GetType()));
         Assert.That(Mods.AllRnaModsList, Does.Contain(fromRegistered?.MzLibModification), "the registered lookup includes RNA modifications");
         Assert.That(fromUsed?.MzLibModification is { } resolved && Mods.AllRnaModsList.Contains(resolved), Is.False);
-    }
-
-    [Test]
-    public void TryCleanSequence_ParserWithNoRegisteredSerializerThrowMode_Throws()
-    {
-        var parser = new FakeSequenceParser(_ => CanonicalSequence.Unmodified("PEPTIDEK", "unwritable"), formatName: "unwritable");
-        var model = new KoinaModelHarness(KoinaModelHarness.BuildConverter(new HashSet<int>()), SequenceConversionHandlingMode.ThrowException);
-
-        Assert.That(() => model.TryCleanWithParser("PEPTIDEK", parser, out _, out _),
-            Throws.ArgumentException.With.Message.Contains("'unwritable'"));
     }
 
     [Test]
@@ -553,25 +519,6 @@ public class KoinaModelBaseTests
         Assert.That(apiSequence, Is.Null);
         Assert.That(warning, Is.Not.Null);
         Assert.That(warning!.Message, Does.Contain("parse failed"));
-    }
-
-    [Test]
-    public void SerializeKoinaSequence_WhenSerializeThrows_BuildsWarningAndReturnsNull()
-    {
-        var converter = new FakeSequenceConverter(
-            parse: _ => CanonicalSequence.Unmodified("PEPTIDE", "fake"),
-            serialize: _ => throw new SequenceConversionException("serialize failed", ConversionFailureReason.InvalidSequence));
-        var model = new KoinaModelHarness(converter);
-
-        var result = model.TryClean("PEPTIDE", out var apiSequence, out var cleaningWarning);
-        var koinaSequence = model.SerializeForKoina("PEPTIDE", out var warning);
-
-        Assert.That(result, Is.EqualTo("PEPTIDE"));
-        Assert.That(cleaningWarning, Is.Null);
-        Assert.That(apiSequence, Is.Null);
-        Assert.That(koinaSequence, Is.Null);
-        Assert.That(warning, Is.Not.Null);
-        Assert.That(warning!.Message, Does.Contain("serialize failed"));
     }
 
     [TestCase("PEPTIDE-[Unimod:Amidated on X]", "PEPTIDE-[UNIMOD:2]")]

@@ -57,7 +57,22 @@ namespace Test.KoinaTests
         public void ValidatedFullSequence_RoundTripsToTheDigestedPeptide_MassShifts() =>
             AssertRoundTrips(p => p.FullSequenceWithMassShifts, MassShiftSequenceParser.Instance, minimumAccepted: 1000);
 
-        private static IEnumerable<(object Model, Func<double, bool> CouldAccept)> ModelsByPolicy()
+        [Test]
+        public void ValidatedFullSequence_AfterRemovingIncompatibleModifications_RoundTrips_FullSequence() =>
+            AssertRoundTrips(p => p.FullSequence, null, minimumAccepted: 1000, asWritten: true,
+                mode: SequenceConversionHandlingMode.RemoveIncompatibleElements);
+
+        [Test]
+        public void ValidatedFullSequence_AfterRemovingIncompatibleModifications_RoundTrips_ProForma() =>
+            AssertRoundTrips(p => p.ToProFormaString(), ProFormaSequenceParser.Instance, minimumAccepted: 1000, validatedAsWritten: true,
+                mode: SequenceConversionHandlingMode.RemoveIncompatibleElements);
+
+        [Test]
+        public void ValidatedFullSequence_AfterRemovingIncompatibleModifications_RoundTrips_MassShifts() =>
+            AssertRoundTrips(p => p.FullSequenceWithMassShifts, MassShiftSequenceParser.Instance, minimumAccepted: 1000,
+                mode: SequenceConversionHandlingMode.RemoveIncompatibleElements);
+
+        private static IEnumerable<(object Model, Func<double, bool> CouldAccept)> ModelsByPolicy(SequenceConversionHandlingMode mode)
         {
             var unimodMasses = Mods.UnimodModifications
                 .Where(m => m.MonoisotopicMass.HasValue && m.DatabaseReference != null)
@@ -75,7 +90,8 @@ namespace Test.KoinaTests
                 .Select(t =>
                 {
                     var ctor = t.GetConstructors().First(c => c.GetParameters().All(p => p.HasDefaultValue));
-                    return ctor.Invoke(ctor.GetParameters().Select(p => p.DefaultValue).ToArray());
+                    return ctor.Invoke(ctor.GetParameters()
+                        .Select(p => p.ParameterType == typeof(SequenceConversionHandlingMode) ? mode : p.DefaultValue).ToArray());
                 });
 
             foreach (var group in models.GroupBy(PolicyKey))
@@ -101,24 +117,31 @@ namespace Test.KoinaTests
         }
 
         private static void AssertRoundTrips(Func<PeptideWithSetModifications, string> write, ISequenceParser? parser, int minimumAccepted,
-            bool asWritten = false, bool validatedAsWritten = false)
+            bool asWritten = false, bool validatedAsWritten = false,
+            SequenceConversionHandlingMode mode = SequenceConversionHandlingMode.ReturnNull)
         {
+            var removes = mode == SequenceConversionHandlingMode.RemoveIncompatibleElements;
             var failures = new ConcurrentBag<string>();
-            int accepted = 0;
-            var work = ModelsByPolicy()
-                .SelectMany(policy => Digests.Value.Where(d => policy.CouldAccept(d.ModificationMass)).Select(d => (policy.Model, d.Peptide)))
+            int accepted = 0, removed = 0;
+            var work = ModelsByPolicy(mode)
+                .SelectMany(policy => Digests.Value.Where(d => removes || policy.CouldAccept(d.ModificationMass))
+                    .Select(d => (policy.Model, d.Peptide, d.ModificationMass)))
                 .ToList();
 
             Parallel.ForEach(work, item =>
             {
-                var (model, peptide) = item;
+                var (model, peptide, modificationMass) = item;
                 var name = model.GetType().Name;
                 var sequence = write(peptide);
                 var validated = Clean(model, sequence, parser, out var payload);
                 if (validated == null || payload == null)
                     return;
                 Interlocked.Increment(ref accepted);
-                if ((asWritten || validatedAsWritten) && validated != sequence)
+                var kept = !removes || payload.Contains('[');
+                if (!kept)
+                    Interlocked.Increment(ref removed);
+                var expected = kept ? sequence : peptide.BaseSequence;
+                if ((asWritten || validatedAsWritten || !kept) && validated != expected)
                     failures.Add($"{name}: {sequence} validated as {validated}");
 
                 var again = Clean(model, validated, parser, out var payloadAgain);
@@ -128,24 +151,29 @@ namespace Test.KoinaTests
                     return;
                 }
 
-                foreach (var (source, built) in new[] { ("validated", Build(model, validated, parser)), ("input", Build(model, sequence, parser)) })
+                var mass = peptide.MonoisotopicMass - (kept ? 0 : modificationMass);
+                var positions = kept ? peptide.AllModsOneIsNterminus.Keys.Order().ToList() : new List<int>();
+                foreach (var (source, text) in kept ? new[] { ("validated", validated), ("input", sequence) } : new[] { ("validated", validated) })
                 {
+                    var built = Build(model, text, parser);
                     if (built.Peptide == null)
                         failures.Add($"{name}: {sequence} -> {validated} sends {payload}, but its {source} sequence builds no peptide: {built.Warning}");
-                    else if (Math.Abs(built.Peptide.MonoisotopicMass - peptide.MonoisotopicMass) > MassTolerance)
-                        failures.Add($"{name}: {sequence} ({source}) built with mass off by {built.Peptide.MonoisotopicMass - peptide.MonoisotopicMass:F4}");
-                    else if (!built.Peptide.AllModsOneIsNterminus.Keys.Order().SequenceEqual(peptide.AllModsOneIsNterminus.Keys.Order()))
+                    else if (Math.Abs(built.Peptide.MonoisotopicMass - mass) > MassTolerance)
+                        failures.Add($"{name}: {sequence} ({source}) built with mass off by {built.Peptide.MonoisotopicMass - mass:F4}");
+                    else if (!built.Peptide.AllModsOneIsNterminus.Keys.Order().SequenceEqual(positions))
                         failures.Add($"{name}: {sequence} ({source}) built with modifications at {string.Join(",", built.Peptide.AllModsOneIsNterminus.Keys.Order())} " +
-                            $"instead of {string.Join(",", peptide.AllModsOneIsNterminus.Keys.Order())}");
-                    else if (asWritten && built.Peptide.FullSequence != sequence)
+                            $"instead of {string.Join(",", positions)}");
+                    else if (asWritten && built.Peptide.FullSequence != expected)
                         failures.Add($"{name}: {sequence} ({source}) labeled {built.Peptide.FullSequence}");
                 }
             });
 
-            TestContext.Out.WriteLine($"{Digests.Value.Count} digested peptides, {work.Count} checks, {accepted} accepted, {failures.Count} failures");
+            TestContext.Out.WriteLine($"{Digests.Value.Count} digested peptides, {work.Count} checks, {accepted} accepted, {removed} with the modification removed, {failures.Count} failures");
             foreach (var line in failures.Order().Take(500))
                 TestContext.Out.WriteLine(line);
             Assert.That(accepted, Is.GreaterThanOrEqualTo(minimumAccepted), "the corpus should exercise the models");
+            if (removes)
+                Assert.That(removed, Is.GreaterThanOrEqualTo(1000), "the corpus should exercise removal");
             Assert.That(failures, Is.Empty);
         }
 
@@ -163,13 +191,7 @@ namespace Test.KoinaTests
             var tryClean = type.GetMethod("TryCleanSequence", BindingFlags.NonPublic | BindingFlags.Instance)!;
             var args = new object?[] { sequence, parser, null, null };
             var validated = (string?)tryClean.Invoke(model, args);
-            var koinaSequence = (CanonicalSequence?)args[2];
-            payload = null;
-            if (validated != null && koinaSequence != null)
-            {
-                var serialize = type.GetMethod("SerializeKoinaSequence", BindingFlags.NonPublic | BindingFlags.Instance)!;
-                payload = (string?)serialize.Invoke(model, new object?[] { koinaSequence.Value, null });
-            }
+            payload = (string?)args[2];
             return validated;
         }
     }

@@ -662,9 +662,7 @@ namespace Test.KoinaTests
 
             public string? Clean(string sequence, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, null, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, null, out api, out warning);
             }
         }
 
@@ -674,9 +672,7 @@ namespace Test.KoinaTests
 
             public string? Clean(string sequence, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, null, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, null, out api, out warning);
             }
         }
 
@@ -690,9 +686,7 @@ namespace Test.KoinaTests
 
             public string? CleanWithParser(string sequence, ISequenceParser? sourceParser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, sourceParser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, sourceParser, out api, out warning);
             }
 
             public List<Dictionary<string, object>> Build(List<FragmentIntensityPredictionInput> inputs)
@@ -709,9 +703,7 @@ namespace Test.KoinaTests
 
             public string? CleanWithParser(string sequence, ISequenceParser? sourceParser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, sourceParser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, sourceParser, out api, out warning);
             }
         }
 
@@ -721,11 +713,7 @@ namespace Test.KoinaTests
                 : base(modHandlingMode: mode) { }
 
             public string? Clean(string sequence, out string? api, out WarningException? warning)
-            {
-                var validated = TryCleanSequence(sequence, null, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
-            }
+                => TryCleanSequence(sequence, null, out api, out warning);
         }
 
         /// <summary>

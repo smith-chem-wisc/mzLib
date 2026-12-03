@@ -97,7 +97,6 @@ namespace PredictionClients.Koina.AbstractClasses
         public string? ValidatedFullSequence { get; set; }
         public WarningException? SequenceWarning { get; set; }
         public WarningException? ParameterWarning { get; set; }
-        internal CanonicalSequence? CleanedSequence { get; init; }
         internal string? KoinaSequence { get; init; }
     }
 
@@ -319,14 +318,16 @@ namespace PredictionClients.Koina.AbstractClasses
 
             ModelInputs = modelInputs;
             ValidInputsMask = new bool[ModelInputs.Count];
+            var validInputs = new List<FragmentIntensityPredictionInput>();
             for (int i = 0; i < ModelInputs.Count; i++)
             {
                 var validatedSequence = TryCleanSequence(ModelInputs[i].FullSequence, ModelInputs[i].SequenceParser, out var koinaSequence, out var modHandlingWarning); // mod handling happens here
                 var validModelParams = ValidateModelSpecificInputs(ModelInputs[i], out var modelParametersWarning);
                 if (validatedSequence != null && koinaSequence != null && validModelParams)
                 {
-                    ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = validatedSequence, CleanedSequence = koinaSequence, SequenceWarning = modHandlingWarning, ParameterWarning = modelParametersWarning };
+                    ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = validatedSequence, KoinaSequence = koinaSequence, SequenceWarning = modHandlingWarning, ParameterWarning = modelParametersWarning };
                     ValidInputsMask[i] = true;
+                    validInputs.Add(ModelInputs[i]);
                 }
                 else
                 {
@@ -335,23 +336,6 @@ namespace PredictionClients.Koina.AbstractClasses
                 }
             }
             #endregion
-
-            var validInputs = new List<FragmentIntensityPredictionInput>();
-            for (int i = 0; i < ModelInputs.Count; i++)
-            {
-                if (!ValidInputsMask[i])
-                    continue;
-
-                var koinaSequence = SerializeKoinaSequence(ModelInputs[i].CleanedSequence!.Value, out var serializationWarning);
-                if (koinaSequence == null)
-                {
-                    ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = null, SequenceWarning = serializationWarning };
-                    ValidInputsMask[i] = false;
-                    continue;
-                }
-                ModelInputs[i] = ModelInputs[i] with { KoinaSequence = koinaSequence };
-                validInputs.Add(ModelInputs[i]);
-            }
 
             var predictions = new List<PeptideFragmentIntensityPrediction>();
             IReadOnlyDictionary<int, WarningException> refusedInputs = new Dictionary<int, WarningException>();

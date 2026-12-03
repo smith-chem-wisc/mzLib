@@ -188,98 +188,6 @@ namespace Test.KoinaTests
         }
 
         [Test]
-        public void FragmentIntensity_InputThatCannotBeSerializedForKoina_IsDroppedAlone(
-            [Values(SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements)] SequenceConversionHandlingMode mode)
-        {
-            var model = new UnserializableFragmentModel("PEPTIDEK") { ModHandlingMode = mode };
-
-            var predictions = model.Predict(new List<FragmentIntensityPredictionInput>
-            {
-                new("PEPTIDEK", 2, null, null, null),
-                new("ELVISK", 2, null, null, null)
-            });
-
-            Assert.That(SentSequences(model.Requests), Is.EqualTo(new[] { "ELVISK" }));
-            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
-            Assert.That(model.ModelInputs[0].ValidatedFullSequence, Is.Null);
-            Assert.That(predictions[0].FragmentAnnotations, Is.Null);
-            Assert.That(predictions[0].Warning?.Message, Does.Contain(UnserializableMessage));
-            Assert.That(predictions[1].FragmentAnnotations, Is.Not.Empty);
-        }
-
-        [Test]
-        public void RetentionTime_InputThatCannotBeSerializedForKoina_IsDroppedAlone(
-            [Values(SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements)] SequenceConversionHandlingMode mode)
-        {
-            var model = new UnserializableRtModel("PEPTIDEK") { ModHandlingMode = mode };
-
-            var predictions = model.Predict(new List<RetentionTimePredictionInput> { new("PEPTIDEK"), new("ELVISK") });
-
-            Assert.That(SentSequences(model.Requests), Is.EqualTo(new[] { "ELVISK" }));
-            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
-            Assert.That(model.ModelInputs[0].ValidatedFullSequence, Is.Null);
-            Assert.That(predictions[0].PredictedRetentionTime, Is.Null);
-            Assert.That(predictions[0].Warning?.Message, Does.Contain(UnserializableMessage));
-            Assert.That(predictions[1].PredictedRetentionTime, Is.EqualTo(1.0));
-        }
-
-        [Test]
-        public void Ccs_InputThatCannotBeSerializedForKoina_IsDroppedAlone(
-            [Values(SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements)] SequenceConversionHandlingMode mode)
-        {
-            var model = new UnserializableCcsModel("PEPTIDEK") { ModHandlingMode = mode };
-
-            var predictions = model.Predict(new List<CCSPredictionInput> { new("PEPTIDEK", 2), new("ELVISK", 2) });
-
-            Assert.That(SentSequences(model.Requests), Is.EqualTo(new[] { "ELVISK" }));
-            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
-            Assert.That(model.ModelInputs[0].ValidatedFullSequence, Is.Null);
-            Assert.That(predictions[0].PredictedCCS, Is.Null);
-            Assert.That(predictions[0].Warning?.Message, Does.Contain(UnserializableMessage));
-            Assert.That(predictions[1].PredictedCCS, Is.EqualTo(1.0));
-        }
-
-        [Test]
-        public void Detectability_InputThatCannotBeSerializedForKoina_IsDroppedAlone(
-            [Values(SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements)] SequenceConversionHandlingMode mode)
-        {
-            var model = new UnserializableDetectabilityModel("PEPTIDEK") { ModHandlingMode = mode };
-
-            var predictions = model.Predict(new List<DetectabilityPredictionInput> { new("PEPTIDEK"), new("ELVISK") });
-
-            Assert.That(SentSequences(model.Requests), Is.EqualTo(new[] { "ELVISK" }));
-            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
-            Assert.That(model.ModelInputs[0].ValidatedFullSequence, Is.Null);
-            Assert.That(predictions[0].DetectabilityProbabilities, Is.Null);
-            Assert.That(predictions[0].Warning?.Message, Does.Contain(UnserializableMessage));
-            Assert.That(predictions[1].DetectabilityProbabilities, Is.Not.Null);
-        }
-
-        [Test]
-        public void EveryFamily_InputThatCannotBeSerializedForKoina_ThrowsInThrowExceptionMode()
-        {
-            const SequenceConversionHandlingMode mode = SequenceConversionHandlingMode.ThrowException;
-            var fragment = new UnserializableFragmentModel("PEPTIDEK") { ModHandlingMode = mode };
-            var rt = new UnserializableRtModel("PEPTIDEK") { ModHandlingMode = mode };
-            var ccs = new UnserializableCcsModel("PEPTIDEK") { ModHandlingMode = mode };
-            var detectability = new UnserializableDetectabilityModel("PEPTIDEK") { ModHandlingMode = mode };
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(() => fragment.Predict(new List<FragmentIntensityPredictionInput> { new("ELVISK", 2, null, null, null), new("PEPTIDEK", 2, null, null, null) }),
-                    Throws.ArgumentException.With.Message.Contains(UnserializableMessage));
-                Assert.That(() => rt.Predict(new List<RetentionTimePredictionInput> { new("ELVISK"), new("PEPTIDEK") }),
-                    Throws.ArgumentException.With.Message.Contains(UnserializableMessage));
-                Assert.That(() => ccs.Predict(new List<CCSPredictionInput> { new("ELVISK", 2), new("PEPTIDEK", 2) }),
-                    Throws.ArgumentException.With.Message.Contains(UnserializableMessage));
-                Assert.That(() => detectability.Predict(new List<DetectabilityPredictionInput> { new("ELVISK"), new("PEPTIDEK") }),
-                    Throws.ArgumentException.With.Message.Contains(UnserializableMessage));
-                Assert.That(fragment.Requests.Concat(rt.Requests).Concat(ccs.Requests).Concat(detectability.Requests), Is.Empty,
-                    "nothing is sent once the batch has thrown");
-            });
-        }
-
-        [Test]
         public void RetentionTime_Predict_RunsPipelineWithFakeTransport()
         {
             var predictions = new FakeRtModel().Predict(new List<RetentionTimePredictionInput> { new("PEPTIDEK") });
@@ -317,6 +225,28 @@ namespace Test.KoinaTests
             Assert.That(predictions.Count, Is.EqualTo(1));
             Assert.That(predictions[0].DetectabilityProbabilities, Is.Not.Null);
             Assert.That(predictions[0].DetectabilityProbabilities!.Value.HighDetectability, Is.EqualTo(0.4));
+        }
+
+        [Test]
+        public void Ccs_RefusedInputBeforeAValidOne_KeepsTheirPredictionsApart()
+        {
+            var model = new FakeCcsModel();
+            var predictions = model.Predict(new List<CCSPredictionInput> { new("PEP*TIDEK", 2), new("ELVISK", 2) });
+
+            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
+            Assert.That(predictions.Select(p => p.FullSequence), Is.EqualTo(new[] { "PEP*TIDEK", "ELVISK" }));
+            Assert.That(predictions.Select(p => p.PredictedCCS), Is.EqualTo(new double?[] { null, 321.5 }));
+        }
+
+        [Test]
+        public void Detectability_RefusedInputBeforeAValidOne_KeepsTheirPredictionsApart()
+        {
+            var model = new FakeDetectabilityModel();
+            var predictions = model.Predict(new List<DetectabilityPredictionInput> { new("PEP*TIDEK"), new("ELVISK") });
+
+            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
+            Assert.That(predictions.Select(p => p.FullSequence), Is.EqualTo(new[] { "PEP*TIDEK", "ELVISK" }));
+            Assert.That(predictions.Select(p => p.DetectabilityProbabilities?.HighDetectability), Is.EqualTo(new double?[] { null, 0.4 }));
         }
 
         [Test]
@@ -404,130 +334,6 @@ namespace Test.KoinaTests
 
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct)
                 => CannedFragments(Requests, request);
-        }
-
-        private const string UnserializableMessage = "This sequence is fine for mzLib but not for Koina.";
-
-        private static Task<string> CannedValues(List<Dictionary<string, object>> requests, Dictionary<string, object> request, string name, int valuesPerPeptide = 1)
-        {
-            requests.Add(request);
-            int values = PeptideSequences(request).Length * valuesPerPeptide;
-            return Task.FromResult("{\"outputs\":[{\"name\":\"" + name + "\",\"datatype\":\"FP32\",\"shape\":[" + values + "],\"data\":["
-                + string.Join(",", Enumerable.Repeat("1.0", values)) + "]}]}");
-        }
-
-        private sealed class UnserializableFragmentModel : FragmentIntensityModel
-        {
-            public UnserializableFragmentModel(string unserializable)
-                : base(new UnserializableConverter(CreateUnimodConverter(UnimodSequenceFormatSchema.Instance, new HashSet<int>()), unserializable)) { }
-
-            public List<Dictionary<string, object>> Requests { get; } = new();
-            public override string ModelName => "Unserializable";
-            public override int MaxBatchSize => 1000;
-            public override int MaxNumberOfBatchesPerRequest { get; init; } = 1;
-            public override int ThrottlingDelayInMilliseconds { get; init; } = 0;
-            public override int BenchmarkedTimeForOneMaxBatchSizeInMilliseconds => 1000;
-            public override int MaxPeptideLength => 30;
-            public override int MinPeptideLength => 1;
-            public override HashSet<int> AllowedPrecursorCharges => new() { 2 };
-            public override SequenceConversionHandlingMode ModHandlingMode { get; init; } = SequenceConversionHandlingMode.ReturnNull;
-            public override IncompatibleParameterHandlingMode ParameterHandlingMode { get; init; } = IncompatibleParameterHandlingMode.ReturnNull;
-            public override FragmentIonMappingMode FragmentIonMappingMode { get; init; } = FragmentIonMappingMode.MapToValidatedFullSequence;
-
-            protected override List<Dictionary<string, object>> ToBatchedRequests(List<FragmentIntensityPredictionInput> validInputs)
-                => new() { BuildBatchedRequest(0, new InputField("peptide_sequences", "BYTES", validInputs.Select(p => GetKoinaSequence(p)).ToArray())) };
-
-            protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct)
-                => CannedFragments(Requests, request);
-        }
-
-        private sealed class UnserializableRtModel : RetentionTimeModel
-        {
-            public UnserializableRtModel(string unserializable)
-                : base(new UnserializableConverter(CreateUnimodConverter(UnimodSequenceFormatSchema.Instance, new HashSet<int>()), unserializable)) { }
-
-            public List<Dictionary<string, object>> Requests { get; } = new();
-            public override string ModelName => "UnserializableRt";
-            public override int MaxBatchSize => 1000;
-            public override int MaxNumberOfBatchesPerRequest { get; init; } = 1;
-            public override int ThrottlingDelayInMilliseconds { get; init; } = 0;
-            public override int BenchmarkedTimeForOneMaxBatchSizeInMilliseconds => 1000;
-            public override int MaxPeptideLength => 30;
-            public override int MinPeptideLength => 1;
-            public override bool IsIndexedRetentionTimeModel => true;
-            public override SequenceConversionHandlingMode ModHandlingMode { get; init; } = SequenceConversionHandlingMode.ReturnNull;
-
-            protected override List<Dictionary<string, object>> ToBatchedRequests(List<RetentionTimePredictionInput> validInputs)
-                => new() { BuildBatchedRequest(0, new InputField("peptide_sequences", "BYTES", validInputs.Select(p => GetKoinaSequence(p)).ToArray())) };
-
-            protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct)
-                => CannedValues(Requests, request, "irt");
-        }
-
-        private sealed class UnserializableCcsModel : CollisionalCrossSectionModel
-        {
-            public UnserializableCcsModel(string unserializable)
-                : base(new UnserializableConverter(CreateUnimodConverter(UnimodSequenceFormatSchema.Instance, new HashSet<int>()), unserializable)) { }
-
-            public List<Dictionary<string, object>> Requests { get; } = new();
-            public override string ModelName => "UnserializableCcs";
-            public override int MaxBatchSize => 1000;
-            public override int MaxNumberOfBatchesPerRequest { get; init; } = 1;
-            public override int ThrottlingDelayInMilliseconds { get; init; } = 0;
-            public override int BenchmarkedTimeForOneMaxBatchSizeInMilliseconds => 1000;
-            public override int MaxPeptideLength => 30;
-            public override int MinPeptideLength => 1;
-            public override SequenceConversionHandlingMode ModHandlingMode { get; init; } = SequenceConversionHandlingMode.ReturnNull;
-
-            protected override List<Dictionary<string, object>> ToBatchedRequests(List<CCSPredictionInput> validInputs)
-                => new() { BuildBatchedRequest(0, new InputField("peptide_sequences", "BYTES", validInputs.Select(p => GetKoinaSequence(p)).ToArray())) };
-
-            protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct)
-                => CannedValues(Requests, request, "ccs");
-        }
-
-        private sealed class UnserializableDetectabilityModel : DetectabilityModel
-        {
-            public UnserializableDetectabilityModel(string unserializable)
-                : base(new UnserializableConverter(CreateUnimodConverter(UnimodSequenceFormatSchema.Instance, new HashSet<int>()), unserializable)) { }
-
-            public List<Dictionary<string, object>> Requests { get; } = new();
-            public override string ModelName => "UnserializableDetectability";
-            public override int MaxBatchSize => 1000;
-            public override int MaxNumberOfBatchesPerRequest { get; init; } = 1;
-            public override int ThrottlingDelayInMilliseconds { get; init; } = 0;
-            public override int BenchmarkedTimeForOneMaxBatchSizeInMilliseconds => 1000;
-            public override int MaxPeptideLength => 30;
-            public override int MinPeptideLength => 1;
-            public override int NumberOfDetectabilityClasses => 4;
-            public override List<string> DetectabilityClasses => new() { "Not Detectable", "Low", "Intermediate", "High" };
-            public override SequenceConversionHandlingMode ModHandlingMode { get; init; } = SequenceConversionHandlingMode.ReturnNull;
-
-            protected override List<Dictionary<string, object>> ToBatchedRequests(List<DetectabilityPredictionInput> validInputs)
-                => new() { BuildBatchedRequest(0, new InputField("peptide_sequences", "BYTES", validInputs.Select(p => GetKoinaSequence(p)).ToArray())) };
-
-            protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct)
-                => CannedValues(Requests, request, "detectability", 4);
-        }
-
-        private sealed class UnserializableConverter(ISequenceConverter inner, string unserializable) : ISequenceConverter
-        {
-            public string FormatName => inner.FormatName;
-            public string SourceFormatName => inner.SourceFormatName;
-            public string TargetFormatName => inner.TargetFormatName;
-            public ISequenceParser Parser => inner.Parser;
-            public ISequenceSerializer Serializer => inner.Serializer;
-
-            public CanonicalSequence? Parse(string input, ConversionWarnings? warnings = null, SequenceConversionHandlingMode mode = SequenceConversionHandlingMode.ThrowException)
-                => inner.Parse(input, warnings, mode);
-
-            public string? Serialize(CanonicalSequence sequence, ConversionWarnings? warnings = null, SequenceConversionHandlingMode mode = SequenceConversionHandlingMode.ThrowException)
-                => sequence.BaseSequence == unserializable
-                    ? throw new SequenceConversionException(UnserializableMessage, ConversionFailureReason.IncompatibleModifications)
-                    : inner.Serialize(sequence, warnings, mode);
-
-            public string? Convert(string input, ConversionWarnings? warnings = null, SequenceConversionHandlingMode mode = SequenceConversionHandlingMode.ThrowException)
-                => inner.Convert(input, warnings, mode);
         }
 
         private sealed class CountingParser : ISequenceParser

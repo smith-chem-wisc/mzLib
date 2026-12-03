@@ -105,25 +105,26 @@ namespace PredictionClients.Koina.AbstractClasses
 
             for (int i = 0; i < ModelInputs.Count; i++)
             {
-                var cleanedAlpha = TryCleanSequence(ModelInputs[i].AlphaSequence, null, out _, out var alphaWarning);
+                var cleanedAlpha = TryCleanSequence(ModelInputs[i].AlphaSequence, null, out var apiAlpha, out var alphaWarning);
 
                 string? cleanedBeta = null;
+                string? apiBeta = null;
                 WarningException? betaWarning = null;
                 bool betaOk = true;
                 if (RequiresBetaSequence && ModelInputs[i].BetaSequence != null)
                 {
-                    cleanedBeta = TryCleanSequence(ModelInputs[i].BetaSequence!, null, out _, out betaWarning);
-                    betaOk = cleanedBeta != null;
+                    cleanedBeta = TryCleanSequence(ModelInputs[i].BetaSequence!, null, out apiBeta, out betaWarning);
+                    betaOk = cleanedBeta != null && apiBeta != null;
                 }
 
                 var validModelParams = ValidateModelSpecificInputs(ModelInputs[i], out var parameterWarning);
 
-                if (cleanedAlpha != null && betaOk && validModelParams)
+                if (cleanedAlpha != null && apiAlpha != null && betaOk && validModelParams)
                 {
                     ModelInputs[i] = ModelInputs[i] with
                     {
-                        ValidatedAlphaSequence = cleanedAlpha,
-                        ValidatedBetaSequence = cleanedBeta,
+                        ValidatedAlphaSequence = apiAlpha,
+                        ValidatedBetaSequence = apiBeta,
                         AlphaSequenceWarning = alphaWarning,
                         BetaSequenceWarning = betaWarning,
                         ParameterWarning = parameterWarning
@@ -216,10 +217,10 @@ namespace PredictionClients.Koina.AbstractClasses
         protected override string? TryCleanSequence(
             string sequence,
             ISequenceParser? sourceParser,
-            out CanonicalSequence? koinaSequence,
+            out string? apiSequence,
             out WarningException? warning)
         {
-            koinaSequence = null;
+            apiSequence = null;
             warning = null;
 
             var rawBase = BaseStripper.Replace(sequence, string.Empty);
@@ -257,7 +258,8 @@ namespace PredictionClients.Koina.AbstractClasses
                 return null;
             }
 
-            return sequence;
+            apiSequence = sequence;
+            return apiSequence;
         }
 
         protected virtual bool ValidateModelSpecificInputs(CrosslinkIntensityPredictionInput input, out WarningException? warning)

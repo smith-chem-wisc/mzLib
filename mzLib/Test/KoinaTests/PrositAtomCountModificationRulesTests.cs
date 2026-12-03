@@ -394,9 +394,7 @@ namespace Test.KoinaTests
                 Warnings(Predict(sequences.Select(s => new RetentionTimePredictionInput(s) { SequenceParser = parser }).ToList()).Select(p => p.Warning));
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct) => Capture(request, Sent, false);
         }
@@ -410,9 +408,7 @@ namespace Test.KoinaTests
                 Warnings(Predict(sequences.Select(s => new RetentionTimePredictionInput(s) { SequenceParser = parser }).ToList()).Select(p => p.Warning));
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct) => Capture(request, Sent, false);
         }
@@ -426,9 +422,7 @@ namespace Test.KoinaTests
                 Warnings(Predict(sequences.Select(s => new FragmentIntensityPredictionInput(s, 2, 30, null, "HCD") { SequenceParser = parser }).ToList()).Select(p => p.Warning));
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct) => Capture(request, Sent, true);
         }
@@ -442,9 +436,7 @@ namespace Test.KoinaTests
                 Warnings(Predict(sequences.Select(s => new FragmentIntensityPredictionInput(s, 2, 30, null, "HCD") { SequenceParser = parser }).ToList()).Select(p => p.Warning));
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct) => Capture(request, Sent, true);
         }
@@ -458,9 +450,7 @@ namespace Test.KoinaTests
                 Warnings(Predict(sequences.Select(s => new RetentionTimePredictionInput(s) { SequenceParser = parser }).ToList()).Select(p => p.Warning));
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct) => Capture(request, Sent, false);
         }
@@ -474,9 +464,7 @@ namespace Test.KoinaTests
                 Warnings(Predict(sequences.Select(s => new FragmentIntensityPredictionInput(s, 2, 30, null, "HCD") { SequenceParser = parser }).ToList()).Select(p => p.Warning));
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
             protected override Task<string> SendInferenceRequestAsync(string modelName, Dictionary<string, object> request, CancellationToken ct) => Capture(request, Sent, true);
         }
@@ -487,9 +475,7 @@ namespace Test.KoinaTests
             public override int MaxPeptideLength => 40;
             public string? Clean(string sequence, ISequenceParser? parser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, parser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, parser, out api, out warning);
             }
         }
 

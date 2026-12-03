@@ -381,22 +381,15 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
     protected virtual string? TryCleanSequence(
         string sequence,
         ISequenceParser? sourceParser,
-        out CanonicalSequence? koinaSequence,
+        out string? apiSequence,
         out WarningException? warning)
     {
-        koinaSequence = null;
+        apiSequence = null;
         warning = null;
         var parser = sourceParser ?? SequenceConverter.Parser;
 
-        var sourceSerializer = GetSourceSerializer(parser);
-        if (sourceSerializer == null)
-        {
-            var message = $"No sequence serializer is registered for the '{parser.FormatName}' format, " +
-                          "so the validated sequence can't be written in it.";
-            HandleFailure(ModHandlingMode, message);
-            warning = new WarningException(message);
-            return null;
-        }
+        var sourceSerializer = GetSourceSerializer(parser)
+            ?? throw new InvalidOperationException($"No sequence serializer is registered for the '{parser.FormatName}' format.");
 
         var residues = SeparateResidues(sequence, parser.Schema);
         if (!IsValidBaseSequence(residues, AllowedAminoAcidPattern, MinPeptideLength, MaxPeptideLength))
@@ -501,43 +494,13 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
             return null;
         }
 
-        // As parsed, so modifications keep their own text; strict, so it can't silently lose one that Koina is sent.
-        string? validated;
-        try
-        {
-            validated = sourceSerializer.Serialize(cleaned.WithModifications(acceptedAsParsed), conversionWarnings,
-                SequenceConversionHandlingMode.ThrowException);
-        }
-        catch (SequenceConversionException ex)
-        {
-            var message = $"Failed to write the cleaned sequence in the {sourceSerializer.FormatName} format: {ex.Message}";
-            HandleFailure(ModHandlingMode, message);
-            warning = BuildWarning(conversionWarnings, message);
-            return null;
-        }
-
-        koinaSequence = resolvedSequence;
+        // Strict: every modification left has been accepted, so a failed write is a bug, not a refusal.
+        var validated = sourceSerializer.Serialize(cleaned.WithModifications(acceptedAsParsed), conversionWarnings,
+            SequenceConversionHandlingMode.ThrowException);
+        apiSequence = SequenceConverter.Serialize(resolvedSequence, new ConversionWarnings(),
+            SequenceConversionHandlingMode.ThrowException);
         warning = BuildWarning(conversionWarnings, removedMessage);
         return validated;
-    }
-
-    private protected string? SerializeKoinaSequence(CanonicalSequence koinaSequence, out WarningException? warning)
-    {
-        var conversionWarnings = new ConversionWarnings();
-        string? serialized;
-        try
-        {
-            serialized = SequenceConverter.Serialize(koinaSequence, conversionWarnings, ModHandlingMode);
-        }
-        catch (SequenceConversionException ex)
-        {
-            HandleFailure(ModHandlingMode, ex.Message);
-            warning = BuildWarning(conversionWarnings, ex.Message);
-            return null;
-        }
-
-        warning = BuildWarning(conversionWarnings, serialized == null ? "Failed to serialize the sequence for Koina." : null);
-        return serialized;
     }
 
     // Not the registered mzLib and ProForma serializers: their lookups also hold RNA modifications.

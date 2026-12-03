@@ -66,17 +66,8 @@ namespace Test.KoinaTests
             var method = model.GetType().GetMethod("TryCleanSequence", BindingFlags.NonPublic | BindingFlags.Instance)!;
             var args = new object?[] { sequence, parser, null, null };
             var result = (string?)method.Invoke(model, args);
+            apiSequence = (string?)args[2];
             warning = (WarningException?)args[3];
-
-            // The crosslink models send the validated sequence as it is.
-            if (model is CrosslinkFragmentIntensityModel)
-                apiSequence = result;
-            else if (args[2] is CanonicalSequence cleaned)
-                apiSequence = (string?)model.GetType()
-                    .GetMethod("SerializeKoinaSequence", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(model, new object?[] { cleaned, null });
-            else
-                apiSequence = null;
             return result;
         }
     }
@@ -235,9 +226,7 @@ namespace Test.KoinaTests
 
             public string? Clean(string sequence, ISequenceParser? sourceParser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, sourceParser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, sourceParser, out api, out warning);
             }
         }
 
@@ -248,9 +237,7 @@ namespace Test.KoinaTests
 
             public string? Clean(string sequence, ISequenceParser? sourceParser, out string? api, out WarningException? warning)
             {
-                var validated = TryCleanSequence(sequence, sourceParser, out var koinaSequence, out warning);
-                api = koinaSequence is { } cleaned ? SerializeKoinaSequence(cleaned, out _) : null;
-                return validated;
+                return TryCleanSequence(sequence, sourceParser, out api, out warning);
             }
         }
     }

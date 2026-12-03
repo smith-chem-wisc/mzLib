@@ -44,7 +44,6 @@ namespace PredictionClients.Koina.AbstractClasses
         public string? ValidatedFullSequence { get; set; }
         public WarningException? SequenceWarning { get; set; }
         public WarningException? ParameterWarning { get; set; }
-        internal CanonicalSequence? CleanedSequence { get; init; }
         internal string? KoinaSequence { get; init; }
     }
 
@@ -88,6 +87,7 @@ namespace PredictionClients.Koina.AbstractClasses
 
             ModelInputs = modelInputs;
             ValidInputsMask = new bool[ModelInputs.Count];
+            var validInputs = new List<CCSPredictionInput>();
 
             for (int i = 0; i < ModelInputs.Count; i++)
             {
@@ -95,31 +95,15 @@ namespace PredictionClients.Koina.AbstractClasses
                 var validModelParams = ValidateModelSpecificInputs(ModelInputs[i], out var parameterWarning);
                 if (validatedSequence != null && koinaSequence != null && validModelParams)
                 {
-                    ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = validatedSequence, CleanedSequence = koinaSequence, SequenceWarning = modHandlingWarning, ParameterWarning = parameterWarning };
+                    ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = validatedSequence, KoinaSequence = koinaSequence, SequenceWarning = modHandlingWarning, ParameterWarning = parameterWarning };
                     ValidInputsMask[i] = true;
+                    validInputs.Add(ModelInputs[i]);
                 }
                 else
                 {
                     ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = null, SequenceWarning = modHandlingWarning, ParameterWarning = parameterWarning };
                     ValidInputsMask[i] = false;
                 }
-            }
-
-            var validInputs = new List<CCSPredictionInput>();
-            for (int i = 0; i < ModelInputs.Count; i++)
-            {
-                if (!ValidInputsMask[i])
-                    continue;
-
-                var koinaSequence = SerializeKoinaSequence(ModelInputs[i].CleanedSequence!.Value, out var serializationWarning);
-                if (koinaSequence == null)
-                {
-                    ModelInputs[i] = ModelInputs[i] with { ValidatedFullSequence = null, SequenceWarning = serializationWarning };
-                    ValidInputsMask[i] = false;
-                    continue;
-                }
-                ModelInputs[i] = ModelInputs[i] with { KoinaSequence = koinaSequence };
-                validInputs.Add(ModelInputs[i]);
             }
 
             var predictions = new List<PeptideCCSPrediction>();
