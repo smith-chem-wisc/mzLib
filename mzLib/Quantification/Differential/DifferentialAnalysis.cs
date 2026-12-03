@@ -94,6 +94,12 @@ public static class DifferentialDecisionRules
     /// ROBUSTSTAB, ruled 2026-11-30).
     /// </summary>
     public const string RobustNotApplied = "robust_not_applied";
+    /// <summary>
+    /// Robust reweighting that reached its round limit at its noise floor, and so settled on its last round's weights
+    /// (ruling 8; QuantProject ROBUSTSTAB, ruled 2026-12-02). Every other settled fit settled when no weight changed by
+    /// more than 1e-8, and has no line.
+    /// </summary>
+    public const string RobustNoiseFloor = "robust_noise_floor";
     /// <summary>Fewer than 3 features fitted in a moderation: no prior (ruling 5).</summary>
     public const string NoPrior = "no_prior";
     /// <summary>
@@ -128,6 +134,7 @@ public static class DifferentialDecisionRules
         (SinglePeptide, 6, "a protein with one usable peptide: tested with the moderated t-test"),
         (FitOutcome, 2, "a fit that gave no usable result: not converged, or too little data for its variance"),
         (RobustFellBack, 8, "robust reweighting that did not settle, or settled on a degenerate point: the protein fitted on its first round's weights"),
+        (RobustNoiseFloor, 8, "robust reweighting that reached its 1,000-round limit at its noise floor (no weight changed by more than 1e-5 in its last 100 rounds): settled, the protein fitted on its last round's weights"),
         (RobustNotApplied, 8, "a protein with 4 or fewer residual df within its samples: too few for a robust scale, fitted without reweighting"),
         (NoPrior, 5, "fewer than 3 proteins fitted in one moderation: no variance prior, each keeps its own variance and df"),
         (MeansOverSeenLevels, 18, "model means the protein's values cannot give at the stratum's proportions: averaged over the samples in the batches and levels it was measured in, the effect unchanged"),
@@ -189,8 +196,9 @@ public static class DifferentialConstants
     /// <summary>The t-test's df.</summary>
     public const string DfResidual = "moderated_residual";
     /// <summary>The robust rule (DATA-DEFINITIONS v3.21).</summary>
-    public const string RobustRule = "huber 1.345, MAD about 0, until no weight changes by more than 1e-8 (1,000 rounds), " +
-        "else one round (also when it settles with a weight below 1e-6); not applied at 4 or fewer residual df within samples";
+    public const string RobustRule = "huber 1.345, MAD about 0, until no weight changes by more than 1e-8 (1,000 rounds; at the " +
+        "limit, also settled when no weight changed by more than 1e-5 in its last 100 rounds), else one round (also when it " +
+        "settles with a weight below 1e-6); not applied at 4 or fewer residual df within samples";
     /// <summary>The adjustment.</summary>
     public const string Adjustment = "benjamini_hochberg";
     /// <summary>Support rule: no usable unique peptide.</summary>
@@ -837,10 +845,18 @@ public static class DifferentialAnalysis
                     if (fit.RobustFellBack[i] == true)
                         Decide(DifferentialDecisionRules.RobustFellBack, design.Stratum, members[i].Group, null,
                             fit.RobustDegenerate[i] == true
-                                ? $"robust reweighting settled after {fit.RobustIterations[i]} round(s) on a degenerate point (a weight " +
-                                  "below 1e-6)"
+                                ? $"robust reweighting settled after {fit.RobustIterations[i]} round(s) " +
+                                  (fit.RobustAtNoiseFloor[i] == true
+                                      ? "at its noise floor (no weight changed by more than 1e-5 in its last 100 rounds)"
+                                      : "(no weight changed by more than 1e-8)") +
+                                  " on a degenerate point (a weight below 1e-6)"
                                 : $"robust reweighting did not settle within {fit.RobustIterations[i]} round(s)",
                             "fitted on the first round's weights (one round, as msqrob2 maxitRob = 1); robust_fell_back = true");
+                    else if (fit.RobustAtNoiseFloor[i] == true)
+                        Decide(DifferentialDecisionRules.RobustNoiseFloor, design.Stratum, members[i].Group, null,
+                            $"robust reweighting reached its limit of {fit.RobustIterations[i]} rounds at its noise floor: no " +
+                            "weight changed by more than 1e-5 in its last 100 rounds",
+                            "settled: fitted on its last round's weights; robust_fell_back = false");
                 }
                 if (rows.Count == 0)
                 {

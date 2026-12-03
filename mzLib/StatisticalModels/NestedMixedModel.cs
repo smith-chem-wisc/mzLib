@@ -186,6 +186,7 @@ namespace StatisticalModels
             NuisanceValues = new double[features][];
             RobustAppliedValues = new bool?[features];
             RobustDegenerateValues = new bool?[features];
+            RobustAtNoiseFloorValues = new bool?[features];
             WithinLevelDfValues = new int?[features];
             TermLeftOutAtWithinLevelDfValues = new int?[features];
         }
@@ -197,6 +198,7 @@ namespace StatisticalModels
         internal bool?[] RobustFellBackValues { get; }
         internal bool?[] RobustAppliedValues { get; }
         internal bool?[] RobustDegenerateValues { get; }
+        internal bool?[] RobustAtNoiseFloorValues { get; }
         internal int?[] WithinLevelDfValues { get; }
         internal int?[] TermLeftOutAtWithinLevelDfValues { get; }
 
@@ -216,14 +218,16 @@ namespace StatisticalModels
         public IReadOnlyList<int> RobustIterations => RobustIterationsValues;
         /// <summary>
         /// Whether reweighting converged within its round limit; null when the fit was not robust. False for a feature that
-        /// fell back to one round (<see cref="RobustFellBack"/>), whose reweighting did not converge.
+        /// fell back to one round (<see cref="RobustFellBack"/>), whose reweighting did not converge. True for one that
+        /// settled at its noise floor at the round limit (<see cref="RobustAtNoiseFloor"/>).
         /// </summary>
         public IReadOnlyList<bool?> RobustConverged => RobustConvergedValues;
         /// <summary>
         /// Whether reweighting fell back to msqrob2's default of one round (QuantProject GR-22, amended 2026-11-03); null
-        /// when the fit was not robust. True when reweighting did not settle, because it reached its round limit or a later
-        /// round's weights or refit could not be formed: the feature is then fitted on its first round's weights, as msqrob2
-        /// with <c>maxitRob = 1</c>, and is an ordinary fit that enters moderation (<see cref="Status"/> is
+        /// when the fit was not robust. True when reweighting did not settle, because it reached its round limit away from
+        /// its noise floor (<see cref="RobustAtNoiseFloor"/>) or a later round's weights or refit could not be formed, or
+        /// when it settled on a degenerate point (<see cref="RobustDegenerate"/>): the feature is then fitted on its first
+        /// round's weights, as msqrob2 with <c>maxitRob = 1</c>, and is an ordinary fit that enters moderation (<see cref="Status"/> is
         /// <see cref="FeatureFitStatus.Fitted"/> unless its df cannot be computed). <see cref="RobustConverged"/> stays
         /// false for it, so this flag is how a report counts such features. False when reweighting converged, or when even
         /// its first round could not be formed (then <see cref="FeatureFitStatus.NotConverged"/>).
@@ -244,6 +248,15 @@ namespace StatisticalModels
         /// falls back to one round (<see cref="RobustFellBack"/> true). Null when the fit was not reweighted.
         /// </summary>
         public IReadOnlyList<bool?> RobustDegenerate => RobustDegenerateValues;
+        /// <summary>
+        /// Whether reweighting was judged settled by the noise-floor test rather than by
+        /// <see cref="NestedMixedModel.RobustWeightTolerance"/> (QuantProject ROBUSTSTAB, ruled 2026-12-02): it reached its
+        /// round limit, and no weight changed by more than <see cref="NestedMixedModel.RobustNoiseFloorTolerance"/> in any of
+        /// its last <see cref="NestedMixedModel.RobustNoiseFloorRounds"/> rounds, so it is fitted on its last round's weights.
+        /// True also for one that then fell back on a degenerate point (<see cref="RobustDegenerate"/>). Null when the fit was
+        /// not reweighted.
+        /// </summary>
+        public IReadOnlyList<bool?> RobustAtNoiseFloor => RobustAtNoiseFloorValues;
         /// <summary>
         /// The within-level residual df of the model each feature was fitted with: n - p - q + b with one random term
         /// (n observations, p fixed columns, q levels of the term, b common columns constant within every level, so that
@@ -448,8 +461,8 @@ namespace StatisticalModels
     /// (<see cref="FeatureFitStatus.TooFewGroups"/>; lme4 refuses the same), unless only estimable terms are fitted, when
     /// such a term is left out instead (see <see cref="Fit"/>); a criterion that cannot be evaluated, or a
     /// simplex search that does not converge (<see cref="FeatureFitStatus.NotConverged"/>). Robust reweighting that does
-    /// not settle, because it reaches its round limit or a later round's refit fails or its residuals' MAD is zero, falls
-    /// back to msqrob2's default of one round and is fitted on the first round's weights
+    /// not settle, because it reaches its round limit away from its noise floor or a later round's refit fails or its
+    /// residuals' MAD is zero, falls back to msqrob2's default of one round and is fitted on the first round's weights
     /// (<see cref="NestedMixedModelFit.RobustFellBack"/>). A robust fit is <see cref="FeatureFitStatus.NotConverged"/>
     /// only when its first round cannot be formed: the first reweighted refit fails, or the unweighted fit's residuals
     /// have a MAD of zero (more than half of them exactly 0), so that no Huber weight exists; such a feature keeps its
@@ -482,6 +495,26 @@ namespace StatisticalModels
         public const double RobustDegenerateWeight = 1e-6;
 
         /// <summary>
+        /// Reweighting that reaches its round limit without settling has reached its noise floor, and so has settled, when no
+        /// observation's weight changed by more than this between two rounds in any of its last
+        /// <see cref="RobustNoiseFloorRounds"/> rounds (QuantProject ROBUSTSTAB, ruled 2026-12-02). Near its fixed point a
+        /// fit's own refit arithmetic moves the weights by about 1e-7 per round, above <see cref="RobustWeightTolerance"/>,
+        /// so whether one round happens to dip below that test is decided by rounding (and so by row order). This bound is
+        /// far above that noise and far below a fit that cycles between weight sets (changes of about 0.1). The test is
+        /// made only at the limit, so a fit that settles earlier is unchanged; one that passes it is fitted on its last
+        /// round's weights, unless it is degenerate (<see cref="RobustDegenerateWeight"/>).
+        /// </summary>
+        public const double RobustNoiseFloorTolerance = 1e-5;
+
+        /// <summary>
+        /// The rounds, counted back from the round limit, over which no weight may change by more than
+        /// <see cref="RobustNoiseFloorTolerance"/> for reweighting to have settled at its noise floor (QuantProject
+        /// ROBUSTSTAB, ruled 2026-12-02): a sustained quiet stretch, never one round. Each is compared with the round
+        /// before it, so the first round, compared with no weights at all, never counts.
+        /// </summary>
+        public const int RobustNoiseFloorRounds = 100;
+
+        /// <summary>
         /// Every <see cref="FeatureFitStatus"/> that <see cref="Fit"/> can report, in enum order. A caller that summarises
         /// outcomes, e.g. one count per status, reads this instead of the whole enum.
         /// </summary>
@@ -501,8 +534,11 @@ namespace StatisticalModels
         /// more than <see cref="RobustWeightTolerance"/> between rounds, within 1,000 rounds (QuantProject ROBUSTSTAB; msqrob2
         /// stops on a 1e-6 relative change in the penalised residual sum of squares, after one round by default), then
         /// REML, Satterthwaite and moderation on the weighted model. Off by default here; QuantProject's differential
-        /// framework turns it on (GR-8). A feature whose reweighting does not settle within the round limit falls back to
-        /// msqrob2's default, one round, and is flagged (<see cref="NestedMixedModelFit.RobustFellBack"/>; GR-22 amended
+        /// framework turns it on (GR-8). At the round limit, reweighting at its noise floor (no weight changed by more than
+        /// <see cref="RobustNoiseFloorTolerance"/> in its last <see cref="RobustNoiseFloorRounds"/> rounds) has settled, on
+        /// its last round's weights (<see cref="NestedMixedModelFit.RobustAtNoiseFloor"/>). A feature whose reweighting does
+        /// not settle within the round limit falls back to msqrob2's default, one round, and is flagged
+        /// (<see cref="NestedMixedModelFit.RobustFellBack"/>; GR-22 amended
         /// 2026-11-03); one whose first round cannot be formed is <see cref="FeatureFitStatus.NotConverged"/>. A feature
         /// with fewer than <see cref="RobustMinimumWithinLevelDf"/> within-level residual df is not reweighted
         /// (<see cref="NestedMixedModelFit.RobustApplied"/> false).
@@ -744,7 +780,8 @@ namespace StatisticalModels
             /// The most reweighting rounds. msqrob2 defaults to 1; GR-22 iterates to convergence. Under the weights rule
             /// (<see cref="RobustWeightTolerance"/>) slow features take a few hundred rounds (208 on the slowest of
             /// QuantProject ROBUSTSTAB's replays), so the limit is about five times that. Reweighting that has not settled by
-            /// then falls back to msqrob2's one round (GR-22 amended 2026-11-03): some features cycle and never settle.
+            /// then has settled if it is at its noise floor (<see cref="RobustNoiseFloorTolerance"/>), and otherwise falls
+            /// back to msqrob2's one round (GR-22 amended 2026-11-03): some features cycle and never settle.
             /// </summary>
             internal const int MaxRobustIterations = 1000;
 
@@ -826,16 +863,21 @@ namespace StatisticalModels
                     // Reweighting that does not settle (round limit; a later round's zero MAD or failed refit) falls back to
                     // msqrob2's default of one round, the first round's weights and fit (GR-22 amended 2026-11-03), and is
                     // flagged. So does reweighting that settles on a degenerate point (ROBUSTSTAB, ruled 2026-11-30 and
-                    // 2026-12-01): with a weight below RobustDegenerateWeight. Only a first round that cannot be formed leaves
+                    // 2026-12-01): with a weight below RobustDegenerateWeight. Reweighting that reaches the round limit at its
+                    // noise floor, no weight changed by more than RobustNoiseFloorTolerance in its last RobustNoiseFloorRounds
+                    // rounds, has settled on its last round (ROBUSTSTAB, ruled 2026-12-02); that test is made only at the
+                    // limit, so no fit that settles earlier changes. Only a first round that cannot be formed leaves
                     // the feature NotConverged, out of moderation, with its rounds and weights kept so it can be told from a
                     // plain fit.
                     int iteration = 0;
-                    bool converged = false, degenerate = false;
+                    int quietRounds = 0; // consecutive rounds, up to the last, whose largest change is within the noise floor
+                    bool converged = false, degenerate = false, atNoiseFloor = false, lastRoundFormed = false;
                     var previous = (double[])_w.Clone();
                     (double[] Theta, Result Best, double[] Weights)? firstRound = null;
                     while (iteration < _maxRobustIterations)
                     {
                         iteration++;
+                        lastRoundFormed = false;
                         if (!HuberWeights(Residuals(best), _w)) break;
                         double largestChange = 0;
                         for (int i = 0; i < _m; i++) largestChange = Math.Max(largestChange, Math.Abs(_w[i] - previous[i]));
@@ -847,6 +889,7 @@ namespace StatisticalModels
                         if (!result.Ok) break;
                         theta = next;
                         best = result;
+                        lastRoundFormed = true;
                         if (iteration == 1) firstRound = (next, result, (double[])_w.Clone());
                         // The first round's weights are compared with no weights at all; from the second on, with the last.
                         if (iteration > 1 && largestChange <= RobustWeightTolerance)
@@ -855,6 +898,16 @@ namespace StatisticalModels
                             converged = !degenerate;
                             break;
                         }
+                        quietRounds = iteration > 1 && largestChange <= RobustNoiseFloorTolerance ? quietRounds + 1 : 0;
+                    }
+                    // At the round limit, a fit at its noise floor has settled on its last round's weights and fit (theta,
+                    // best and _w as that round left them), unless that point is degenerate.
+                    if (!converged && !degenerate && lastRoundFormed && iteration == _maxRobustIterations
+                        && quietRounds >= RobustNoiseFloorRounds)
+                    {
+                        atNoiseFloor = true;
+                        degenerate = _w.Min() < RobustDegenerateWeight;
+                        converged = !degenerate;
                     }
                     bool fellBack = !converged && firstRound is not null;
                     if (fellBack)
@@ -866,6 +919,7 @@ namespace StatisticalModels
                     fit.RobustConvergedValues[f] = converged;
                     fit.RobustFellBackValues[f] = fellBack;
                     fit.RobustDegenerateValues[f] = degenerate;
+                    fit.RobustAtNoiseFloorValues[f] = atNoiseFloor;
                 }
                 var weights = Enumerable.Repeat(double.NaN, _problem.Response.Count).ToArray();
                 for (int i = 0; i < _m; i++) weights[rows[i]] = _w[i];
