@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using Omics.SequenceConversion;
 using PredictionClients.Koina.AbstractClasses;
@@ -374,6 +376,27 @@ namespace Test.KoinaTests.RetentionTimePrediction
             Assert.That(model.Predictions.Count, Is.EqualTo(numberOfSequences));
             Assert.That(model.ValidInputsMask, Is.All.True);
             Console.WriteLine($"Time taken to predict {numberOfSequences:N0} peptides: {watch.Elapsed.Minutes}min {watch.Elapsed.Seconds}s {watch.Elapsed.Milliseconds}ms");
+        }
+        [Test]
+        [Explicit("Manual test - requires local data files")]
+        public static void TestPredictRetentionTimesFromTextFile()
+        {
+            // One peptide per line. Predictions are written next to it as predicted_irts_<name>.
+            string? inputPath = Environment.GetEnvironmentVariable("MZLIB_IRT_PEPTIDE_LIST");
+            if (string.IsNullOrWhiteSpace(inputPath) || !File.Exists(inputPath))
+                Assert.Ignore($"MZLIB_IRT_PEPTIDE_LIST not set or not found: '{inputPath}'");
+
+            string outputPath = Path.Combine(
+                Path.GetDirectoryName(inputPath)!, "predicted_irts_" + Path.GetFileName(inputPath));
+
+            var peptides = File.ReadAllLines(inputPath).ToList();
+            var model = new Prosit2019iRT();
+            var inputs = peptides.Select(p => new RetentionTimePredictionInput(p)).ToList();
+            model.Predict(inputs);
+
+            File.WriteAllLines(outputPath, model.Predictions.Select(p => $"{p.FullSequence}\t{p.PredictedRetentionTime}"));
+
+
         }
     }
 }
