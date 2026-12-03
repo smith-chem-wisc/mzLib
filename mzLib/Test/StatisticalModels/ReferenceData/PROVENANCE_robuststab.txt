@@ -1,0 +1,44 @@
+robuststab_<feature>.tsv: nine protein-level problems of mzLib's differential runner, written as DifferentialAnalysis built
+them (DifferentialAnalysis.Problem) by a scratch dump of smith master 2e8c583d8 (mzLib 1.0.601) during QuantProject
+ROBUSTSTAB's investigation (2026-11-29/30). They are the runner's normalized log2 values of public PRIDE deposits, the
+comparisons QuantProject's DIFFSLOW and ROBUSTSTAB measure:
+
+  Q9HAD4  PXD005123 null00        flat REML criterion (w 0)
+  Q9BSJ6  PXD005123 real00_01     flat REML criterion (w 0)
+  Q92544  PXD005123 real00_01     flat REML criterion (w -1)
+  Q8BPE4  PXD025240 null00        flat REML criterion (w 0)
+  Q6L8Q7  PXD005123 null00        robust scale (MAD) collapse (w 0)
+  Q9H0H0  PXD005123 real00_01     robust scale (MAD) collapse (w 0)
+  Q6P566  PXD025240 null00        robust scale (MAD) collapse (w 0)
+  Q15323  PXD035689 (TMT)         slow reweighting: msqrob2's pwrss rule stops ~64 rounds short of the fixed point
+  P50990  PXD060120 (TMT)         knife-edge: msqrob2's pwrss rule stops at round 7 in one row order, later in another
+
+Seven more, dumped the same way on 2026-11-30 from the same build: under the weights rule alone (ROBUSTSTAB before the
+degenerate-point rule) each settled on a degenerate point, se 10^2 to 10^5 where master's one-round fit gave 0.4 to 1.9;
+under the ruled degenerate-point rule each falls back to one round:
+
+  Q9JJA4    PXD014098 null00      w 5
+  O88876    PXD014098 null00      w 5
+  Q64735    PXD014098 null00      w 10
+  Q3UTJ2-2  PXD048877 null00      w 6
+  A7RDN6    PXD048877 real00_01   w 7
+  P84089    PXD048877 real00_01   w 5
+  Q3TVA9    PXD025240 null00      w 5
+
+One more, robuststab_SIM1884.tsv (2026-12-02): SIM1884, a simulated protein, not a deposit. QuantProject REQ-QP-15's
+standard-error simulation generated it (its generate.py, scenario S3, dataset d02, seed 2026120502: a TMT design, 3 ions
+in 19 channel samples, a condition A/B and a covariate x; psms.tsv sha256 0837dc43e29ced1e...). Its problem was built
+with the runner's own internal builders (IsobaricNormalization over the whole simulated dataset, FeatureObservationBuilder.
+FromIsobaric, FeatureDesign.Build, the runner's problem), as the runner builds it, and written in the runner's row order
+by QuantProject's validation harness (results/robuststab/floor_rule/floorcheck/FloorCheck.cs, `dump`), on the commit
+that adds the noise-floor rule: 29 values; c0 intercept, c1 condition B, c2 x per SD (the slope); one random term, the
+channel sample (individual); w 8. Its reweighting reaches a floor of 1e-7 to 7e-7 in its largest weight change, above the
+1e-8 test, so before the noise-floor rule it settled in two row orders and fell back in the other two (slope -0.0881409
+settled, -0.0758186 fallen back); under the rule it settles in every order (QuantProject results/reqqp15/sesim/trace/).
+
+w: the within-level residual df of the single random term (NestedMixedModelFit.WithinLevelDf), n - p - q + b.
+On master, fitting each problem in its own row order and reversed moved a design coefficient by up to 0.41 and turned
+three robust fits from settled to fallen back (QuantProject results/robuststab/README.md, replay/).
+
+Columns: response; c0..c{k-1} the common (design) columns; level, the peptide (-1 the reference peptide, else the index
+of its nuisance column); sample; individual (blank when the design has none).

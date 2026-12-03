@@ -1,0 +1,5 @@
+generated_utc 2026-12-03 00:28:17 UTC
+R R version 4.6.1 (2026-06-24 ucrt)
+lme4 2.0.6; MASS 7.3.65
+script make_robuststab_fixtures.R
+robuststab_r_results.tsv, robuststab_r_weights.tsv: the runner problems (robuststab_*.tsv, SIM1884 included) fitted under ROBUSTSTAB's rules as the script's header states (the noise floor since 2026-12-02), written from QuantProject's plan, not from mzLib's code; lm for a fit with no random term, lme4::lmer REML (bobyqa rhoend 1e-12) otherwise

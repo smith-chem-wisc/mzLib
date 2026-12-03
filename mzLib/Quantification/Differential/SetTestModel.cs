@@ -254,8 +254,9 @@ public sealed record SetEstimate
     /// <summary>Variance of the per-protein sample term, <c>(1|sample:member)</c>; NaN for a single.</summary>
     public double SampleMemberVariance { get; init; } = double.NaN;
     /// <summary>
-    /// Whether outlying values were down-weighted (GR-8): the set model's robust setting, or a single's STAT1 row's
-    /// <see cref="DifferentialResult.Robust"/>.
+    /// Whether outlying values were down-weighted (GR-8): the set model's robust setting, false when the model has too few
+    /// residual df within its levels to be reweighted (<see cref="NestedMixedModelFit.RobustApplied"/>), or a single's STAT1
+    /// row's <see cref="DifferentialResult.Robust"/>.
     /// </summary>
     public bool? Robust { get; init; }
     /// <summary>
@@ -420,7 +421,7 @@ public static class SetModel
             ResidualVariance = fit.ResidualVariance[0],
             SampleVariance = fit.IndividualVariance[0],
             SampleMemberVariance = structure == RandomStructure.IndividualAndSample ? fit.SampleVariance[0] : double.NaN,
-            Robust = robust,
+            Robust = robust && fit.RobustApplied[0] != false,
             RobustFellBack = fit.RobustFellBack[0],
             Weights = Enumerable.Range(0, n).Select(i => new SetValueWeight(memberOf[i], peptideOf[i], sampleOf[i], fitted[i])).ToList(),
         };
