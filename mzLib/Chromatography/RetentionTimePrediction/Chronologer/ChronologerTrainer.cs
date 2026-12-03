@@ -41,7 +41,7 @@ public static class ChronologerTrainer
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="ArgumentException">No example can be encoded.</exception>
     /// <summary>Where <see cref="FineTune(IReadOnlyList{ChronologerTrainingExample}, string, ChronologerTrainingOptions?, string?, ChronologerUserSlots?)"/> saves the slot map of these weights.</summary>
-    public static string SlotsPathFor(string weightsPath) => throw new NotImplementedException();
+    public static string SlotsPathFor(string weightsPath) => Path.ChangeExtension(weightsPath, ".slots.tsv");
 
     public static ChronologerTrainingResult FineTune(IReadOnlyList<ChronologerTrainingExample> examples, string outputWeightsPath,
         ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null)
@@ -52,7 +52,9 @@ public static class ChronologerTrainer
         ValidateOptions(options);
 
         // The predictor's own path from a peptide to tokens, so training sees exactly what prediction will
-        using var encoder = new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath);
+        using var encoder = userSlots is null
+            ? new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath)
+            : new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath, userSlots);
         var encoded = new List<(long[] Tokens, double Target)>(examples.Count);
         int refused = 0;
         foreach (var example in examples)
@@ -63,7 +65,11 @@ public static class ChronologerTrainer
         }
         if (encoded.Count == 0)
             throw new ArgumentException("No example could be encoded for Chronologer.", nameof(examples));
-        return FineTune(encoded, refused, outputWeightsPath, options, startWeightsPath);
+        var result = FineTune(encoded, refused, outputWeightsPath, options, startWeightsPath);
+        // The slots belong with the weights that learned them
+        if (userSlots is not null)
+            File.WriteAllText(SlotsPathFor(outputWeightsPath), userSlots.ToTsv());
+        return result;
     }
 
     /// <summary>Fine-tunes on examples already encoded as token ids (see <see cref="ChronologerRetentionTimePredictor.Encode(string)"/>).</summary>
