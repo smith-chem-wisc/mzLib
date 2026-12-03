@@ -207,3 +207,4 @@ Full list: `agent_info/TopDown-Simulator-Known-Issues.md`. The ones most likely 
   sampling, abundance over-count, noise ∝ 1/IT, non-stationary density) and the scan comparison harness.
 - `TopDown-Simulator-Performance-Incident.md`: the apparent hang in `AnalysisExample` and its fixes.
 - `mzLib/TopDownSimulator/GlobalAbundanceRefitPlan.md`: the refit design.
+- `TopDown-Simulator-CSD-Findings.md`: what the CSD (charge-state deconvolution) project measured using this simulator against real Q Exactive standards: merged charge-state widths, apex position, centroid dynamic range, Pierce charge and noise calibration, benchmark gotchas.
