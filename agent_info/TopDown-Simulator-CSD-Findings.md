@@ -32,9 +32,22 @@ envelope ⊕ instrument FWHM, median over merged charge states:
 - **Narrower than the envelope, always.** A sum of isotopologue Gaussians cannot be narrower than the envelope, so at
   low R the forward model renders these too wide.
 - **The PR:** `ChargeStateCoalescence`, an opt-in, data-calibrated width.
-- **Correction.** Its first scale, 0.412, was fitted on tallest-lobe widths (0.38–0.64) and is too narrow. Whole-peak
-  ratios have a middle near 0.6 and vary by protein, 0.45–0.83. Mass does not explain the spread. A refit is to
-  follow.
+- **Correction and refit.** The first scale, 0.412, was fitted on tallest-lobe widths and is too narrow. Refit the
+  same way, as the median ratio over every merged charge state of Pierce FD1, the whole-peak scale is **0.475**.
+  Checks on other runs:
+  - Q Exactive FD2 0.471, FD3 0.440;
+  - Exploris 240 (PXD059108, 3 runs) 0.512–0.535;
+  - the same median of tallest-lobe widths reproduces 0.412 on FD1.
+
+  The per-protein medians above spread more widely (0.45–0.83), and mass does not explain the spread.
+- **Does it matter downstream?** We re-rendered our 7.5k and 17.5k benchmark with the same seeds and ran one
+  deconvolution engine on it.
+  - **At 0.475**, results equal those at 0.412 in the ≤ 50 kDa cells, and every found 20–50 kDa species stays within
+    1 Da.
+  - **At 0.83** (the top of the per-protein range), precision rose by up to 6 points. Three 7.5k species exceeded
+    1 Da: a proteoform and its +16 Da oxidised form, whose merged charge states then overlap.
+  - So the **spread** of widths between proteoforms matters more than the global scale. A per-proteoform width drawn
+    from the measured range would be the realistic option.
 - **Mechanism:** not modelled.
 
 ## 2. Merged charge states are lobed and clipped, and their apex is a poor mass estimate (*measured*)
