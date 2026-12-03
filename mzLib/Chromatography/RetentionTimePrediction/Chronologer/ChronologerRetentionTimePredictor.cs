@@ -45,7 +45,21 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         ChronologerUserSlots userSlots)
         : this(sequenceHandlingMode, weightsPath)
     {
-        throw new NotImplementedException();
+        ArgumentNullException.ThrowIfNull(userSlots);
+        _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
+    }
+
+    /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
+    private readonly ChronologerSequenceSerializer? _slotSerializer;
+
+    /// <summary>
+    /// What <see cref="SequenceConversionService.Convert"/> does when no direct converter is registered: parse with the
+    /// shared parsers, then serialize, here with this predictor's slot-aware serializer.
+    /// </summary>
+    private string? ConvertWithSlots(string sequence, string sourceFormat, ConversionWarnings warnings)
+    {
+        var canonical = ConversionService.Parse(sequence, sourceFormat, warnings, SequenceHandlingMode);
+        return canonical is { } parsed ? _slotSerializer!.Serialize(parsed, warnings, SequenceHandlingMode) : null;
     }
 
     protected override bool ValidateBasicConstraints(IRetentionPredictable peptide, out RetentionTimeFailureReason? failureReason)
@@ -216,12 +230,14 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
                     ?? ConversionService.DetectFormat(sequence!)
                     ?? MzLibFormatName;
 
-                var formatted = ConversionService.Convert(
-                    sequence!,
-                    sourceFormat,
-                    ChronologerFormatName,
-                    attemptWarnings,
-                    SequenceHandlingMode);
+                var formatted = _slotSerializer is null
+                    ? ConversionService.Convert(
+                        sequence!,
+                        sourceFormat,
+                        ChronologerFormatName,
+                        attemptWarnings,
+                        SequenceHandlingMode)
+                    : ConvertWithSlots(sequence!, sourceFormat, attemptWarnings);
 
                 if (formatted != null)
                 {

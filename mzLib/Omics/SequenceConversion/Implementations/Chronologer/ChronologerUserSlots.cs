@@ -27,16 +27,52 @@ public sealed class ChronologerUserSlots
     /// <exception cref="ArgumentNullException"><paramref name="slots"/> is null.</exception>
     /// <exception cref="ArgumentException">A slot is not '0'-'9', a residue is not an uppercase letter or <see cref="NTerminus"/>,
     /// or a key or slot appears twice.</exception>
-    public ChronologerUserSlots(IEnumerable<(double MassShift, char Residue, char Slot)> slots) =>
-        throw new NotImplementedException();
+    public ChronologerUserSlots(IEnumerable<(double MassShift, char Residue, char Slot)> slots)
+    {
+        ArgumentNullException.ThrowIfNull(slots);
+        _slots = new Dictionary<(double, char), char>();
+        var used = new HashSet<char>();
+        var entries = new List<(double MassShift, char Residue, char Slot)>();
+        foreach (var (massShift, residue, slot) in slots)
+        {
+            if (slot is < '0' or > '9')
+                throw new ArgumentException($"Slot '{slot}' is not one of Chronologer's user tokens '0'-'9'.", nameof(slots));
+            if (residue != NTerminus && residue is < 'A' or > 'Z')
+                throw new ArgumentException($"Residue '{residue}' is neither an uppercase amino acid nor '{NTerminus}'.", nameof(slots));
+            var key = (Round(massShift), residue);
+            if (!_slots.TryAdd(key, slot))
+                throw new ArgumentException($"{key.Item1:0.00} Da on {residue} is given two slots.", nameof(slots));
+            if (!used.Add(slot))
+                throw new ArgumentException($"Slot '{slot}' is given to two modifications.", nameof(slots));
+            entries.Add((key.Item1, residue, slot));
+        }
+        Entries = entries;
+    }
 
     /// <summary>The slot for a modification of this mass shift on this residue, if one is assigned.</summary>
-    public bool TryGetSlot(double massShift, char residue, out char slot) => throw new NotImplementedException();
+    public bool TryGetSlot(double massShift, char residue, out char slot) => _slots.TryGetValue((Round(massShift), residue), out slot);
 
     /// <summary>The entries as a tab-separated table (mass_shift, residue, slot), to save beside the weights.</summary>
-    public string ToTsv() => throw new NotImplementedException();
+    public string ToTsv() =>
+        "mass_shift\tresidue\tslot\n" + string.Concat(Entries.Select(e =>
+            $"{e.MassShift.ToString("0.00", CultureInfo.InvariantCulture)}\t{e.Residue}\t{e.Slot}\n"));
 
     /// <summary>Reads what <see cref="ToTsv"/> wrote.</summary>
     /// <exception cref="FormatException">A line does not parse.</exception>
-    public static ChronologerUserSlots ParseTsv(string text) => throw new NotImplementedException();
+    public static ChronologerUserSlots ParseTsv(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var entries = new List<(double, char, char)>();
+        foreach (var line in text.Split('\n').Skip(1).Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0))
+        {
+            var f = line.Split('\t');
+            if (f.Length != 3 || f[1].Length != 1 || f[2].Length != 1
+                || !double.TryParse(f[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double mass))
+                throw new FormatException($"Not a slot line (mass_shift, residue, slot): '{line}'.");
+            entries.Add((mass, f[1][0], f[2][0]));
+        }
+        return new ChronologerUserSlots(entries);
+    }
+
+    private static double Round(double massShift) => Math.Round(massShift, 2, MidpointRounding.AwayFromZero);
 }
