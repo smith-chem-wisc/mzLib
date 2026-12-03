@@ -48,20 +48,23 @@ public sealed record RetentionTimeResidual(
 /// <param name="MinimumAnchors">A run with fewer reference anchors than this is not calibrated, so not scored.</param>
 /// <param name="CrossFitFolds">Folds over base sequences: each anchor is scored by a calibration fitted without its fold.</param>
 /// <param name="BootstrapResamples">Resamples behind each interval.</param>
-/// <param name="IntervalLevel">The two-sided interval's coverage; its upper end is the bound a verdict uses.</param>
+/// <param name="IntervalLevel">
+/// The two-sided interval's coverage. Its upper end is the bound a verdict uses, so the default 0.90 makes each bound a
+/// one-sided 95% limit, the usual convention for an equivalence test (two one-sided tests).
+/// </param>
 /// <param name="Seed">Fixes the folds and every resample, so the same input always gives the same report.</param>
 /// <param name="Calibration">How each run is calibrated; <see cref="IrtCalibration"/>'s defaults when null.</param>
 public sealed record RetentionTimeParityOptions(
     double ParityMargin = 1.10,
-    double BiasMargin = 0.10,
+    double BiasMargin = 0.20,
     double NonInferiorityMargin = 1.05,
-    int MinimumPeptidoforms = 200,
+    int MinimumPeptidoforms = 1000,
     int MinimumDeposits = 3,
     double MinimumCoverage = 0.95,
     int MinimumAnchors = 50,
     int CrossFitFolds = 5,
     int BootstrapResamples = 2000,
-    double IntervalLevel = 0.95,
+    double IntervalLevel = 0.90,
     int Seed = 20261203,
     IrtCalibrationOptions? Calibration = null);
 
@@ -134,25 +137,65 @@ public static class RetentionTimeParity
     /// <summary>The modification class that is each label class's reference.</summary>
     public const string Unmodified = "unmodified";
 
+    /// <summary>The factor that makes a median absolute deviation estimate a normal SD.</summary>
+    private const double MadScale = 1.4826;
+
     /// <summary>Calibrates every run and scores every observation; runs with too few anchors are left out.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="observations"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="ArgumentException">An observed or predicted time is not finite.</exception>
     public static IReadOnlyList<RetentionTimeResidual> Residuals(IReadOnlyList<RetentionTimeObservation> observations,
-        RetentionTimeParityOptions? options = null) =>
-        throw new NotImplementedException();
+        RetentionTimeParityOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(observations);
+        options ??= new RetentionTimeParityOptions();
+        ValidateOptions(options);
+        foreach (var o in observations)
+            if (!double.IsFinite(o.ObservedRt.Value) || o.PredictedIrt is { } p && !double.IsFinite(p.Value))
+                throw new ArgumentException($"Observed and predicted times must be finite; {o.Peptidoform} in {o.Run} is not.", nameof(observations));
+
+        var residuals = new List<RetentionTimeResidual>(observations.Count);
+        foreach (var run in observations.GroupBy(o => (o.LabelClass, o.Deposit, o.Run))
+                     .OrderBy(g => g.Key.LabelClass, StringComparer.Ordinal).ThenBy(g => g.Key.Deposit, StringComparer.Ordinal)
+                     .ThenBy(g => g.Key.Run, StringComparer.Ordinal))
+            residuals.AddRange(ScoreRun(run.ToList(), options));
+        return residuals;
+    }
 
     /// <summary>Judges every modification class of every label class from scored residuals.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="residuals"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     public static RetentionTimeParityReport Judge(IReadOnlyList<RetentionTimeResidual> residuals,
-        RetentionTimeParityOptions? options = null) =>
-        throw new NotImplementedException();
+        RetentionTimeParityOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(residuals);
+        options ??= new RetentionTimeParityOptions();
+        ValidateOptions(options);
+
+        var rows = new List<RetentionTimeParityRow>();
+        foreach (var label in residuals.GroupBy(r => r.LabelClass).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var reference = label.Where(r => r.ModificationClass == Unmodified && r.ResidualIrt.HasValue).ToList();
+            foreach (var modification in label.Where(r => r.ModificationClass != Unmodified)
+                         .GroupBy(r => r.ModificationClass).OrderBy(g => g.Key, StringComparer.Ordinal))
+                rows.Add(JudgeClass(label.Key, modification.Key, modification.ToList(), reference, options));
+        }
+        return new RetentionTimeParityReport(rows, [], options.Seed);
+    }
 
     /// <summary><see cref="Residuals"/> then <see cref="Judge"/>, listing the runs that could not be calibrated.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="observations"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
+    /// <exception cref="ArgumentException">An observed or predicted time is not finite.</exception>
     public static RetentionTimeParityReport Evaluate(IReadOnlyList<RetentionTimeObservation> observations,
-        RetentionTimeParityOptions? options = null) =>
-        throw new NotImplementedException();
+        RetentionTimeParityOptions? options = null)
+    {
+        var residuals = Residuals(observations, options);
+        var scored = residuals.Select(r => (r.LabelClass, r.Deposit, r.Run)).ToHashSet();
+        var uncalibrated = observations.Select(o => (o.LabelClass, o.Deposit, o.Run)).Distinct()
+            .Where(run => !scored.Contains(run)).Select(run => run.Run).Distinct().Order(StringComparer.Ordinal).ToList();
+        return Judge(residuals, options) with { UncalibratedRuns = uncalibrated };
+    }
 
     /// <summary>
     /// Whether a candidate model's error on unmodified peptidoforms is no worse than a baseline's, on the rows both
@@ -161,6 +204,297 @@ public static class RetentionTimeParity
     /// <exception cref="ArgumentNullException">Either list is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     public static IReadOnlyList<RetentionTimeNonInferiorityRow> NonInferiority(IReadOnlyList<RetentionTimeResidual> baseline,
-        IReadOnlyList<RetentionTimeResidual> candidate, RetentionTimeParityOptions? options = null) =>
-        throw new NotImplementedException();
+        IReadOnlyList<RetentionTimeResidual> candidate, RetentionTimeParityOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ArgumentNullException.ThrowIfNull(candidate);
+        options ??= new RetentionTimeParityOptions();
+        ValidateOptions(options);
+
+        var candidateByRow = candidate.Where(r => r.ModificationClass == Unmodified && r.ResidualIrt.HasValue)
+            .GroupBy(r => (r.LabelClass, r.Deposit, r.Run, r.Peptidoform))
+            .ToDictionary(g => g.Key, g => g.First().ResidualIrt!.Value);
+        var pairs = baseline.Where(r => r.ModificationClass == Unmodified && r.ResidualIrt.HasValue)
+            .Select(r => (Row: r, Candidate: candidateByRow.TryGetValue((r.LabelClass, r.Deposit, r.Run, r.Peptidoform), out double c) ? c : (double?)null))
+            .Where(p => p.Candidate.HasValue)
+            .Select(p => (p.Row, Baseline: p.Row.ResidualIrt!.Value, Candidate: p.Candidate!.Value))
+            .ToList();
+
+        var rows = new List<RetentionTimeNonInferiorityRow>();
+        foreach (var label in pairs.GroupBy(p => p.Row.LabelClass).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var labelPairs = label.ToList();
+            int peptidoforms = labelPairs.Select(p => p.Row.Peptidoform).Distinct().Count();
+            int deposits = labelPairs.Select(p => p.Row.Deposit).Distinct().Count();
+            var (spread, p90) = CompareModels(labelPairs.Select(p => p.Baseline).ToArray(), labelPairs.Select(p => p.Candidate).ToArray());
+
+            if (peptidoforms < options.MinimumPeptidoforms || deposits < options.MinimumDeposits)
+            {
+                rows.Add(new RetentionTimeNonInferiorityRow(label.Key, peptidoforms, deposits, Unresampled(spread), Unresampled(p90),
+                    ParityVerdict.Insufficient));
+                continue;
+            }
+
+            var groups = labelPairs.GroupBy(p => p.Row.Deposit).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(d => d.GroupBy(p => p.Row.Peptidoform).OrderBy(g => g.Key, StringComparer.Ordinal)
+                    .Select(g => g.Select(p => (p.Baseline, p.Candidate)).ToArray()).ToArray())
+                .ToArray();
+            var random = new Random(SubSeed(options.Seed, label.Key));
+            var spreads = new double[options.BootstrapResamples];
+            var p90s = new double[options.BootstrapResamples];
+            var drawnBaseline = new List<double>();
+            var drawnCandidate = new List<double>();
+            for (int b = 0; b < options.BootstrapResamples; b++)
+            {
+                drawnBaseline.Clear();
+                drawnCandidate.Clear();
+                foreach (var deposit in groups)
+                    for (int k = 0; k < deposit.Length; k++)
+                        foreach (var (baselineValue, candidateValue) in deposit[random.Next(deposit.Length)])
+                        {
+                            drawnBaseline.Add(baselineValue);
+                            drawnCandidate.Add(candidateValue);
+                        }
+                (spreads[b], p90s[b]) = CompareModels(drawnBaseline.ToArray(), drawnCandidate.ToArray());
+            }
+
+            var spreadInterval = Interval(spread, spreads, options.IntervalLevel);
+            var p90Interval = Interval(p90, p90s, options.IntervalLevel);
+            bool pass = spreadInterval.Upper <= options.NonInferiorityMargin && p90Interval.Upper <= options.NonInferiorityMargin;
+            rows.Add(new RetentionTimeNonInferiorityRow(label.Key, peptidoforms, deposits, spreadInterval, p90Interval,
+                pass ? ParityVerdict.Pass : ParityVerdict.Fail));
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// One run's residuals. Unmodified peptidoforms are scored by a calibration fitted without their fold; everything else
+    /// by the calibration fitted on all of them. A run that cannot be calibrated returns nothing.
+    /// </summary>
+    private static List<RetentionTimeResidual> ScoreRun(List<RetentionTimeObservation> run, RetentionTimeParityOptions options)
+    {
+        var anchors = run.Where(o => o.ModificationClass == Unmodified && o.PredictedIrt.HasValue).ToList();
+        if (anchors.Count < options.MinimumAnchors)
+            return [];
+
+        var calibration = options.Calibration ?? new IrtCalibrationOptions();
+        IrtCalibrationModel all;
+        var withoutFold = new IrtCalibrationModel[options.CrossFitFolds];
+        try
+        {
+            all = IrtCalibration.Fit(AnchorPairs(anchors), calibration);
+            for (int fold = 0; fold < options.CrossFitFolds; fold++)
+            {
+                var rest = anchors.Where(a => Fold(a.BaseSequence, options) != fold).ToList();
+                withoutFold[fold] = rest.Count == anchors.Count ? all : IrtCalibration.Fit(AnchorPairs(rest), calibration);
+            }
+        }
+        catch (ArgumentException e) when (e is not ArgumentOutOfRangeException)
+        {
+            return []; // too few anchors in a fold, or anchors that do not increase: this run cannot be calibrated
+        }
+
+        return run.Select(o =>
+        {
+            double? residual = null;
+            if (o.PredictedIrt is { } predicted)
+            {
+                var model = o.ModificationClass == Unmodified ? withoutFold[Fold(o.BaseSequence, options)] : all;
+                residual = model.ToIrt(o.ObservedRt).Value - predicted.Value;
+            }
+            return new RetentionTimeResidual(o.Peptidoform, o.Run, o.Deposit, o.LabelClass, o.ModificationClass, residual);
+        }).ToList();
+    }
+
+    private static List<(RtMinutes Rt, Irt Irt)> AnchorPairs(IEnumerable<RetentionTimeObservation> anchors) =>
+        anchors.Select(a => (a.ObservedRt, a.PredictedIrt!.Value)).ToList();
+
+    private static RetentionTimeParityRow JudgeClass(string label, string modification, List<RetentionTimeResidual> all,
+        List<RetentionTimeResidual> reference, RetentionTimeParityOptions options)
+    {
+        var scored = all.Where(r => r.ResidualIrt.HasValue).ToList();
+        double coverage = all.Count == 0 ? 0 : scored.Count / (double)all.Count;
+        int peptidoforms = scored.Select(r => r.Peptidoform).Distinct().Count();
+        int deposits = scored.Select(r => r.Deposit).Distinct().Count();
+        int runCount = scored.Select(r => (r.Deposit, r.Run)).Distinct().Count();
+
+        // Runs are numbered so a resample can count them; only reference rows in the class's deposits can carry weight
+        var runIndex = new Dictionary<(string Deposit, string Run), int>();
+        int RunOf(RetentionTimeResidual r) =>
+            runIndex.TryGetValue((r.Deposit, r.Run), out int i) ? i : runIndex[(r.Deposit, r.Run)] = runIndex.Count;
+        var classDeposits = scored.Select(r => r.Deposit).ToHashSet();
+        var classGroups = PeptidoformGroups(scored, RunOf);
+        var referenceGroups = PeptidoformGroups(reference.Where(r => classDeposits.Contains(r.Deposit)), RunOf);
+
+        var estimate = Compare(Flatten(classGroups), Flatten(referenceGroups), runIndex.Count);
+        bool referenceInClassRuns = !double.IsNaN(estimate.Reference.Bias);
+        if (peptidoforms < options.MinimumPeptidoforms || deposits < options.MinimumDeposits || !referenceInClassRuns)
+            return Row(ParityVerdict.Insufficient, Unresampled(estimate.SpreadRatio), Unresampled(estimate.P90Ratio),
+                Unresampled(estimate.BiasDifference));
+
+        var random = new Random(SubSeed(options.Seed, label + "\u0001" + modification));
+        var spreadRatios = new double[options.BootstrapResamples];
+        var p90Ratios = new double[options.BootstrapResamples];
+        var biasDifferences = new double[options.BootstrapResamples];
+        var drawnClass = new List<(int Run, double Value)>();
+        var drawnReference = new List<(int Run, double Value)>();
+        for (int b = 0; b < options.BootstrapResamples; b++)
+        {
+            Draw(classGroups, random, drawnClass);
+            Draw(referenceGroups, random, drawnReference);
+            var resample = Compare(drawnClass, drawnReference, runIndex.Count);
+            spreadRatios[b] = resample.SpreadRatio;
+            p90Ratios[b] = resample.P90Ratio;
+            biasDifferences[b] = resample.BiasDifference;
+        }
+
+        var spreadRatio = Interval(estimate.SpreadRatio, spreadRatios, options.IntervalLevel);
+        var p90Ratio = Interval(estimate.P90Ratio, p90Ratios, options.IntervalLevel);
+        var biasDifference = Interval(estimate.BiasDifference, biasDifferences, options.IntervalLevel);
+        ParityVerdict verdict = coverage < options.MinimumCoverage ? ParityVerdict.PartialCoverage
+            : spreadRatio.Upper <= options.ParityMargin && p90Ratio.Upper <= options.ParityMargin
+              && biasDifference.Upper <= options.BiasMargin * estimate.Reference.Spread ? ParityVerdict.Pass
+            : ParityVerdict.Fail;
+        return Row(verdict, spreadRatio, p90Ratio, biasDifference);
+
+        RetentionTimeParityRow Row(ParityVerdict v, ParityInterval spread, ParityInterval p90, ParityInterval bias) =>
+            new(label, modification, peptidoforms, deposits, runCount, coverage,
+                estimate.Class.Bias, estimate.Class.Spread, estimate.Class.P90,
+                estimate.Reference.Bias, estimate.Reference.Spread, estimate.Reference.P90, spread, p90, bias, v);
+    }
+
+    /// <summary>Rows grouped by deposit, then by peptidoform, in ordinal order so a seed always draws the same rows.</summary>
+    private static (int Run, double Value)[][][] PeptidoformGroups(IEnumerable<RetentionTimeResidual> rows,
+        Func<RetentionTimeResidual, int> runOf) =>
+        rows.GroupBy(r => r.Deposit).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(d => d.GroupBy(r => r.Peptidoform).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => g.Select(r => (runOf(r), r.ResidualIrt!.Value)).ToArray()).ToArray())
+            .ToArray();
+
+    private static List<(int Run, double Value)> Flatten((int Run, double Value)[][][] groups) =>
+        groups.SelectMany(d => d.SelectMany(g => g)).ToList();
+
+    /// <summary>Draws, within every deposit, as many peptidoforms as it has, with replacement, carrying all their rows.</summary>
+    private static void Draw((int Run, double Value)[][][] groups, Random random, List<(int Run, double Value)> drawn)
+    {
+        drawn.Clear();
+        foreach (var deposit in groups)
+            for (int k = 0; k < deposit.Length; k++)
+                drawn.AddRange(deposit[random.Next(deposit.Length)]);
+    }
+
+    private readonly record struct Summary(double Bias, double Spread, double P90);
+
+    private readonly record struct Comparison(Summary Class, Summary Reference, double SpreadRatio, double P90Ratio, double BiasDifference);
+
+    /// <summary>
+    /// The class summarized with equal weights; the reference with each run weighted by the class's count in that run,
+    /// split over the run's reference rows, so the reference is drawn from the class's runs in the class's proportions.
+    /// </summary>
+    private static Comparison Compare(List<(int Run, double Value)> classRows, List<(int Run, double Value)> referenceRows, int runs)
+    {
+        var classPerRun = new int[runs];
+        var referencePerRun = new int[runs];
+        foreach (var (run, _) in classRows) classPerRun[run]++;
+        foreach (var (run, _) in referenceRows) referencePerRun[run]++;
+
+        var classSummary = Summarize(classRows.Select(r => r.Value).ToArray(), Enumerable.Repeat(1.0, classRows.Count).ToArray());
+        var referenceSummary = Summarize(referenceRows.Select(r => r.Value).ToArray(),
+            referenceRows.Select(r => classPerRun[r.Run] / (double)referencePerRun[r.Run]).ToArray());
+        return new Comparison(classSummary, referenceSummary, classSummary.Spread / referenceSummary.Spread,
+            classSummary.P90 / referenceSummary.P90, Math.Abs(classSummary.Bias - referenceSummary.Bias));
+    }
+
+    /// <summary>The candidate's spread and P90 over the baseline's, on the same rows.</summary>
+    private static (double Spread, double P90) CompareModels(double[] baseline, double[] candidate)
+    {
+        var ones = Enumerable.Repeat(1.0, baseline.Length).ToArray();
+        var b = Summarize(baseline, ones);
+        var c = Summarize(candidate, ones);
+        return (c.Spread / b.Spread, c.P90 / b.P90);
+    }
+
+    /// <summary>Weighted median, 1.4826 × weighted median absolute deviation, and weighted 90th percentile of it.</summary>
+    private static Summary Summarize(double[] values, double[] weights)
+    {
+        var sorted = (double[])values.Clone();
+        var w = (double[])weights.Clone();
+        Array.Sort(sorted, w);
+        double bias = LowerWeightedQuantile(sorted, w, 0.5);
+        for (int i = 0; i < sorted.Length; i++)
+            sorted[i] = Math.Abs(sorted[i] - bias);
+        Array.Sort(sorted, w);
+        return new Summary(bias, MadScale * LowerWeightedQuantile(sorted, w, 0.5), LowerWeightedQuantile(sorted, w, 0.9));
+    }
+
+    /// <summary>
+    /// The smallest value whose cumulative weight reaches <paramref name="probability"/> of the total: deterministic, and
+    /// always one of the values. NaN when no value carries weight.
+    /// </summary>
+    private static double LowerWeightedQuantile(double[] sortedValues, double[] weights, double probability)
+    {
+        double total = weights.Sum();
+        if (!(total > 0))
+            return double.NaN;
+        double target = probability * total * (1 - 1e-12), cumulative = 0;
+        int last = -1;
+        for (int i = 0; i < sortedValues.Length; i++)
+        {
+            if (!(weights[i] > 0))
+                continue;
+            cumulative += weights[i];
+            last = i;
+            if (cumulative >= target)
+                return sortedValues[i];
+        }
+        return sortedValues[last];
+    }
+
+    /// <summary>The percentile interval of the resamples around the point estimate; an undefined resample counts as infinite.</summary>
+    private static ParityInterval Interval(double estimate, double[] resamples, double level)
+    {
+        var sorted = resamples.Select(r => double.IsNaN(r) ? double.PositiveInfinity : r).Order().ToArray();
+        double tail = (1 - level) / 2;
+        return new ParityInterval(estimate, sorted[Rank(tail)], sorted[Rank(1 - tail)]);
+
+        int Rank(double p) => Math.Clamp((int)Math.Ceiling(p * sorted.Length) - 1, 0, sorted.Length - 1);
+    }
+
+    private static ParityInterval Unresampled(double estimate) => new(estimate, double.NaN, double.NaN);
+
+    /// <summary>The cross-fitting fold of a base sequence: a stable hash, never string.GetHashCode, which differs per process.</summary>
+    private static int Fold(string baseSequence, RetentionTimeParityOptions options) =>
+        (int)(SeededHash(options.Seed, baseSequence) % (ulong)options.CrossFitFolds);
+
+    /// <summary>A seed for one class, so adding a class never changes another's intervals.</summary>
+    private static int SubSeed(int seed, string key) => unchecked((int)SeededHash(seed, key));
+
+    /// <summary><see cref="StableHash"/> of the seed, a field separator, then the text.</summary>
+    private static ulong SeededHash(int seed, string text) =>
+        StableHash.Mix(StableHash.Append(StableHash.AppendSeparator(
+            StableHash.Fnv1a64(seed.ToString(System.Globalization.CultureInfo.InvariantCulture))), text));
+
+    private static void ValidateOptions(RetentionTimeParityOptions options)
+    {
+        if (!(options.ParityMargin >= 1))
+            throw new ArgumentOutOfRangeException(nameof(options), options.ParityMargin, "ParityMargin must be at least 1.");
+        if (!(options.BiasMargin >= 0))
+            throw new ArgumentOutOfRangeException(nameof(options), options.BiasMargin, "BiasMargin cannot be negative.");
+        if (!(options.NonInferiorityMargin >= 1))
+            throw new ArgumentOutOfRangeException(nameof(options), options.NonInferiorityMargin, "NonInferiorityMargin must be at least 1.");
+        if (options.MinimumPeptidoforms < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.MinimumPeptidoforms, "MinimumPeptidoforms must be at least 1.");
+        if (options.MinimumDeposits < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.MinimumDeposits, "MinimumDeposits must be at least 1.");
+        if (!(options.MinimumCoverage >= 0 && options.MinimumCoverage <= 1))
+            throw new ArgumentOutOfRangeException(nameof(options), options.MinimumCoverage, "MinimumCoverage must be in [0, 1].");
+        if (options.MinimumAnchors < 3)
+            throw new ArgumentOutOfRangeException(nameof(options), options.MinimumAnchors, "MinimumAnchors must be at least 3.");
+        if (options.CrossFitFolds < 2)
+            throw new ArgumentOutOfRangeException(nameof(options), options.CrossFitFolds, "CrossFitFolds must be at least 2.");
+        if (options.BootstrapResamples < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.BootstrapResamples, "BootstrapResamples must be at least 1.");
+        if (!(options.IntervalLevel > 0 && options.IntervalLevel < 1))
+            throw new ArgumentOutOfRangeException(nameof(options), options.IntervalLevel, "IntervalLevel must be in (0, 1).");
+    }
 }

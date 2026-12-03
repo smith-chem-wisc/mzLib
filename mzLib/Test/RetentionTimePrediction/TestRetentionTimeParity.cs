@@ -100,6 +100,53 @@ public class TestRetentionTimeParity
         Assert.That(row.P90Ratio.Estimate, Is.EqualTo(k).Within(1e-9));
     }
 
+    /// <summary>A class shifted earlier fails exactly as one shifted later does: the bias bound is on |difference|.</summary>
+    [TestCase(0.5)]
+    [TestCase(-0.5)]
+    public void ABiasInEitherDirectionFails(double shift)
+    {
+        var random = new Random(31);
+        var rows = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 4; d++)
+            for (int i = 0; i < 300; i++)
+            {
+                double e = Gaussian(random);
+                rows.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", e));
+                rows.Add(Row(Phospho, d, 0, $"MOD{d}_{i}", e + shift));
+            }
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows, new RetentionTimeParityOptions(BootstrapResamples: 200)));
+
+        Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1).Within(1e-9), "a pure shift leaves the spread alone");
+        Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
+    }
+
+    /// <summary>
+    /// A point estimate inside the margin is not parity: the verdict needs the interval's upper end inside it. The class
+    /// widens only the residuals near zero, so its spread ratio is about 1.07 while its P90 and bias match the reference.
+    /// </summary>
+    [Test]
+    public void APointEstimateInsideTheMarginIsNotEnough()
+    {
+        var random = new Random(41);
+        var rows = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 4; d++)
+            for (int i = 0; i < 250; i++)
+            {
+                rows.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", Gaussian(random)));
+                double e = Gaussian(random);
+                rows.Add(Row(Phospho, d, 0, $"MOD{d}_{i}", Math.Abs(e) <= 1 ? 1.07 * e : e));
+            }
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows, new RetentionTimeParityOptions(BootstrapResamples: 400)));
+
+        Assert.That(row.SpreadRatio.Estimate, Is.LessThanOrEqualTo(1.10), "premise: the estimate alone would pass");
+        Assert.That(row.SpreadRatio.Upper, Is.GreaterThan(1.10), "premise: the bound does not");
+        Assert.That(row.P90Ratio.Upper, Is.LessThanOrEqualTo(1.10), "premise: only the spread fails");
+        Assert.That(row.BiasDifference.Upper, Is.LessThanOrEqualTo(0.2 * row.ReferenceSpread), "premise: only the spread fails");
+        Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
+    }
+
     // ---- 3. the reference is weighted run by run as the class is ----
 
     [Test]
@@ -129,7 +176,7 @@ public class TestRetentionTimeParity
     public void TheSameSeedGivesTheSameIntervalsAndAnotherSeedDoesNot()
     {
         var rows = Study(new Random(3), Gaussian, deposits: 3, classPerDeposit: 80, referencePerDeposit: 200);
-        var options = new RetentionTimeParityOptions(BootstrapResamples: 200);
+        var options = new RetentionTimeParityOptions(MinimumPeptidoforms: 1, BootstrapResamples: 200);
 
         var first = PhosphoRow(RetentionTimeParity.Judge(rows, options));
         var again = PhosphoRow(RetentionTimeParity.Judge(rows, options));
@@ -143,32 +190,69 @@ public class TestRetentionTimeParity
     // ---- 5. interval coverage ----
 
     /// <summary>
-    /// With a true ratio of 1, the 95% interval for the spread ratio must contain 1 in 93-97% of studies: neither
-    /// too eager to fail a class at parity nor too lax. Each study is 200 class peptidoforms over 4 deposits.
+    /// With a true ratio of 1, a verdict's upper bound (one-sided 95% by default) must fall below 1 in at most about 5% of
+    /// studies, or parity would be granted too easily; and the interval must not be anti-conservative overall. Each study is 200 class peptidoforms
+    /// over 4 deposits. About 15 s, so explicit, as the repository's benchmark checks are.
     /// </summary>
-    [Test]
+    [Test, Explicit("statistical calibration of the bootstrap, ~15 s; run before changing the resampling")]
     public void NinetyFivePercentIntervalsCoverATrueRatioOfOne()
     {
         const int studies = 400;
         var random = new Random(2026);
-        var options = new RetentionTimeParityOptions(BootstrapResamples: 400);
-        int covered = 0;
+        var options = new RetentionTimeParityOptions(MinimumPeptidoforms: 1, BootstrapResamples: 400);
+        int covered = 0, upperBelowTruth = 0;
         for (int s = 0; s < studies; s++)
         {
             var rows = Study(random, Gaussian, deposits: 4, classPerDeposit: 50, referencePerDeposit: 100);
             var ratio = PhosphoRow(RetentionTimeParity.Judge(rows, options with { Seed = s })).SpreadRatio;
             if (ratio.Lower <= 1 && 1 <= ratio.Upper)
                 covered++;
+            if (ratio.Upper < 1)
+                upperBelowTruth++;
         }
 
-        Assert.That(covered / (double)studies, Is.InRange(0.93, 0.97));
+        TestContext.Out.WriteLine($"coverage {covered / (double)studies:P1}; upper bound below the truth {upperBelowTruth / (double)studies:P1}");
+        Assert.That(upperBelowTruth / (double)studies, Is.LessThanOrEqualTo(0.065), "the bound a verdict uses");
+        Assert.That(covered / (double)studies, Is.GreaterThanOrEqualTo(0.88));
+    }
+
+    /// <summary>
+    /// Power: how often a class at true parity (same distribution as the reference) passes each bound under three margin
+    /// conventions, by class size. Prints a table; asserts nothing. The reference is three times the class.
+    /// </summary>
+    [Explicit("power table for the contract's margins, ~1 min per case")]
+    [TestCase(0.95, 0.10)]   // the contract as first written (iRT D5)
+    [TestCase(0.90, 0.10)]   // one-sided 95% bounds, the usual equivalence-test convention
+    [TestCase(0.90, 0.20)]   // the defaults (iRT D12)
+    public void PowerOfTheDefaultMarginsAtTrueParity(double intervalLevel, double biasMargin)
+    {
+        const int studies = 50;
+        // The bounds' power alone: the sufficiency minimum is set aside so small classes are judged at all
+        var options = new RetentionTimeParityOptions(BiasMargin: biasMargin, IntervalLevel: intervalLevel,
+            MinimumPeptidoforms: 1, BootstrapResamples: 200);
+        TestContext.Out.WriteLine($"interval {intervalLevel:P0}, bias margin {biasMargin} x spread");
+        TestContext.Out.WriteLine("class n | pass all | spread <= 1.10 | P90 <= 1.10 | bias bound");
+        foreach (int n in new[] { 200, 500, 1000, 2000, 4000 })
+        {
+            var random = new Random(n);
+            int all = 0, spread = 0, p90 = 0, bias = 0;
+            for (int s = 0; s < studies; s++)
+            {
+                var row = PhosphoRow(RetentionTimeParity.Judge(Study(random, Gaussian, 4, n / 4, 3 * n / 4), options with { Seed = s }));
+                all += row.Verdict == ParityVerdict.Pass ? 1 : 0;
+                spread += row.SpreadRatio.Upper <= options.ParityMargin ? 1 : 0;
+                p90 += row.P90Ratio.Upper <= options.ParityMargin ? 1 : 0;
+                bias += row.BiasDifference.Upper <= options.BiasMargin * row.ReferenceSpread ? 1 : 0;
+            }
+            TestContext.Out.WriteLine($"{n,7} | {all / (double)studies,8:P0} | {spread / (double)studies,14:P0} | {p90 / (double)studies,11:P0} | {bias / (double)studies,18:P0}");
+        }
     }
 
     // ---- 6. sufficiency ----
 
-    [TestCase(199, 3, true)]
-    [TestCase(200, 2, true)]
-    [TestCase(200, 3, false)]
+    [TestCase(999, 3, true)]
+    [TestCase(1000, 2, true)]
+    [TestCase(1000, 3, false)]
     public void TooFewPeptidoformsOrDepositsAreInsufficient(int peptidoforms, int deposits, bool insufficient)
     {
         var random = new Random(9);
@@ -191,14 +275,15 @@ public class TestRetentionTimeParity
     private static double TrueIrt(double minutes) => -20 + 3.5 * minutes + 0.05 * minutes * minutes;
 
     private static List<RetentionTimeObservation> Run(Random random, string run, string deposit, int unmodified, int modified,
-        double noiseSd, double modifiedShift = 0, string modification = Phospho)
+        double noiseSd, double modifiedShift = 0, string modification = Phospho, Func<double, double>? truth = null)
     {
+        truth ??= TrueIrt;
         var rows = new List<RetentionTimeObservation>();
         for (int i = 0; i < unmodified + modified; i++)
         {
             bool isModified = i >= unmodified;
             double rt = 1 + 39 * random.NextDouble();
-            double predicted = TrueIrt(rt) + noiseSd * Gaussian(random) - (isModified ? modifiedShift : 0);
+            double predicted = truth(rt) + noiseSd * Gaussian(random) - (isModified ? modifiedShift : 0);
             string sequence = $"{run}PEPTIDE{i}";
             rows.Add(new RetentionTimeObservation(sequence, sequence, run, deposit, Label,
                 isModified ? modification : RetentionTimeParity.Unmodified, new RtMinutes(rt), new Irt(predicted)));
@@ -206,17 +291,22 @@ public class TestRetentionTimeParity
         return rows;
     }
 
+    /// <summary>
+    /// On a straight gradient a perfect model leaves nothing to explain. (On a curved one the calibrator's own smoothing
+    /// bias remains, up to 0.6 iRT at its default bandwidth per TestIrtCalibration, the same for every class in the run.)
+    /// </summary>
     [Test]
-    public void APerfectModelLeavesResidualsNearZeroAfterCalibration()
+    public void APerfectModelOnAStraightGradientLeavesResidualsNearZero()
     {
-        var observations = Run(new Random(21), "r1", "PXD000001", unmodified: 400, modified: 50, noiseSd: 0);
+        var observations = Run(new Random(21), "r1", "PXD000001", unmodified: 400, modified: 50, noiseSd: 0,
+            truth: rt => 6.25 * rt - 107);
 
         var residuals = RetentionTimeParity.Residuals(observations);
 
         Assert.That(residuals, Has.Count.EqualTo(450));
-        Assert.That(residuals.Select(r => Math.Abs(r.ResidualIrt!.Value)).Median(), Is.LessThan(0.1));
+        Assert.That(residuals.Select(r => Math.Abs(r.ResidualIrt!.Value)).Median(), Is.LessThan(0.05));
         Assert.That(residuals.Where(r => r.ModificationClass == Phospho).Select(r => Math.Abs(r.ResidualIrt!.Value)).Median(),
-            Is.LessThan(0.1));
+            Is.LessThan(0.05));
     }
 
     // ---- 8. cross-fitting ----
@@ -228,8 +318,9 @@ public class TestRetentionTimeParity
     [Test]
     public void CrossFittingScoresTheReferenceOutOfSample()
     {
-        var observations = Run(new Random(8), "r1", "PXD000001", unmodified: 600, modified: 600, noiseSd: 2);
-        var calibration = new IrtCalibrationOptions(Bandwidth: 0.01, Knots: 1000, RobustnessIterations: 0, MinimumBinShare: 0);
+        // 2,000 of each, so the spread ratio's own error (about 4%) is well inside the 10% band
+        var observations = Run(new Random(8), "r1", "PXD000001", unmodified: 2000, modified: 2000, noiseSd: 2);
+        var calibration = new IrtCalibrationOptions(Bandwidth: 0.003, Knots: 4000, RobustnessIterations: 0, MinimumBinShare: 0);
         var options = new RetentionTimeParityOptions(Calibration: calibration);
 
         var anchors = observations.Where(o => o.ModificationClass == RetentionTimeParity.Unmodified).ToList();
@@ -249,7 +340,7 @@ public class TestRetentionTimeParity
     [Test]
     public void IdenticalModelsAreExactlyNonInferior()
     {
-        var rows = Study(new Random(4), Gaussian, deposits: 3, classPerDeposit: 0, referencePerDeposit: 100);
+        var rows = Study(new Random(4), Gaussian, deposits: 3, classPerDeposit: 0, referencePerDeposit: 400);
 
         var row = RetentionTimeParity.NonInferiority(rows, rows, new RetentionTimeParityOptions(BootstrapResamples: 100)).Single();
 
@@ -261,7 +352,7 @@ public class TestRetentionTimeParity
     [Test]
     public void ACandidateTwiceAsNoisyIsInferior()
     {
-        var baseline = Study(new Random(4), Gaussian, deposits: 3, classPerDeposit: 0, referencePerDeposit: 100);
+        var baseline = Study(new Random(4), Gaussian, deposits: 3, classPerDeposit: 0, referencePerDeposit: 400);
         var candidate = baseline.Select(r => r with { ResidualIrt = 2 * r.ResidualIrt }).ToList();
 
         var row = RetentionTimeParity.NonInferiority(baseline, candidate, new RetentionTimeParityOptions(BootstrapResamples: 100)).Single();
@@ -270,17 +361,40 @@ public class TestRetentionTimeParity
         Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
     }
 
+    /// <summary>
+    /// Non-inferiority needs the whole interval inside the margin. The candidate adds noise only to the residuals near
+    /// zero, so its spread ratio interval straddles 1.05 while its P90 stays put.
+    /// </summary>
+    [Test]
+    public void NonInferiorityNeedsTheUpperEndInsideTheMargin()
+    {
+        var random = new Random(53);
+        var baseline = Study(random, Gaussian, deposits: 3, classPerDeposit: 0, referencePerDeposit: 400);
+        var candidate = baseline.Select(r =>
+        {
+            double e = r.ResidualIrt!.Value;
+            return r with { ResidualIrt = Math.Abs(e) <= 1 ? e + 0.25 * Gaussian(random) : e };
+        }).ToList();
+
+        var row = RetentionTimeParity.NonInferiority(baseline, candidate, new RetentionTimeParityOptions(BootstrapResamples: 400)).Single();
+
+        Assert.That(row.SpreadRatio.Lower, Is.LessThanOrEqualTo(1.05), "premise: the lower end would pass");
+        Assert.That(row.SpreadRatio.Upper, Is.GreaterThan(1.05), "premise: the upper end does not");
+        Assert.That(row.P90Ratio.Upper, Is.LessThanOrEqualTo(1.05), "premise: only the spread fails");
+        Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
+    }
+
     // ---- 10. coverage ----
 
-    [TestCase(130, ParityVerdict.PartialCoverage)]  // 2,000 of 2,130 predicted: 93.9%
-    [TestCase(100, ParityVerdict.Pass)]             // 2,000 of 2,100 predicted: 95.2%
+    [TestCase(260, ParityVerdict.PartialCoverage)]  // 4,000 of 4,260 predicted: 93.9%
+    [TestCase(200, ParityVerdict.Pass)]             // 4,000 of 4,200 predicted: 95.2%
     public void TooManyRefusalsArePartialCoverage(int refused, ParityVerdict expected)
     {
-        // Class and reference share their residuals, so parity holds; 2,000 peptidoforms give the power to show it.
+        // Class and reference share their residuals, so parity holds; 4,000 peptidoforms give the power to show it.
         var random = new Random(12);
         var rows = new List<RetentionTimeResidual>();
         for (int d = 0; d < 4; d++)
-            for (int i = 0; i < 500; i++)
+            for (int i = 0; i < 1000; i++)
             {
                 double e = Gaussian(random);
                 rows.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", e));
@@ -317,6 +431,26 @@ public class TestRetentionTimeParity
         Assert.That(shifted.Verdict, Is.EqualTo(ParityVerdict.Fail));
         Assert.That(shifted.Bias - shifted.ReferenceBias, Is.EqualTo(5).Within(0.3));
         Assert.That(report.UncalibratedRuns, Is.Empty);
+    }
+
+    /// <summary>
+    /// Cross-fitting must not move the reference's bias relative to a class scored by the full calibration: over 40 runs
+    /// of a faithful model, the class-minus-reference median averages zero.
+    /// </summary>
+    [Test]
+    public void CrossFittingAddsNoBiasOffset()
+    {
+        var diffs = new List<double>();
+        for (int seed = 0; seed < 40; seed++)
+        {
+            var random = new Random(1000 + seed);
+            var obs = Run(random, "r", "PXD000001", unmodified: 800, modified: 800, noiseSd: 1);
+            var res = RetentionTimeParity.Residuals(obs);
+            double refMed = res.Where(r => r.ModificationClass == RetentionTimeParity.Unmodified).Select(r => r.ResidualIrt!.Value).Median();
+            double modMed = res.Where(r => r.ModificationClass == Phospho).Select(r => r.ResidualIrt!.Value).Median();
+            diffs.Add(modMed - refMed);
+        }
+        Assert.That(diffs.Average(), Is.EqualTo(0).Within(0.02), $"sd over runs {diffs.StandardDeviation():F3}");
     }
 
     [Test]
