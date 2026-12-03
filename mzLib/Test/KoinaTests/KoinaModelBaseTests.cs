@@ -54,13 +54,14 @@ public class KoinaModelBaseTests
     {
         private readonly Func<string, CanonicalSequence?> _parse;
 
-        public FakeSequenceParser(Func<string, CanonicalSequence?> parse, SequenceFormatSchema? schema = null)
+        public FakeSequenceParser(Func<string, CanonicalSequence?> parse, SequenceFormatSchema? schema = null, string? formatName = null)
         {
             _parse = parse;
             Schema = schema ?? MzLibSequenceFormatSchema.Instance;
+            FormatName = formatName ?? ProFormaSequenceParser.Instance.FormatName;
         }
 
-        public string FormatName => "fake";
+        public string FormatName { get; }
         public SequenceFormatSchema Schema { get; }
         public bool CanParse(string input) => true;
 
@@ -360,6 +361,65 @@ public class KoinaModelBaseTests
         Assert.That(warning?.Message, Does.Contain("UNIMOD:35"));
     }
 
+    [TestCase("PEPM[Common Variable:Oxidation on M]TIDEC[Common Fixed:Carbamidomethyl on C]K", false, "PEPMTIDEC[Common Fixed:Carbamidomethyl on C]K")]
+    [TestCase("PEPM[UNIMOD:35]TIDEC[UNIMOD:4]K", true, "PEPMTIDEC[UNIMOD:4]K")]
+    public void TryCleanSequence_RemoveIncompatibleElements_DropsTheModificationFromTheValidatedSequenceAndThePayload(
+        string sequence, bool proForma, string expected)
+    {
+        var model = new KoinaModelHarness(KoinaModelHarness.BuildConverter(new HashSet<int> { 4 }),
+            SequenceConversionHandlingMode.RemoveIncompatibleElements, new HashSet<int> { 4 });
+
+        var result = model.TryCleanWithParser(sequence, proForma ? ProFormaSequenceParser.Instance : null, out var apiSequence, out _);
+
+        Assert.That(result, Is.EqualTo(expected));
+        Assert.That(apiSequence, Is.EqualTo("PEPMTIDEC[UNIMOD:4]K"));
+    }
+
+    [TestCase("PEPM[Common Variable:Oxidation on M]TIDEC[Common Fixed:Carbamidomethyl on C]K", false, "PEPM[UNIMOD:35]TIDEC[UNIMOD:4]K")]
+    [TestCase("PEPM[UNIMOD:35]TIDEC[UNIMOD:4]K", true, "PEPM[UNIMOD:35]TIDEC[UNIMOD:4]K")]
+    [TestCase("[Multiplex Label:TMT6-plex on X]PEPTIDEK-[Unimod:Amidated on X]", false, "[UNIMOD:737]PEPTIDEK-[UNIMOD:2]")]
+    [TestCase("[UNIMOD:737]-PEPTIDEK-[UNIMOD:2]", true, "[UNIMOD:737]PEPTIDEK-[UNIMOD:2]")]
+    public void TryCleanSequence_ValidatedSequence_StaysInTheSourceFormat(string sequence, bool proForma, string expectedApiSequence)
+    {
+        var allowed = new HashSet<int> { 4, 35, 737, 2 };
+        var model = new KoinaModelHarness(KoinaModelHarness.BuildConverter(allowed), allowedUnimodIds: allowed);
+
+        var result = model.TryCleanWithParser(sequence, proForma ? ProFormaSequenceParser.Instance : null, out var apiSequence, out var warning);
+
+        Assert.That(result, Is.EqualTo(sequence), warning?.Message);
+        Assert.That(apiSequence, Is.EqualTo(expectedApiSequence));
+    }
+
+    [Test]
+    public void TryCleanSequence_ParserWithNoRegisteredSerializer_ThrowsNamingTheFormat([Values] SequenceConversionHandlingMode mode)
+    {
+        var parser = new FakeSequenceParser(_ => CanonicalSequence.Unmodified("PEPTIDEK", "unwritable"), formatName: "unwritable");
+        var model = new KoinaModelHarness(KoinaModelHarness.BuildConverter(new HashSet<int>()), mode);
+
+        Assert.That(() => model.TryCleanWithParser("PEPTIDEK", parser, out _, out _),
+            Throws.InvalidOperationException.With.Message.Contains("'unwritable'"));
+    }
+
+    // No catalog name is normalized to an RNA modification today, so this pins the lookups themselves.
+    [Test]
+    public void SourceSerializer_ForMzLibAndProForma_ResolvesProteinModificationsOnly(
+        [Values("mzLib", "ProForma")] string format)
+    {
+        ISequenceParser parser = format == "mzLib" ? MzLibSequenceParser.Instance : ProFormaSequenceParser.Instance;
+        var getSourceSerializer = typeof(KoinaModelBase<string, string>).GetMethod("GetSourceSerializer", BindingFlags.NonPublic | BindingFlags.Static)!;
+        ProFormaSequenceConversion.RegisterWithDefault();
+        var registered = SequenceConversionService.Default.GetSerializer(parser.FormatName)!;
+        var used = (ISequenceSerializer)getSourceSerializer.Invoke(null, new object[] { parser })!;
+        var rna = Mods.MetaMorpheusRnaModifications.First(m => m.IdWithMotif == "N6,2'-O-dimethyladenosine on A");
+
+        var fromRegistered = registered.ModificationLookup!.TryResolve(rna.IdWithMotif, 'A');
+        var fromUsed = used.ModificationLookup!.TryResolve(rna.IdWithMotif, 'A');
+
+        Assert.That(used.GetType(), Is.EqualTo(registered.GetType()));
+        Assert.That(Mods.AllRnaModsList, Does.Contain(fromRegistered?.MzLibModification), "the registered lookup includes RNA modifications");
+        Assert.That(fromUsed?.MzLibModification is { } resolved && Mods.AllRnaModsList.Contains(resolved), Is.False);
+    }
+
     [Test]
     public void TryCleanSequence_InvalidBaseSequenceThrowMode_Throws()
     {
@@ -461,22 +521,6 @@ public class KoinaModelBaseTests
         Assert.That(warning!.Message, Does.Contain("parse failed"));
     }
 
-    [Test]
-    public void TryCleanSequence_WhenSerializeThrows_BuildsWarningAndReturnsNull()
-    {
-        var converter = new FakeSequenceConverter(
-            parse: _ => CanonicalSequence.Unmodified("PEPTIDE", "fake"),
-            serialize: _ => throw new SequenceConversionException("serialize failed", ConversionFailureReason.InvalidSequence));
-        var model = new KoinaModelHarness(converter);
-
-        var result = model.TryClean("PEPTIDE", out var apiSequence, out var warning);
-
-        Assert.That(result, Is.Null);
-        Assert.That(apiSequence, Is.Null);
-        Assert.That(warning, Is.Not.Null);
-        Assert.That(warning!.Message, Does.Contain("serialize failed"));
-    }
-
     [TestCase("PEPTIDE-[Unimod:Amidated on X]", "PEPTIDE-[UNIMOD:2]")]
     [TestCase("[Unimod:Acetyl on X]PEPTIDE-[Unimod:Amidated on X]", "[UNIMOD:1]PEPTIDE-[UNIMOD:2]")]
     public void TryCleanSequence_MzLibCTerminalModification_SurvivesTheRawBaseSequenceCheck(
@@ -490,7 +534,7 @@ public class KoinaModelBaseTests
 
         var result = model.TryClean(mzLibSequence, out var apiSequence, out var warning);
 
-        Assert.That(result, Is.EqualTo(mzLibSequence), "the cleaned sequence, in mzLib notation");
+        Assert.That(result, Is.EqualTo(mzLibSequence));
         Assert.That(apiSequence, Is.EqualTo(expectedApiSequence));
         Assert.That(warning, Is.Null);
     }
