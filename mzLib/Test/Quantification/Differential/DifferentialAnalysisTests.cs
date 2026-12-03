@@ -363,6 +363,61 @@ public class DifferentialAnalysisTests
     }
 
     /// <summary>
+    /// QuantProject ROBUSTSTAB section 7 (ruled 2026-12-02): reweighting that reaches its 1,000-round limit at its noise
+    /// floor has settled, on its last round, and the decisions record says which test settled it. SIM2374 is a simulated
+    /// protein of QuantProject REQ-QP-15 (scenario S2, dataset d01): its 19 normalized log2 values as the runner built them,
+    /// 3 ions in 12 TMT channels, here each channel a label-free sample (w = 19 - 4 - 12 + 2 = 5, so reweighted). Its largest
+    /// weight change stalls between 1e-8 and 1e-5, so before the rule it fell back to one round in every row order; now it
+    /// settles at its noise floor in every one (QuantProject results/robuststab/floor_rule).
+    /// </summary>
+    [Test]
+    public void ReweightingThatReachesItsRoundLimitAtItsNoiseFloor_SettlesThere_AndTheDecisionsSaySo()
+    {
+        var values = new (string Sample, string Group, string Peptide, double Log2)[]
+        {
+            ("plex2_127C", "A", "SIMPEPA", 8.58185187567775), ("plex2_127N", "B", "SIMPEPA", 9.168100815281118),
+            ("plex3_126", "A", "SIMPEPB", 8.489065419124229), ("plex3_127C", "A", "SIMPEPB", 7.942355328821441),
+            ("plex3_127N", "B", "SIMPEPB", 7.934001361902938), ("plex3_128C", "A", "SIMPEPB", 9.022622320138217),
+            ("plex3_129C", "A", "SIMPEPB", 8.883907298800047), ("plex3_129N", "B", "SIMPEPB", 8.695869500843006),
+            ("plex3_130N", "B", "SIMPEPB", 8.289601922523754), ("plex3_131N", "B", "SIMPEPB", 9.788753350536616),
+            ("plex3_126", "A", "SIMPEPC", 10.604692368489117), ("plex3_127C", "A", "SIMPEPC", 10.02946626186442),
+            ("plex3_127N", "B", "SIMPEPC", 10.075438285667886), ("plex3_128C", "A", "SIMPEPC", 11.16311330189282),
+            ("plex3_128N", "B", "SIMPEPC", 10.39951915307597), ("plex3_129C", "A", "SIMPEPC", 11.043236725481231),
+            ("plex3_129N", "B", "SIMPEPC", 10.835275600693446), ("plex3_130C", "A", "SIMPEPC", 10.42484400579705),
+            ("plex3_131N", "B", "SIMPEPC", 11.93439340109981),
+        };
+        var samples = values.Select(v => (v.Sample, v.Group)).Distinct().OrderBy(s => s.Sample, StringComparer.Ordinal).ToList();
+        var peptides = values.GroupBy(v => v.Peptide).Select(g => new PeptideRunValues(g.Key, g.Key, new[] { "SIM2374" },
+            g.ToDictionary(v => v.Sample, v => new RunValue(Math.Pow(2, v.Log2), ObservationState.Quantified)))).ToList();
+        var runs = samples.Select(s => new ObservationRun(s.Sample, s.Sample)).ToList();
+        var request = new DifferentialRequest
+        {
+            Table = ObservationTable.Build(runs, runs.Select(r => r.FileName), peptides,
+                new[] { new ProteinGroupInfo("SIM2374", 0, false, false) }, QuantBasis.MsmsOnly),
+            Samples = samples.Select(s => new AnalysisSample(s.Sample) { Factors = new Dictionary<string, string> { ["group"] = s.Group } }).ToList(),
+            Spec = new DesignSpec { Factors = new[] { new FactorSpec("group") } },
+            Contrasts = new[] { DifferentialContrastRequest.Between("group", "B", "A") },
+            Settings = new DifferentialSettings { Normalization = SharedPeptideNormalization.None },
+        };
+
+        var result = DifferentialAnalysis.Run(request, maxThreads: 1);
+
+        var row = result.Rows.Single();
+        Assert.That(row.Status, Is.EqualTo(DifferentialStatus.Fitted));
+        Assert.That(row.ModelUsed, Is.EqualTo(DifferentialConstants.MixedModel));
+        Assert.That(row.Robust, Is.True);
+        Assert.That(row.RobustFellBack, Is.False, "settled, so not the one-round fit");
+        var floor = result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.RobustNoiseFloor);
+        Assert.That(floor.FeatureId, Is.EqualTo("SIM2374"));
+        Assert.That(floor.Facts, Is.EqualTo("robust reweighting reached its limit of 1000 rounds at its noise floor: no weight changed " +
+            "by more than 1e-5 in its last 100 rounds"));
+        Assert.That(floor.Effect, Does.StartWith("settled: fitted on its last round's weights"));
+        Assert.That(result.Decisions.Any(d => d.Rule == DifferentialDecisionRules.RobustFellBack), Is.False);
+        Assert.That(DifferentialDecisionRules.Ruling(DifferentialDecisionRules.RobustNoiseFloor), Is.EqualTo("M5b-8"));
+        Assert.That(result.Metadata.Models.Single().RobustRule, Does.Contain("no weight changed by more than 1e-5 in its last 100 rounds"));
+    }
+
+    /// <summary>
     /// Ruling 14: the fewest samples per side is a setting (default 2), named in the status, written into the metadata and
     /// so into the analysis id. With 4, every comparison of these 3-sample groups is below support. Fewer than 2 is refused.
     /// </summary>

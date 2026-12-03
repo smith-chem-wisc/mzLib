@@ -17,7 +17,8 @@ namespace Test.StatisticalModels;
 /// one random term and 4 or fewer residual df within its levels is not reweighted (ROBUSTSTAB): the "not_reweighted"
 /// scenario (2-peptide proteins on 4 samples, w 1 to 3) holds R's plain fits. Reweighting that never settles falls back to
 /// msqrob2's default of one round (GR-22 amended 2026-11-03): the "fallback" scenario (3-peptide proteins on 4 samples, w
-/// 4 to 6, some never settling) and the "set" fixture (one SETTEST1 set model) hold R's one-round fits, whose weights the
+/// 4 to 6, two reaching the 1,000-round cap: one never settling, one settling at its noise floor, ROBUSTSTAB ruled
+/// 2026-12-02) and the "set" fixture (one SETTEST1 set model) hold R's one-round fits, whose weights the
 /// script checks against <c>msqrob2:::.robust_fitting(maxitRob = 1)</c>. R is never run by these tests.
 /// </summary>
 [TestFixture]
@@ -133,8 +134,17 @@ public class ReferenceComparisonRobustLmmTests
         else
             Assert.That(downWeighted, Is.GreaterThan(scenario == "fallback" ? 5 : 20),
                 "the fixture's outliers are down-weighted, so the test exercises reweighting");
-        Assert.That(fellBack, scenario == "fallback" ? Is.GreaterThanOrEqualTo(2) : Is.Zero,
-            "the fallback scenario holds proteins that never settle; the others settle");
+        Assert.That(fellBack, scenario == "fallback" ? Is.GreaterThanOrEqualTo(1) : Is.Zero,
+            "the fallback scenario holds a protein that never settles; the others settle");
+        if (scenario == "fallback")
+        {
+            // Of the proteins R ran to the 1,000-round cap, one cycles and falls back, and one settles at its noise floor
+            // (QuantProject ROBUSTSTAB, ruled 2026-12-02): this fit settles it too, by either test, on R's weights.
+            var atFloor = expected.Where(r => r["at_noise_floor"] == "TRUE").Select(r => r["protein"]).Distinct().ToList();
+            Assert.That(atFloor, Is.Not.Empty, "R settles one at its noise floor");
+            foreach (var protein in atFloor)
+                Assert.That(fit.RobustConverged[data.Proteins.IndexOf(protein)], Is.True, protein + " settled");
+        }
         if (scenario == "fallback")
         {
             // The threshold's two sides, as R draws them: w = 4 is not reweighted, w = 5 is.

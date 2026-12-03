@@ -25,6 +25,17 @@ under the ruled degenerate-point rule each falls back to one round:
   P84089    PXD048877 real00_01   w 5
   Q3TVA9    PXD025240 null00      w 5
 
+One more, robuststab_SIM1884.tsv (2026-12-02): SIM1884, a simulated protein, not a deposit. QuantProject REQ-QP-15's
+standard-error simulation generated it (its generate.py, scenario S3, dataset d02, seed 2026120502: a TMT design, 3 ions
+in 19 channel samples, a condition A/B and a covariate x; psms.tsv sha256 0837dc43e29ced1e...). Its problem was built
+with the runner's own internal builders (IsobaricNormalization over the whole simulated dataset, FeatureObservationBuilder.
+FromIsobaric, FeatureDesign.Build, the runner's problem), as the runner builds it, and written in the runner's row order
+by QuantProject's validation harness (results/robuststab/floor_rule/floorcheck/FloorCheck.cs, `dump`), on the commit
+that adds the noise-floor rule: 29 values; c0 intercept, c1 condition B, c2 x per SD (the slope); one random term, the
+channel sample (individual); w 8. Its reweighting reaches a floor of 1e-7 to 7e-7 in its largest weight change, above the
+1e-8 test, so before the noise-floor rule it settled in two row orders and fell back in the other two (slope -0.0881409
+settled, -0.0758186 fallen back); under the rule it settles in every order (QuantProject results/reqqp15/sesim/trace/).
+
 w: the within-level residual df of the single random term (NestedMixedModelFit.WithinLevelDf), n - p - q + b.
 On master, fitting each problem in its own row order and reversed moved a design coefficient by up to 0.41 and turned
 three robust fits from settled to fallen back (QuantProject results/robuststab/README.md, replay/).

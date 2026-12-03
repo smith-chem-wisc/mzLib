@@ -17,7 +17,9 @@ namespace Test.StatisticalModels;
 /// random term with no residual df within its levels is left out (with only estimable terms); and a fit with 4 or fewer
 /// such df is not reweighted. A boundary tie of 1e-8 keeps a flat criterion on its boundary when every term is kept. The
 /// expected w of each problem is counted by hand from its fixture, and each fit is compared with R's under the same rules
-/// (<c>make_robuststab_fixtures.R</c>).
+/// (<c>make_robuststab_fixtures.R</c>). And a fit that reaches the round limit at its noise floor has settled
+/// (QuantProject ROBUSTSTAB section 7, ruled 2026-12-02): SIM1884, a simulated protein whose settling was decided by its
+/// row order before that rule, settles in every order on one answer.
 /// </summary>
 [TestFixture]
 [ExcludeFromCodeCoverage]
@@ -25,6 +27,26 @@ public class RobustStabilityTests
 {
     /// <summary>Two row orders of one problem agree to this, relative to max(1, |value|), in every design coefficient.</summary>
     private const double Order = 1e-8;
+
+    /// <summary>
+    /// SIM1884's row orders: as written, reversed, and the random permutations of seeds 1 and 2, each drawn as REQ-QP-15's
+    /// trace harness drew them (<c>Enumerable.Range(0, n).OrderBy(_ =&gt; new Random(seed).Next())</c>).
+    /// </summary>
+    private static readonly string[] RowOrders = { "written", "reversed", "perm1", "perm2" };
+
+    /// <summary>
+    /// SIM1884's slope (c2, its covariate x per SD) once reweighting has settled: R's fit under the same rules gives
+    /// -0.088140879792788729 (<c>robuststab_r_results.tsv</c>, settled by the 1e-8 test at round 657), and this fit gave
+    /// -0.0881408797863 in the two row orders that happened to settle before the noise floor. The one-round fit gives
+    /// -0.0758186, 0.012 away.
+    /// </summary>
+    private const double Sim1884SettledSlope = -0.08814087979;
+
+    /// <summary>
+    /// SIM1884's fits that settle agree to this (QuantProject ROBUSTSTAB section 3a's row-order limit on log2 effects):
+    /// near its fixed point the refit's rounding moves the weights by about 1e-7 per round.
+    /// </summary>
+    private const double Floor = 1e-7;
 
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -128,6 +150,7 @@ public class RobustStabilityTests
     [TestCase("A7RDN6")]
     [TestCase("P84089")]
     [TestCase("Q3TVA9")]
+    [TestCase("SIM1884")]
     public void TheRunnersFitEqualsR(string feature)
     {
         // make_robuststab_fixtures.R fits each problem under the same rules, written from QuantProject's plan: lm when no
@@ -188,6 +211,115 @@ public class RobustStabilityTests
         Assert.That(fit.Weights(0)!.Min(), Is.GreaterThanOrEqualTo(NestedMixedModel.RobustDegenerateWeight));
     }
 
+    [Test]
+    public void AFitThatStallsAtItsNoiseFloor_SettlesInEveryRowOrder_OnOneAnswer()
+    {
+        // QuantProject ROBUSTSTAB section 7 (ruled 2026-12-02). SIM1884 (REQ-QP-15's simulation, PROVENANCE_robuststab.txt):
+        // its largest weight change falls by about 0.991 per round, then from about round 600 sits at a floor of 1e-7 to
+        // 7e-7, the refit's own rounding, above the 1e-8 test. Before the rule, one round dipping below 1e-8 by chance
+        // decided it: it settled in the reversed and seed-2 orders (slope -0.0881409) and fell back to the first round's
+        // -0.0758186 in the written and seed-1 orders. Now a fit that reaches the round limit with no weight changed by more
+        // than 1e-5 in its last 100 rounds has settled too, on its last round: one outcome and one answer in every order.
+        var fits = RowOrders.Select(order => FitSim1884(order, 1000)).ToList(); // the round limit the runner fits with
+        for (int k = 0; k < fits.Count; k++)
+        {
+            var fit = fits[k];
+            string at = "SIM1884 " + RowOrders[k];
+            Assert.That(fit.Status[0], Is.EqualTo(FeatureFitStatus.Fitted), at);
+            Assert.That(fit.Structure[0], Is.EqualTo(RandomStructure.Individual), at);
+            Assert.That(fit.RobustApplied[0], Is.True, at);
+            Assert.That(fit.RobustConverged[0], Is.True, at + ": settled");
+            Assert.That(fit.RobustFellBack[0], Is.False, at);
+            Assert.That(fit.RobustDegenerate[0], Is.False, at);
+            Assert.That(fit.Coefficient(0, 2), Is.EqualTo(Sim1884SettledSlope).Within(Floor), at + " slope");
+        }
+        AssertOneAnswer(fits);
+    }
+
+    [Test]
+    public void AtTheRoundLimit_AFitQuietForItsLastHundredRounds_SettlesOnItsLastRound()
+    {
+        // SIM1884 with a limit of 600 rounds. By then its weights have moved by at most 1e-5 per round since about round
+        // 400 (the change falls through 1e-5 at rounds 385 to 405 in the four row orders), so it has been quiet for at least
+        // 100 rounds; and it has not settled by the 1e-8 test (the change is still about 1.6e-6 at round 600, above 1e-6 in
+        // rounds 501 to 600). So it reaches the limit and settles at its noise floor, on its 600th round: its slope is
+        // already within 1.1e-8 of the settled one, far from the first round's (the four orders do the same: QuantProject
+        // results/robuststab/floor_rule/sim1884_limits.txt).
+        const int limit = 600;
+        var fit = FitSim1884("written", limit);
+        var oneRound = FitSim1884("written", 1);
+        Assert.That(fit.RobustIterations[0], Is.EqualTo(limit), "the limit is reached, not the 1e-8 test");
+        Assert.That(fit.RobustAtNoiseFloor[0], Is.True, "settled at its noise floor");
+        Assert.That(fit.RobustConverged[0], Is.True);
+        Assert.That(fit.RobustFellBack[0], Is.False);
+        Assert.That(fit.RobustDegenerate[0], Is.False);
+        Assert.That(fit.Weights(0), Is.Not.EqualTo(oneRound.Weights(0)), "its last round's weights, not the first's");
+        Assert.That(fit.Coefficient(0, 2), Is.EqualTo(Sim1884SettledSlope).Within(Floor), "slope");
+    }
+
+    [Test]
+    public void AtTheRoundLimit_AFitThatMovedMoreThan1e5WithinItsLastHundredRounds_FallsBack()
+    {
+        // SIM1884 with a limit of 450 rounds: its weights have moved by at most 1e-5 per round only since about round 400 (385
+        // to 405 in the four row orders), some 50 rounds, not 100, although its last round's change is below 1e-5. It has
+        // not reached its noise floor, so it falls back to one round as any fit at the limit does: exactly the one-round fit.
+        const int limit = 450;
+        var fit = FitSim1884("written", limit);
+        var oneRound = FitSim1884("written", 1);
+        Assert.That(fit.RobustIterations[0], Is.EqualTo(limit));
+        Assert.That(fit.RobustAtNoiseFloor[0], Is.False);
+        Assert.That(fit.RobustConverged[0], Is.False);
+        Assert.That(fit.RobustFellBack[0], Is.True);
+        Assert.That(fit.Weights(0), Is.EqualTo(oneRound.Weights(0)), "the first round's weights");
+        for (int j = 0; j < 3; j++) Assert.That(fit.Coefficient(0, j), Is.EqualTo(oneRound.Coefficient(0, j)), "c" + j);
+        Assert.That(fit.ResidualVariance[0], Is.EqualTo(oneRound.ResidualVariance[0]));
+    }
+
+    [Test]
+    public void AtTheRoundLimit_AFitAtItsNoiseFloorOnADegeneratePoint_FallsBack()
+    {
+        // P84089 settles on a degenerate point by the 1e-8 test at round 773 (ReweightingThatSettlesOnADegeneratePoint...).
+        // Stopped at a limit of 700 it is already at its noise floor, its weights moving by at most 1e-5 per round, with a
+        // weight below 1e-6: the degenerate-point test applies to a fit settled at its noise floor as to any settled fit,
+        // so it falls back to the one-round fit, exactly.
+        var (problem, common) = Load("P84089", reverse: false);
+        var names = Enumerable.Range(0, common).Select(j => "c" + j).ToList();
+        var fit = NestedMixedModel.Fit(new[] { problem }, names, 1, true, 700, estimableRandomTermsOnly: true);
+        var oneRound = NestedMixedModel.Fit(new[] { problem }, names, 1, true, 1, estimableRandomTermsOnly: true);
+        Assert.That(fit.Status[0], Is.EqualTo(FeatureFitStatus.Fitted));
+        Assert.That(fit.RobustIterations[0], Is.EqualTo(700));
+        Assert.That(fit.RobustAtNoiseFloor[0], Is.True, "at its noise floor");
+        Assert.That(fit.RobustDegenerate[0], Is.True, "on a degenerate point");
+        Assert.That(fit.RobustConverged[0], Is.False);
+        Assert.That(fit.RobustFellBack[0], Is.True);
+        Assert.That(fit.Weights(0), Is.EqualTo(oneRound.Weights(0)), "the first round's weights");
+        for (int j = 0; j < common; j++) Assert.That(fit.Coefficient(0, j), Is.EqualTo(oneRound.Coefficient(0, j)));
+        Assert.That(fit.ResidualVariance[0], Is.EqualTo(oneRound.ResidualVariance[0]));
+    }
+
+    /// <summary>SIM1884 in one of <see cref="RowOrders"/>, fitted robust as the runner fits it, with a round limit.</summary>
+    private static NestedMixedModelFit FitSim1884(string order, int limit)
+    {
+        var (problem, common) = Load("SIM1884", order);
+        return NestedMixedModel.Fit(new[] { problem }, Enumerable.Range(0, common).Select(j => "c" + j).ToList(), 1, true, limit,
+            estimableRandomTermsOnly: true);
+    }
+
+    /// <summary>
+    /// One answer: every design coefficient within <see cref="Floor"/>, and σ² within 1e-6 relatively (at its noise floor
+    /// SIM1884's σ² moves by about ±5e-9 per round around 0.0336, 1.5e-7 relatively).
+    /// </summary>
+    private static void AssertOneAnswer(IReadOnlyList<NestedMixedModelFit> fits)
+    {
+        for (int j = 0; j < 3; j++)
+        {
+            var c = fits.Select(f => f.Coefficient(0, j)).ToList();
+            Assert.That(c.Max() - c.Min(), Is.LessThanOrEqualTo(Floor * Math.Max(1, Math.Abs(c[0]))), $"c{j} across row orders: {string.Join(", ", c)}");
+        }
+        var s = fits.Select(f => f.ResidualVariance[0]).ToList();
+        Assert.That(s.Max() - s.Min(), Is.LessThanOrEqualTo(1e-6 * s[0]), $"sigma2 across row orders: {string.Join(", ", s)}");
+    }
+
     private static int? Count(string text) => text == "NA" ? null : int.Parse(text, Inv);
 
     private static void AssertSameFit(NestedMixedModelFit a, NestedMixedModelFit b, int common, string feature)
@@ -202,12 +334,25 @@ public class RobustStabilityTests
     }
 
     /// <summary>A dumped problem, in its own row order or reversed, and its number of common columns.</summary>
-    private static (NestedMixedModelProblem Problem, int Common) Load(string feature, bool reverse)
+    private static (NestedMixedModelProblem Problem, int Common) Load(string feature, bool reverse) =>
+        Load(feature, reverse ? "reversed" : "written");
+
+    /// <summary>A dumped problem in one of <see cref="RowOrders"/>, and its number of common columns.</summary>
+    private static (NestedMixedModelProblem Problem, int Common) Load(string feature, string order)
     {
-        var lines = File.ReadAllLines(Path.Combine(TestContext.CurrentContext.TestDirectory, "StatisticalModels", "ReferenceData",
+        var written = File.ReadAllLines(Path.Combine(TestContext.CurrentContext.TestDirectory, "StatisticalModels", "ReferenceData",
                 $"robuststab_{feature}.tsv"))
             .Skip(1).Where(l => l.Length > 0).Select(l => l.Split('\t')).ToList();
-        if (reverse) lines.Reverse();
+        int n = written.Count;
+        int[] perm = order switch
+        {
+            "written" => Enumerable.Range(0, n).ToArray(),
+            "reversed" => Enumerable.Range(0, n).Reverse().ToArray(),
+            "perm1" => Shuffled(n, 1),
+            "perm2" => Shuffled(n, 2),
+            _ => throw new ArgumentException(order, nameof(order)),
+        };
+        var lines = perm.Select(i => written[i]).ToList();
         int c = lines[0].Length - 4;
         int levels = lines.Max(l => int.Parse(l[c + 1], Inv)) + 1;
         var common = new double[lines.Count, c];
@@ -221,5 +366,12 @@ public class RobustStabilityTests
         bool individual = lines.Any(l => l[c + 3].Length > 0);
         return (new NestedMixedModelProblem(lines.Select(l => double.Parse(l[0], Inv)).ToArray(), common, nuisance,
             lines.Select(l => l[c + 2]).ToArray(), individual ? lines.Select(l => (string?)l[c + 3]).ToArray() : null), c);
+    }
+
+    /// <summary>A random order of n rows, drawn as REQ-QP-15's trace harness drew it.</summary>
+    private static int[] Shuffled(int n, int seed)
+    {
+        var rng = new Random(seed);
+        return Enumerable.Range(0, n).OrderBy(_ => rng.Next()).ToArray();
     }
 }

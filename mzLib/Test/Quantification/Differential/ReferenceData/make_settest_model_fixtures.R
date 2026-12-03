@@ -17,9 +17,11 @@
 # each round refitted from scratch with the weights IN THE lmer CALL (lmerTest rebuilds its deviance from the call;
 # weights put in the frame afterwards are invisible to it). The set model has two random terms, so ROBUSTSTAB's rule of
 # no reweighting at 4 or fewer residual df within a term's levels does not apply to it.
+# At the cap, reweighting at its noise floor (no weight changed by more than 1e-5 in each of its last 100 rounds) has
+# settled, on its last round, unless a weight is below 1e-6 (QuantProject ROBUSTSTAB, ruled 2026-12-02).
 # Reweighting that does not settle within the cap falls back to msqrob2's default, ONE round (GR-22 as amended
 # 2026-11-03; #1499's script does the same): weights from the unweighted fit's residuals, one weighted fit. The
-# "incomplete" set below never settles.
+# "incomplete" set below never settles (its weights still move by 3e-5 per round at the cap).
 
 suppressPackageStartupMessages({ library(lme4); library(lmerTest); library(MASS); library(msqrob2) })
 options(stringsAsFactors = FALSE)
@@ -31,6 +33,9 @@ put <- function(df, name) write.table(df, file.path(here, name), sep = "\t", quo
 ctrl <- lmerControl(optimizer = "bobyqa", optCtrl = list(rhobeg = 0.2, rhoend = 1e-12, maxfun = 1e5),
                     check.conv.singular = "ignore", check.conv.grad = "ignore", calc.derivs = FALSE)
 maxitRob <- 1000; tolWeights <- 1e-8
+# The noise floor (QuantProject ROBUSTSTAB, ruled 2026-12-02): at the cap, a fit whose weights changed by at most
+# tolFloor in each of its last floorRounds rounds has settled on its last round, unless a weight is below degenerateWeight.
+tolFloor <- 1e-5; floorRounds <- 100; degenerateWeight <- 1e-6
 tolRob <- 1e-6  # msqrob2's own tol, passed to .robust_fitting for the one-round check (one round: it is never reached)
 
 # The loop as make_robust_lmm_fixtures.R runs it: each round refits FROM SCRATCH with the weights in the call
@@ -39,17 +44,28 @@ tolRob <- 1e-6  # msqrob2's own tol, passed to .robust_fitting for the one-round
 robustFit <- function(f, d) {
   model <- lmerTest::lmer(f, data = d, REML = TRUE, control = ctrl)
   previous <- rep(1, nrow(d))
-  it <- 0; converged <- FALSE; first <- NULL
+  it <- 0; converged <- FALSE; first <- NULL; quiet <- 0; atFloor <- FALSE; changes <- numeric(0)
   while (it < maxitRob) {
     it <- it + 1
     res <- resid(model)
     d$w <- MASS::psi.huber(res / mad(res, 0))
     change <- max(abs(d$w - previous)); previous <- d$w
+    changes[it] <- change
     if (it == 1) first <- d$w
     model <- lmerTest::lmer(f, data = d, weights = w, REML = TRUE, control = ctrl)
     # The first round's weights are compared with no weights at all; from the second on, with the round before.
     if (it > 1 && change <= tolWeights) { converged <- TRUE; break }
+    quiet <- if (it > 1 && change <= tolFloor) quiet + 1 else 0
   }
+  # At the cap, a fit at its noise floor has settled on its last round's weights and fit, unless degenerate.
+  if (!converged && it == maxitRob && quiet >= floorRounds) {
+    atFloor <- TRUE
+    converged <- min(d$w) >= degenerateWeight
+  }
+  if (it == maxitRob)
+    cat(sprintf("at the cap: largest weight change in the last %d rounds %.3g (%d quiet rounds); %s\n", floorRounds,
+                max(tail(changes, floorRounds)), quiet,
+                if (converged) "settled at its noise floor" else if (atFloor) "degenerate at its noise floor: one round" else "one round"))
   if (!converged) {
     d$w <- first
     model <- lmerTest::lmer(f, data = d, weights = w, REML = TRUE, control = ctrl)
@@ -209,6 +225,6 @@ writeLines(c(
   sprintf("seed %d", seed),
   "script make_settest_model_fixtures.R",
   "lmer REML on an explicit fixed matrix (member:(intercept, old[, treatment b]) + peptides within member), (1|sample) + (1|sample:member), bobyqa rhoend 1e-12; beta-bar and its Satterthwaite df via lmerTest::contest",
-  "robust (*_robust_*) = msqrob2 1.20.0's weights (psi.huber k = 1.345 on resid / mad(res, 0)) with QuantProject ROBUSTSTAB's rule (ruled 2026-11-30): stop when no weight changes by more than 1e-8 between rounds, cap 1,000, each round refitted from scratch with weights in the call, as make_robust_lmm_fixtures.R; then lmerTest::contest on the final weighted fit",
+  "robust (*_robust_*) = msqrob2 1.20.0's weights (psi.huber k = 1.345 on resid / mad(res, 0)) with QuantProject ROBUSTSTAB's rule (ruled 2026-11-30): stop when no weight changes by more than 1e-8 between rounds, cap 1,000 (at the cap, settled at its noise floor when no weight changed by more than 1e-5 in each of its last 100 rounds and none is below 1e-6, ruled 2026-12-02), each round refitted from scratch with weights in the call, as make_robust_lmm_fixtures.R; then lmerTest::contest on the final weighted fit",
   "not settled within the cap (settest_model_incomplete_*, hand-made values, no random numbers) = one round, as msqrob2's default maxitRob = 1 (GR-22 as amended 2026-11-03): weights from the unweighted fit's residuals, checked equal to msqrob2:::.robust_fitting(maxitRob = 1)'s, then a fresh weighted fit with those weights in the call"),
   file.path(here, "PROVENANCE_settest_model.txt"))
