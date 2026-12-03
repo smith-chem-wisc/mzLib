@@ -13,28 +13,28 @@ namespace TopDownSimulator.Model;
 /// <b>Why.</b> Real low-resolution Orbitrap spectra of intact proteins show merged charge states narrower than the
 /// averagine envelope combined with the instrument width. A sum of isotopologue Gaussians can never be narrower than the
 /// envelope, at any resolving power. Measured on the Pierce Intact Protein Standard Mix at R 17,500 (MassIVE
-/// MSV000084001, runs FD1–FD3, profile data): merged charge states are 0.38–0.64 times that width, depending on the
-/// protein (thioredoxin 0.53–0.64, Protein G 0.45–0.51, carbonic anhydrase II 0.38–0.41, Protein A/G 0.42–0.46).
+/// MSV000084001, runs FD1–FD3, profile data), from a merged peak's first rise above half height to its last fall below
+/// it (real merged peaks are lobed, so the tallest lobe alone reads narrower), merged charge states are 0.45–0.78 times
+/// that width, median per protein (thioredoxin 0.63–0.78, Protein G 0.69–0.76, carbonic anhydrase II 0.50–0.52,
+/// Protein A/G 0.45–0.55).
 /// </para>
 /// <para>
-/// <b>Calibration.</b> One <see cref="WidthScale"/> of 0.412 was fitted through the forward model on FD1. It was then
-/// checked per protein and run against a ±10% realism tolerance, with FD2 and FD3 held out:
-/// <list type="bullet">
-/// <item>carbonic anhydrase II passes in all three runs;</item>
-/// <item>Protein A/G passes in two of three (FD2 at −10.0%);</item>
-/// <item>Protein G passes only in FD3;</item>
-/// <item>thioredoxin passes in none.</item>
-/// </list>
-/// Real ratios vary by protein, and mass does not explain the spread, so a per-proteoform scale drawn from the
-/// observed range would be the next step. The mechanism (peak coalescence in the trap, transient processing) is not
+/// <b>Calibration.</b> <see cref="PierceFittedWidthScale"/> is the median ratio over every merged charge state of FD1:
+/// 0.475 (FD2 0.471, FD3 0.440; an Exploris 240 at R 15,000, PXD059108, 0.512–0.535). An earlier 0.412 was the same
+/// median over tallest-lobe widths, and is too narrow. Real ratios vary by protein, and mass does not explain the
+/// spread. Downstream, the spread matters more than the scale: a deconvolution engine run on simulated spectra at
+/// 0.475 gave the results it gave at 0.412, while at 0.83 a proteoform and its +16 Da oxidised form overlapped at
+/// R 7,500 and their average masses moved by more than 1 Da. A per-proteoform scale drawn from the observed range would
+/// be the next step. The mechanism (peak coalescence in the trap, transient processing) is not
 /// modelled; the width comes from data.
 /// </para>
 /// <para>
 /// <b>Where the peak sits.</b> The coalesced peak is centred on the apex of the isotopologue sum this model would
 /// otherwise render, not on the envelope's mean. Because protein isotope envelopes are right-skewed, that apex sits
 /// about 0.5 Da (× 1/z in m/z) below the mean at R 17,500, for 10–70 kDa. The real Pierce apexes sit further below
-/// still, a median of about 1.3 Da. That extra part is still being separated from calibration and truth-mass
-/// effects, so this option changes only the width, where the evidence is firm.
+/// still, a median of about 1.3 Da. That is neither calibration nor the truth masses (both checked): real merged peaks
+/// are lobed and their heavy tail is clipped, so the apex reads light while the whole peak's intensity-weighted mean
+/// reads about 0.6 Da light. This option changes only the width; the position stays at the model's apex.
 /// </para>
 /// <para>
 /// The peak keeps unit area, as the isotopologue sum has, so a charge state's total signal is unchanged.
@@ -49,8 +49,8 @@ public sealed record ChargeStateCoalescence(double WidthScale, double MergeSpaci
     /// <summary>13C − 12C, in daltons.</summary>
     public const double IsotopeSpacing = 1.00335483507;
 
-    /// <summary>The single width scale fitted on Pierce FD1 at R 17,500 (see remarks for where it holds).</summary>
-    public const double PierceFittedWidthScale = 0.412;
+    /// <summary>The single width scale fitted on Pierce FD1 at R 17,500 over whole merged peaks (see remarks for where it holds).</summary>
+    public const double PierceFittedWidthScale = 0.475;
 
     private const double FwhmPerSigma = 2.354820045030949;
 
