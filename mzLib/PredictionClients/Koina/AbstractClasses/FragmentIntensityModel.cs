@@ -758,9 +758,8 @@ namespace PredictionClients.Koina.AbstractClasses
             {
                 var prediction = predictions[predictionIndex];
 
-                var peptide = TryBuildPeptide(
-                    FragmentIonMappingMode == FragmentIonMappingMode.MapToValidatedFullSequence ? prediction.ValidatedFullSequence : prediction.FullSequence,
-                    prediction.SequenceParser, out var buildWarning);
+                var source = FragmentIonMappingMode == FragmentIonMappingMode.MapToValidatedFullSequence ? prediction.ValidatedFullSequence : prediction.FullSequence;
+                var peptide = TryBuildPeptide(source, prediction.SequenceParser, out var buildWarning);
                 if (peptide == null)
                 {
                     messages.Add(buildWarning!.Message);
@@ -828,12 +827,14 @@ namespace PredictionClients.Koina.AbstractClasses
 
                 var spectrum = new LibrarySpectrum
                 (
-                    // Label the spectrum with the sequence the masses were actually built from
-                    // (peptide), so the library identity stays consistent with its peaks. Under
+                    // Label the spectrum with the sequence the masses were actually built from,
+                    // so the library identity stays consistent with its peaks. Under
                     // MapToValidatedFullSequence this is the cleaned sequence, which can differ
                     // chemically from the requested prediction.FullSequence when mod handling
-                    // rewrote an incompatible modification.
-                    sequence: peptide.FullSequence,
+                    // rewrote an incompatible modification. An mzLib sequence keeps the modification
+                    // types it was written with, which the catalog entries attached to peptide may not share.
+                    sequence: string.Equals((prediction.SequenceParser ?? SequenceConverter.Parser).FormatName,
+                        MzLibSequenceFormatSchema.Instance.FormatName, StringComparison.OrdinalIgnoreCase) ? source : peptide.FullSequence,
                     precursorMz: peptide.ToMz(prediction.PrecursorCharge),
                     chargeState: prediction.PrecursorCharge,
                     peaks: fragmentIons,

@@ -56,9 +56,9 @@ namespace Test.KoinaTests
 
         [TestCase(CarbamidomethylPeptide, false, CarbamidomethylPeptide, FragmentIonMappingMode.MapToValidatedFullSequence)]
         [TestCase(CarbamidomethylPeptide, false, CarbamidomethylPeptide, FragmentIonMappingMode.MapToInputFullSequence)]
-        [TestCase("PEPTIDEC[UNIMOD:4]K", true, null, FragmentIonMappingMode.MapToValidatedFullSequence)]
-        [TestCase("PEPTIDEC[UNIMOD:4]K", true, null, FragmentIonMappingMode.MapToInputFullSequence)]
-        public void FragmentIntensity_ModifiedPeptide_BuildsALibrarySpectrum(string sequence, bool proForma, string? expectedLabel, FragmentIonMappingMode mappingMode)
+        [TestCase("PEPTIDEC[UNIMOD:4]K", true, "PEPTIDEC[Unimod:Carbamidomethyl on C]K", FragmentIonMappingMode.MapToValidatedFullSequence)]
+        [TestCase("PEPTIDEC[UNIMOD:4]K", true, "PEPTIDEC[Unimod:Carbamidomethyl on C]K", FragmentIonMappingMode.MapToInputFullSequence)]
+        public void FragmentIntensity_ModifiedPeptide_BuildsALibrarySpectrum(string sequence, bool proForma, string expectedLabel, FragmentIonMappingMode mappingMode)
         {
             var model = new CannedHcdModel(mappingMode);
             var input = new FragmentIntensityPredictionInput(sequence, 2, 30, null, null) { SequenceParser = proForma ? ProFormaSequenceParser.Instance : null };
@@ -70,8 +70,7 @@ namespace Test.KoinaTests
             Assert.That(predictions[0].ValidatedFullSequence, Is.EqualTo(sequence));
             Assert.That(predictions[0].SequenceParser, Is.SameAs(input.SequenceParser));
             Assert.That(spectra.Count, Is.EqualTo(1));
-            if (expectedLabel != null)
-                Assert.That(spectra[0].Sequence, Is.EqualTo(expectedLabel), "an mzLib name keeps its label");
+            Assert.That(spectra[0].Sequence, Is.EqualTo(expectedLabel), "an mzLib name keeps its label; any other format gets an mzLib one");
             Assert.That(spectra[0].PrecursorMz, Is.EqualTo(new PeptideWithSetModifications(CarbamidomethylPeptide).MonoisotopicMass.ToMz(2)).Within(1e-4));
             Assert.That(spectra[0].PrecursorMz - new PeptideWithSetModifications("PEPTIDECK").MonoisotopicMass.ToMz(2), Is.EqualTo(57.02146 / 2).Within(1e-3));
             Assert.That(FragmentMz(spectra[0], ProductType.y, 3) - UnmodifiedFragmentMz("PEPTIDECK", ProductType.y, 3), Is.EqualTo(57.02146).Within(1e-3));
@@ -133,6 +132,8 @@ namespace Test.KoinaTests
             Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { true }), predictions[0].Warning?.Message);
             Assert.That(spectra.Count, Is.EqualTo(1));
             Assert.That(spectra[0].PrecursorMz, Is.EqualTo(peptide.MonoisotopicMass.ToMz(2)).Within(1e-4));
+            if (parser == null)
+                Assert.That(spectra[0].Sequence, Is.EqualTo(sequence), "the label names the modification the masses include");
         }
 
         [TestCase("GLSADEFK", "Unimod", "Ala->Val on A")]
@@ -170,6 +171,38 @@ namespace Test.KoinaTests
             Assert.That(predictions[0].Warning?.Message, Does.Contain(custom.FullSequence));
             Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
             Assert.That(spectra.Select(s => s.Sequence), Is.EqualTo(new[] { "PEPTIDECK" }));
+        }
+
+        [Test]
+        public void FragmentIntensity_CatalogNameUnderAnotherType_KeepsItsNameOnTheLibrarySpectrum(
+            [Values(FragmentIonMappingMode.MapToValidatedFullSequence, FragmentIonMappingMode.MapToInputFullSequence)] FragmentIonMappingMode mappingMode,
+            [Values] bool callersParser)
+        {
+            const string sequence = "GLSS[O-linked glycosylation:Hex on S]DEFK";
+            var model = new CannedMs2PipModel(mappingMode);
+            var input = new FragmentIntensityPredictionInput(sequence, 2, 30, null, null) { SequenceParser = callersParser ? new CountingParser() : null };
+
+            var predictions = model.Predict(new List<FragmentIntensityPredictionInput> { input });
+            var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 1.0 }, out _);
+
+            Assert.That(SentSequences(model.Requests), Is.EqualTo(new[] { "GLSS[UNIMOD:41]DEFK" }));
+            Assert.That(predictions[0].ValidatedFullSequence, Is.EqualTo(sequence));
+            Assert.That(spectra.Select(s => s.Sequence), Is.EqualTo(new[] { sequence }));
+            Assert.That(spectra[0].PrecursorMz - new PeptideWithSetModifications("GLSSDEFK").MonoisotopicMass.ToMz(2), Is.EqualTo(162.05282 / 2).Within(1e-3));
+        }
+
+        [Test]
+        public void FragmentIntensity_SubstitutionNamedLikeAnRnaModification_FailsAlone()
+        {
+            const string sequence = "GLSA[2+ nucleotide substitution:A->I on A]DEFK";
+            var model = new CannedMs2PipModel(FragmentIonMappingMode.MapToInputFullSequence, SequenceConversionHandlingMode.RemoveIncompatibleElements);
+
+            var predictions = model.Predict(new List<FragmentIntensityPredictionInput> { new(sequence, 2, 30, null, null), new("PEPTIDEK", 2, 30, null, null) });
+            var spectra = model.GenerateLibrarySpectraFromPredictions(new double?[] { 1.0, 2.0 }, out _);
+
+            Assert.That(predictions[0].Warning?.Message, Does.Contain("Could not build the peptide").And.Contain(sequence));
+            Assert.That(model.ValidInputsMask, Is.EqualTo(new[] { false, true }));
+            Assert.That(spectra.Select(s => s.Sequence), Is.EqualTo(new[] { "PEPTIDEK" }));
         }
 
         [TestCase("PEPS[Common Biological:Phosphorylation on S]IDEC[Common Fixed:Carbamidomethyl on C]K", false, "PEPSIDEC[Common Fixed:Carbamidomethyl on C]K")]
