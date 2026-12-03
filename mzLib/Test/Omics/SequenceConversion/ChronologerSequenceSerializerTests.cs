@@ -153,4 +153,33 @@ public class ChronologerSequenceSerializerTests
             .AddResidueModification(1, "UnsupportedRetention", mass: 123.45)
             .Build();
     }
+
+    /// <summary>
+    /// An N-terminal ammonia loss (-17.03 Da) on a carbamidomethylated cysteine is the cyclized CAM-Cys
+    /// (pyro-carbamidomethyl) that Chronologer has its own token for, '(', as MetaMorpheus writes it:
+    /// [Common Artifact:Ammonia loss on C]C[Common Fixed:Carbamidomethyl on C]... It is not pyro-glutamate, ')',
+    /// which forms only from an N-terminal Q or E.
+    /// </summary>
+    [Test]
+    public void Serialize_NTerminalAmmoniaLossOnCysteine_IsTheCyclizedCamCysToken()
+    {
+        var canonical = new CanonicalSequenceBuilder("CPEPTIDEK")
+            .AddNTerminalModification("Common Artifact:Ammonia loss on C", mass: -17.026549)
+            .AddResidueModification(0, "Common Fixed:Carbamidomethyl on C", unimodId: 4)
+            .Build();
+
+        Assert.That(_serializer.Serialize(canonical), Is.EqualTo("(cPEPTIDEK_"));
+    }
+
+    /// <summary>The same mass on an N-terminal glutamine stays pyro-glutamate, and so does water loss on glutamate.</summary>
+    [TestCase("QPEPTIDEK", "Common Artifact:Ammonia loss on Q", -17.026549, ")QPEPTIDEK_")]
+    [TestCase("EPEPTIDEK", "Common Artifact:Water Loss on E", -18.010565, ")EPEPTIDEK_")]
+    public void Serialize_NTerminalPyroGlutamate_KeepsItsToken(string baseSequence, string name, double mass, string expected)
+    {
+        var canonical = new CanonicalSequenceBuilder(baseSequence)
+            .AddNTerminalModification(name, mass: mass)
+            .Build();
+
+        Assert.That(_serializer.Serialize(canonical), Is.EqualTo(expected));
+    }
 }
