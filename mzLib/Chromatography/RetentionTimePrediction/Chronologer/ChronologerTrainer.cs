@@ -1,3 +1,4 @@
+using Omics.SequenceConversion;
 using TorchSharp;
 using static TorchSharp.torch;
 
@@ -40,15 +41,159 @@ public static class ChronologerTrainer
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="ArgumentException">No example can be encoded.</exception>
     public static ChronologerTrainingResult FineTune(IReadOnlyList<ChronologerTrainingExample> examples, string outputWeightsPath,
-        ChronologerTrainingOptions? options = null, string? startWeightsPath = null) =>
-        throw new NotImplementedException();
+        ChronologerTrainingOptions? options = null, string? startWeightsPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(examples);
+        ArgumentNullException.ThrowIfNull(outputWeightsPath);
+        options ??= new ChronologerTrainingOptions();
+        ValidateOptions(options);
+
+        // The predictor's own path from a peptide to tokens, so training sees exactly what prediction will
+        using var encoder = new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath);
+        var encoded = new List<(long[] Tokens, double Target)>(examples.Count);
+        int refused = 0;
+        foreach (var example in examples)
+        {
+            var tokens = encoder.Encode(example.Peptide, out _);
+            if (tokens is null || !double.IsFinite(example.TargetPercentAcetonitrile)) { refused++; continue; }
+            encoded.Add((tokens, example.TargetPercentAcetonitrile));
+        }
+        if (encoded.Count == 0)
+            throw new ArgumentException("No example could be encoded for Chronologer.", nameof(examples));
+        return FineTune(encoded, refused, outputWeightsPath, options, startWeightsPath);
+    }
 
     /// <summary>Fine-tunes on examples already encoded as token ids (see <see cref="ChronologerRetentionTimePredictor.Encode(string)"/>).</summary>
     internal static ChronologerTrainingResult FineTune(IReadOnlyList<(long[] Tokens, double Target)> encoded, int refused,
-        string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath) =>
-        throw new NotImplementedException();
+        string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath)
+    {
+        ArgumentNullException.ThrowIfNull(encoded);
+        ArgumentNullException.ThrowIfNull(outputWeightsPath);
+        ValidateOptions(options);
+        if (encoded.Count == 0)
+            throw new ArgumentException("No example to train on.", nameof(encoded));
+
+        torch.set_num_threads(options.Threads);
+        torch.manual_seed(options.Seed);
+        var random = new Random(options.Seed);
+        int n = encoded.Count, length = ChronologerSequenceFormatSchema.EncodedLength;
+
+        using var model = startWeightsPath is null ? new Chronologer(evalMode: false) : new Chronologer(startWeightsPath, evalMode: false);
+        model.train();
+        var frozen = options.FrozenParameterPrefixes ?? [];
+        var trainable = new List<TorchSharp.Modules.Parameter>();
+        foreach (var (name, parameter) in model.named_parameters())
+        {
+            if (frozen.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)))
+                parameter.requires_grad = false;
+            else
+                trainable.Add(parameter);
+        }
+        if (trainable.Count == 0)
+            throw new ArgumentException("Every parameter is frozen; nothing would train.", nameof(options));
+        var optimizer = torch.optim.Adam(trainable, options.LearningRate);
+
+        var tokens = encoded.Select(e => e.Tokens).ToArray();
+        var targets = encoded.Select(e => e.Target).ToArray();
+        var epochError = new List<double>(options.Epochs);
+        for (int epoch = 0; epoch < options.Epochs; epoch++)
+        {
+            // Leave out examples whose current error is beyond the outlier quantile: likely wrong identifications
+            var kept = Enumerable.Range(0, n).ToArray();
+            if (options.OutlierQuantile < 1)
+            {
+                model.eval();
+                var current = PredictWith(model, tokens);
+                model.train();
+                var error = current.Select((p, i) => Math.Abs(p - targets[i])).ToArray();
+                var sorted = error.Order().ToArray();
+                double cutoff = sorted[Math.Clamp((int)Math.Ceiling(options.OutlierQuantile * n) - 1, 0, n - 1)];
+                kept = kept.Where(i => error[i] <= cutoff).ToArray();
+            }
+            for (int i = kept.Length - 1; i > 0; i--) // Fisher-Yates, seeded
+            {
+                int j = random.Next(i + 1);
+                (kept[i], kept[j]) = (kept[j], kept[i]);
+            }
+
+            double sumAbsolute = 0;
+            int counted = 0;
+            for (int offset = 0; offset < kept.Length; offset += options.BatchSize)
+            {
+                int m = Math.Min(options.BatchSize, kept.Length - offset);
+                if (m < 2)
+                    continue; // batch normalisation cannot train on one example
+                using var scope = NewDisposeScope();
+                var flat = new long[(long)m * length];
+                var target = new float[m];
+                for (int k = 0; k < m; k++)
+                {
+                    int i = kept[offset + k];
+                    Array.Copy(tokens[i], 0, flat, (long)k * length, length);
+                    target[k] = (float)targets[i];
+                }
+                using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length);
+                using var expected = tensor(target);
+                using var output = model.call(input).reshape(m);
+                using var loss = torch.nn.functional.l1_loss(output, expected);
+                optimizer.zero_grad();
+                loss.backward();
+                optimizer.step();
+                sumAbsolute += loss.item<float>() * m;
+                counted += m;
+            }
+            epochError.Add(counted == 0 ? double.NaN : sumAbsolute / counted);
+        }
+
+        model.eval();
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(outputWeightsPath));
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        model.save(outputWeightsPath);
+        return new ChronologerTrainingResult(n, refused, epochError, outputWeightsPath);
+    }
 
     /// <summary>Batched predictions for encoded peptides from the published weights or a given file.</summary>
-    internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath) =>
-        throw new NotImplementedException();
+    internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        using var model = weightsPath is null ? new Chronologer() : new Chronologer(weightsPath);
+        return PredictWith(model, tokens);
+    }
+
+    /// <summary>The model's predictions without gradients, in chunks, each in its own dispose scope (as the predictor does).</summary>
+    private static double[] PredictWith(Chronologer model, IReadOnlyList<long[]> tokens)
+    {
+        const int chunk = 2048;
+        int length = ChronologerSequenceFormatSchema.EncodedLength;
+        var result = new double[tokens.Count];
+        using var noGrad = torch.no_grad();
+        for (int offset = 0; offset < tokens.Count; offset += chunk)
+        {
+            using var scope = NewDisposeScope();
+            int m = Math.Min(chunk, tokens.Count - offset);
+            var flat = new long[(long)m * length];
+            for (int k = 0; k < m; k++)
+                Array.Copy(tokens[offset + k], 0, flat, (long)k * length, length);
+            using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length);
+            using var output = model.call(input);
+            Array.Copy(output.reshape(m).to(ScalarType.Float64).cpu().data<double>().ToArray(), 0, result, offset, m);
+        }
+        return result;
+    }
+
+    private static void ValidateOptions(ChronologerTrainingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Epochs < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.Epochs, "Epochs must be at least 1.");
+        if (options.BatchSize < 2)
+            throw new ArgumentOutOfRangeException(nameof(options), options.BatchSize, "BatchSize must be at least 2 (batch normalisation).");
+        if (!(options.LearningRate > 0) || !double.IsFinite(options.LearningRate))
+            throw new ArgumentOutOfRangeException(nameof(options), options.LearningRate, "LearningRate must be positive and finite.");
+        if (!(options.OutlierQuantile > 0 && options.OutlierQuantile <= 1))
+            throw new ArgumentOutOfRangeException(nameof(options), options.OutlierQuantile, "OutlierQuantile must be in (0, 1].");
+        if (options.Threads < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.Threads, "Threads must be at least 1.");
+    }
 }
