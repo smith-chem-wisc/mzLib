@@ -17,6 +17,10 @@ public sealed record ChronologerTrainingExample(IRetentionPredictable Peptide, d
 /// </param>
 /// <param name="FrozenParameterPrefixes">Parameters whose names start with one of these are not trained (for example "seq_embed").</param>
 /// <param name="Threads">libtorch's intra-op threads.</param>
+/// <param name="Device">
+/// Where to train: "cpu", or "cuda" (or "cuda:N") on a GPU. CUDA needs the application to reference a CUDA build of
+/// libtorch in place of the CPU build mzLib ships. The saved weights load on any device.
+/// </param>
 public sealed record ChronologerTrainingOptions(
     int Epochs = 10,
     int BatchSize = 256,
@@ -24,7 +28,8 @@ public sealed record ChronologerTrainingOptions(
     int Seed = 20261203,
     double OutlierQuantile = 0.99,
     IReadOnlyList<string>? FrozenParameterPrefixes = null,
-    int Threads = 8);
+    int Threads = 8,
+    string Device = "cpu");
 
 /// <summary>What training did: examples used and refused, each epoch's mean absolute error, and where the weights went.</summary>
 public sealed record ChronologerTrainingResult(int Examples, int Refused, IReadOnlyList<double> EpochMeanAbsoluteError, string WeightsPath);

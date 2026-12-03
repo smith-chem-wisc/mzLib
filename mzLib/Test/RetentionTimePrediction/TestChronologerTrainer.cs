@@ -231,4 +231,26 @@ public class TestChronologerTrainer
         double shift = Enumerable.Range(0, peptides.Count).Average(i => predicted[2 * i + 1] - predicted[2 * i]);
         Assert.That(shift, Is.EqualTo(6).Within(1.5));
     }
+
+    /// <summary>
+    /// The device is checked before anything trains: a name that is not a device, or CUDA where libtorch has none (mzLib
+    /// ships the CPU build), is refused and nothing is written.
+    /// </summary>
+    [Test]
+    public void AnUnknownOrUnavailableDeviceIsRefused()
+    {
+        var examples = new List<ChronologerTrainingExample>
+        {
+            new(new SequenceOnly("PEPTIDEK", "PEPTIDEK"), 10),
+            new(new SequenceOnly("PEPTIDER", "PEPTIDER"), 12),
+        };
+        string weights = Path.Combine(_dir, "device.dat");
+
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTune(examples, weights, new ChronologerTrainingOptions(Device: "abacus")));
+        Assume.That(TorchSharp.torch.cuda.is_available(), Is.False, "the refusal needs a libtorch without CUDA, as mzLib ships");
+        var refused = Assert.Throws<InvalidOperationException>(() =>
+            ChronologerTrainer.FineTune(examples, weights, new ChronologerTrainingOptions(Device: "cuda")));
+        Assert.That(refused!.Message, Does.Contain("CUDA"));
+        Assert.That(File.Exists(weights), Is.False, "nothing was trained or written");
+    }
 }
