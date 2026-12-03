@@ -84,6 +84,7 @@ public static class ChronologerTrainer
         ArgumentNullException.ThrowIfNull(encoded);
         ArgumentNullException.ThrowIfNull(outputWeightsPath);
         ValidateOptions(options);
+        var device = DeviceOf(options.Device);
         if (encoded.Count == 0)
             throw new ArgumentException("No example to train on.", nameof(encoded));
 
@@ -93,6 +94,7 @@ public static class ChronologerTrainer
         int n = encoded.Count, length = ChronologerSequenceFormatSchema.EncodedLength;
 
         using var model = startWeightsPath is null ? new Chronologer(evalMode: false) : new Chronologer(startWeightsPath, evalMode: false);
+        model.to(device); // before the parameters are collected: moving replaces them
         model.train();
         var frozen = options.FrozenParameterPrefixes ?? [];
         var trainable = new List<TorchSharp.Modules.Parameter>();
@@ -146,8 +148,8 @@ public static class ChronologerTrainer
                     Array.Copy(tokens[i], 0, flat, (long)k * length, length);
                     target[k] = (float)targets[i];
                 }
-                using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length);
-                using var expected = tensor(target);
+                using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length).to(device);
+                using var expected = tensor(target).to(device);
                 using var output = model.call(input).reshape(m);
                 using var loss = torch.nn.functional.l1_loss(output, expected);
                 optimizer.zero_grad();
@@ -160,6 +162,7 @@ public static class ChronologerTrainer
         }
 
         model.eval();
+        model.to(CPU); // the weights load on any device
         string? directory = Path.GetDirectoryName(Path.GetFullPath(outputWeightsPath));
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
@@ -175,11 +178,15 @@ public static class ChronologerTrainer
         return PredictWith(model, tokens);
     }
 
-    /// <summary>The model's predictions without gradients, in chunks, each in its own dispose scope (as the predictor does).</summary>
+    /// <summary>
+    /// The model's predictions without gradients, on the model's device, in chunks, each in its own dispose scope (as the
+    /// predictor does).
+    /// </summary>
     private static double[] PredictWith(Chronologer model, IReadOnlyList<long[]> tokens)
     {
         const int chunk = 2048;
         int length = ChronologerSequenceFormatSchema.EncodedLength;
+        var device = model.parameters().First().device;
         var result = new double[tokens.Count];
         using var noGrad = torch.no_grad();
         for (int offset = 0; offset < tokens.Count; offset += chunk)
@@ -189,11 +196,30 @@ public static class ChronologerTrainer
             var flat = new long[(long)m * length];
             for (int k = 0; k < m; k++)
                 Array.Copy(tokens[offset + k], 0, flat, (long)k * length, length);
-            using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length);
+            using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length).to(device);
             using var output = model.call(input);
             Array.Copy(output.reshape(m).to(ScalarType.Float64).cpu().data<double>().ToArray(), 0, result, offset, m);
         }
         return result;
+    }
+
+    /// <summary>The device the options name: refused when it is not one, or when it is CUDA and this libtorch has none.</summary>
+    /// <exception cref="ArgumentException">Not "cpu", "cuda" or "cuda:N".</exception>
+    /// <exception cref="InvalidOperationException">CUDA was named, and libtorch has no CUDA.</exception>
+    private static Device DeviceOf(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name, nameof(ChronologerTrainingOptions.Device));
+        string device = name.Trim().ToLowerInvariant();
+        if (device == "cpu")
+            return CPU;
+        if (device == "cuda" || device.StartsWith("cuda:", StringComparison.Ordinal) && int.TryParse(device[5..], out int index) && index >= 0)
+        {
+            if (!torch.cuda.is_available())
+                throw new InvalidOperationException($"Device '{name}' needs CUDA, and this libtorch has none. mzLib ships the CPU build; "
+                    + "an application that trains on a GPU references a CUDA build of libtorch (such as libtorch-cuda-12.1-win-x64) in its place.");
+            return new Device(device);
+        }
+        throw new ArgumentException($"'{name}' is not a training device: use \"cpu\", \"cuda\" or \"cuda:N\".", "options");
     }
 
     private static void ValidateOptions(ChronologerTrainingOptions options)
