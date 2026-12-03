@@ -198,4 +198,37 @@ public class TestChronologerTrainer
         Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTune(
             [new ChronologerTrainingExample(new SequenceOnly("PEPXIDEK", "PEPXIDEK"), 10)], weights));
     }
+
+    /// <summary>
+    /// Through the public API: a modification the published alphabet lacks (deamidation on N) is trained in a user slot,
+    /// the slot map is saved beside the weights, and a predictor built from both predicts the learned shift.
+    /// </summary>
+    [Test]
+    public void APublicFineTuneTrainsASlottedModificationAndSavesItsSlots()
+    {
+        var peptides = Peptides(300, 7).Where(p => p.BaseSequence.Contains('N')).Take(150).ToList();
+        var published = Published(peptides);
+        var slots = new ChronologerUserSlots([(0.98, 'N', '0')]);
+        var examples = new List<ChronologerTrainingExample>();
+        for (int i = 0; i < peptides.Count; i++)
+        {
+            string b = peptides[i].BaseSequence;
+            int n = b.IndexOf('N');
+            string deamidated = b[..(n + 1)] + "[Common Artifact:Deamidation on N]" + b[(n + 1)..];
+            examples.Add(new ChronologerTrainingExample(peptides[i], published[i]));
+            examples.Add(new ChronologerTrainingExample(new SequenceOnly(deamidated, b), published[i] + 6));
+        }
+        string weights = Path.Combine(_dir, "deamidation.dat");
+
+        var result = ChronologerTrainer.FineTune(examples, weights,
+            new ChronologerTrainingOptions(Epochs: 25, BatchSize: 32, LearningRate: 1e-3, OutlierQuantile: 1, Threads: 1), userSlots: slots);
+
+        Assert.That(result.Refused, Is.EqualTo(0), "every deamidated peptide was encoded through its slot");
+        string slotFile = ChronologerTrainer.SlotsPathFor(weights);
+        Assert.That(ChronologerUserSlots.ParseTsv(File.ReadAllText(slotFile)).Entries, Is.EqualTo(slots.Entries));
+        using var tuned = new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, weights, slots);
+        var predicted = tuned.PredictRetentionTimeEquivalents(examples.Select(e => e.Peptide), 4).Select(r => r.PredictedValue!.Value).ToArray();
+        double shift = Enumerable.Range(0, peptides.Count).Average(i => predicted[2 * i + 1] - predicted[2 * i]);
+        Assert.That(shift, Is.EqualTo(6).Within(1.5));
+    }
 }

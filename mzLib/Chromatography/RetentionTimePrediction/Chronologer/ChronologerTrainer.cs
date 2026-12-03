@@ -40,8 +40,11 @@ public static class ChronologerTrainer
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="ArgumentException">No example can be encoded.</exception>
+    /// <summary>Where <see cref="FineTune(IReadOnlyList{ChronologerTrainingExample}, string, ChronologerTrainingOptions?, string?, ChronologerUserSlots?)"/> saves the slot map of these weights.</summary>
+    public static string SlotsPathFor(string weightsPath) => throw new NotImplementedException();
+
     public static ChronologerTrainingResult FineTune(IReadOnlyList<ChronologerTrainingExample> examples, string outputWeightsPath,
-        ChronologerTrainingOptions? options = null, string? startWeightsPath = null)
+        ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null)
     {
         ArgumentNullException.ThrowIfNull(examples);
         ArgumentNullException.ThrowIfNull(outputWeightsPath);
