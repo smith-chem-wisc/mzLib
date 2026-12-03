@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using MzLibUtil;
 using TopDownSimulator.Model;
 
 namespace TopDownSimulator.Simulation;
@@ -20,9 +21,10 @@ public sealed class GridRasterizer
         double[] scanTimes,
         int pointsPerSigma = 3,
         double mzPaddingInSigmas = 6.0,
-        ChargeStateCoalescence? coalescence = null)
+        ChargeStateCoalescence? coalescence = null,
+        MzRange? mzWindow = null)
     {
-        var mzGrid = BuildMzGrid(proteoforms, minCharge, maxCharge, widthModel, pointsPerSigma, mzPaddingInSigmas);
+        var mzGrid = BuildMzGrid(proteoforms, minCharge, maxCharge, widthModel, pointsPerSigma, mzPaddingInSigmas, mzWindow);
         var model = new ForwardModel(proteoforms, minCharge, maxCharge, widthModel, coalescence);
         return new RasterizedScanGrid((double[])scanTimes.Clone(), mzGrid, model.Rasterize(scanTimes, mzGrid));
     }
@@ -121,13 +123,17 @@ public sealed class GridRasterizer
     /// A profile m/z grid whose spacing tracks the local σ_m, so every peak is sampled
     /// <paramref name="pointsPerSigma"/> times regardless of where in the range it lands.
     /// </summary>
+    /// <param name="mzWindow">Optional scan window: the grid is cut to it, as an instrument records only its scan range.
+    /// Without it the grid spans every isotopologue of every charge state, which for a large protein at low charge can
+    /// reach tens of thousands of m/z.</param>
     public double[] BuildMzGrid(
         IReadOnlyList<ProteoformModel> proteoforms,
         int minCharge,
         int maxCharge,
         IPeakWidthModel widthModel,
         int pointsPerSigma = 3,
-        double mzPaddingInSigmas = 6.0)
+        double mzPaddingInSigmas = 6.0,
+        MzRange? mzWindow = null)
     {
         if (proteoforms.Count == 0)
             throw new ArgumentException("At least one proteoform is required.", nameof(proteoforms));
@@ -157,6 +163,13 @@ public sealed class GridRasterizer
 
         double start = minMz - mzPaddingInSigmas * widthModel.SigmaAt(minMz);
         double end = maxMz + mzPaddingInSigmas * widthModel.SigmaAt(maxMz);
+        if (mzWindow != null)
+        {
+            start = Math.Max(start, mzWindow.Minimum);
+            end = Math.Min(end, mzWindow.Maximum);
+            if (!(end > start))
+                throw new InvalidOperationException($"No isotopologue of the supplied proteoforms falls in the m/z window {mzWindow}.");
+        }
 
         var mzGrid = new List<double>();
         for (double mz = start; mz <= end; )

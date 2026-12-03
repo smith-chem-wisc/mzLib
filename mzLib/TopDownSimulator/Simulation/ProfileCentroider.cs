@@ -1,8 +1,10 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Chemistry;
+using MzLibUtil;
 using TopDownSimulator.Model;
 
 namespace TopDownSimulator.Simulation;
@@ -53,18 +55,23 @@ public sealed class ProfileCentroider
     private readonly ProteoformModel[] _proteoforms;
     private readonly Envelope[] _envelopes;
     private readonly IPeakWidthModel _widthModel;
+    private readonly MzRange? _mzWindow;
 
     /// <param name="coalescence">Render merged charge states as one narrower peak (<see cref="ChargeStateCoalescence"/>);
     /// null keeps every isotopologue as its own component.</param>
+    /// <param name="mzWindow">Optional scan window, as an instrument records only its scan range: centroids outside it
+    /// are not reported, and components further than <see cref="InteractionWindowInSigmas"/> σ outside it, which cannot
+    /// move a maximum inside, are not rendered. A window that holds no component is an error.</param>
     public ProfileCentroider(
         IReadOnlyList<ProteoformModel> proteoforms, int minCharge, int maxCharge, IPeakWidthModel widthModel,
-        ChargeStateCoalescence? coalescence = null)
+        ChargeStateCoalescence? coalescence = null, MzRange? mzWindow = null)
     {
         if (proteoforms is null) throw new ArgumentNullException(nameof(proteoforms));
         if (minCharge < 1 || maxCharge < minCharge)
             throw new ArgumentException("Charge range must satisfy 1 ≤ minCharge ≤ maxCharge.");
         _widthModel = widthModel ?? throw new ArgumentNullException(nameof(widthModel));
         _proteoforms = new ProteoformModel[proteoforms.Count];
+        _mzWindow = mzWindow;
 
         var envelopes = new List<Envelope>();
         for (int p = 0; p < proteoforms.Count; p++)
@@ -82,7 +89,7 @@ public sealed class ProfileCentroider
                 if (coalescence != null && coalescence.Applies(kernel, z, widthModel))
                 {
                     // One unit-area Gaussian for the whole merged charge state.
-                    var (mu, sigma) = coalescence.Peak(kernel, z, widthModel);
+                    var (mu, sigma) = coalescence.Peak(kernel, z, widthModel, model.CoalescenceWidthFactor);
                     envelopes.Add(new Envelope(p, fz, new[] { mu }, new[] { 1 / (sigma * Math.Sqrt(2 * Math.PI)) },
                         new[] { 1.0 / (2 * sigma * sigma) }, new[] { sigma }));
                     continue;
@@ -111,7 +118,30 @@ public sealed class ProfileCentroider
             }
         }
 
+        if (mzWindow != null)
+        {
+            envelopes = envelopes.Select(e => InWindow(e, mzWindow)).Where(e => e != null).Select(e => e!).ToList();
+            if (envelopes.Count == 0)
+                throw new InvalidOperationException($"No isotopologue of the supplied proteoforms falls in the m/z window {mzWindow}.");
+        }
         _envelopes = envelopes.ToArray();
+    }
+
+    /// <summary>The envelope's components that can shape the profile inside the window, or null when none can.</summary>
+    private static Envelope? InWindow(Envelope e, MzRange window)
+    {
+        var keep = Enumerable.Range(0, e.Centers.Length).Where(i =>
+            e.Centers[i] >= window.Minimum - InteractionWindowInSigmas * e.Sigmas[i] &&
+            e.Centers[i] <= window.Maximum + InteractionWindowInSigmas * e.Sigmas[i]).ToArray();
+        if (keep.Length == 0) return null;
+        if (keep.Length == e.Centers.Length) return e;
+        return e with
+        {
+            Centers = keep.Select(i => e.Centers[i]).ToArray(),
+            UnitHeights = keep.Select(i => e.UnitHeights[i]).ToArray(),
+            Inv2Sigma2 = keep.Select(i => e.Inv2Sigma2[i]).ToArray(),
+            Sigmas = keep.Select(i => e.Sigmas[i]).ToArray(),
+        };
     }
 
     /// <summary>Centroids every scan, in parallel. Output is parallel to <paramref name="scanTimes"/>.</summary>
@@ -144,6 +174,11 @@ public sealed class ProfileCentroider
             start = k;
         }
 
+        if (_mzWindow != null)
+        {
+            var inside = Enumerable.Range(0, mz.Count).Where(i => _mzWindow.Contains(mz[i])).ToArray();
+            return (inside.Select(i => mz[i]).ToArray(), inside.Select(i => intensity[i]).ToArray());
+        }
         return (mz.ToArray(), intensity.ToArray());
     }
 

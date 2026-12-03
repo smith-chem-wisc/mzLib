@@ -40,7 +40,7 @@ public sealed class ForwardModel
         _widthModel = widthModel ?? throw new ArgumentNullException(nameof(widthModel));
         _coalesced = _species.Select(s => Enumerable.Range(minCharge, maxCharge - minCharge + 1)
             .Select(z => coalescence != null && coalescence.Applies(s.Kernel, z, _widthModel)
-                ? coalescence.Peak(s.Kernel, z, _widthModel)
+                ? coalescence.Peak(s.Kernel, z, _widthModel, s.Model.CoalescenceWidthFactor)
                 : ((double Mu, double Sigma)?)null)
             .ToArray()).ToArray();
     }
