@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using MassSpectrometry;
+using MzLibUtil;
 using Readers;
 using TopDownSimulator.Model;
 using TopDownSimulator.Noise;
@@ -110,15 +111,17 @@ public sealed class Simulator
     /// Simulates centroid spectra: one centroid per local maximum of the summed profile, at that
     /// maximum's height, which is what an instrument reports. See <see cref="ProfileCentroider"/>.
     /// </summary>
+    /// <param name="mzWindow">Optional scan window; centroids outside it are not reported.</param>
     public SimulationResult SimulateCentroided(
         IReadOnlyList<ProteoformModel> proteoforms,
         int minCharge,
         int maxCharge,
         IPeakWidthModel widthModel,
         double[] scanTimes,
-        ChargeStateCoalescence? coalescence = null)
+        ChargeStateCoalescence? coalescence = null,
+        MzRange? mzWindow = null)
     {
-        var spectra = new ProfileCentroider(proteoforms, minCharge, maxCharge, widthModel, coalescence).Centroid(scanTimes);
+        var spectra = new ProfileCentroider(proteoforms, minCharge, maxCharge, widthModel, coalescence, mzWindow).Centroid(scanTimes);
         var scans = _scanBuilder.BuildCentroidedMs1Scans(scanTimes, spectra);
         var file = _scanBuilder.BuildMsDataFile(scans);
         return new SimulationResult(null, scans, file);
