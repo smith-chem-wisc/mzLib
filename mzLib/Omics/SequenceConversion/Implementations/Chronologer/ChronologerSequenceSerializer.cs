@@ -333,7 +333,7 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
             // Try UNIMOD ID first
             if (mod.UnimodId.HasValue && NTermUnimodCodes.TryGetValue(mod.UnimodId.Value, out char unimodCode))
             {
-                return unimodCode;
+                return OnItsResidue(unimodCode, sequence.BaseSequence);
             }
 
             // Try mass-based lookup
@@ -342,7 +342,7 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
                 double mass = Math.Round(mod.EffectiveMass.Value, 2);
                 if (NTermMassCodes.TryGetValue(mass, out char massCode))
                 {
-                    return massCode;
+                    return OnItsResidue(massCode, sequence.BaseSequence);
                 }
             }
 
@@ -367,6 +367,16 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
         // Return free N-terminus by default
         return ChronologerSequenceFormatSchema.FreeNTerminus;
     }
+
+    /// <summary>
+    /// An N-terminal cyclization takes its token from the residue it closes: a loss of ammonia from an N-terminal
+    /// cysteine (MetaMorpheus's "Ammonia loss on C" beside a carbamidomethylated C) is the cyclized CAM-Cys, not the
+    /// pyro-glutamate that the same mass shift denotes on Q.
+    /// </summary>
+    private static char OnItsResidue(char nTermToken, string baseSequence) =>
+        nTermToken == ChronologerSequenceFormatSchema.NTermPyroGlu && baseSequence.Length > 0 && baseSequence[0] == 'C'
+            ? ChronologerSequenceFormatSchema.NTermCyclizedCamCys
+            : nTermToken;
 
     /// <summary>
     /// Gets the Chronologer single-character code for a modification.
