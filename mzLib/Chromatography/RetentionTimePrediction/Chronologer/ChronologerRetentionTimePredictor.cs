@@ -36,6 +36,18 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
             : new Chronologer();
     }
 
+    /// <summary>
+    /// A predictor for fine-tuned weights that carry a user-slot map: modifications the published alphabet lacks are
+    /// encoded as the slots the weights learned. The default constructor has no slots, so the published model refuses them.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="userSlots"/> is null.</exception>
+    public ChronologerRetentionTimePredictor(SequenceConversionHandlingMode sequenceHandlingMode, string? weightsPath,
+        ChronologerUserSlots userSlots)
+        : this(sequenceHandlingMode, weightsPath)
+    {
+        throw new NotImplementedException();
+    }
+
     protected override bool ValidateBasicConstraints(IRetentionPredictable peptide, out RetentionTimeFailureReason? failureReason)
     {
         var baseSequence = peptide.BaseSequence;
