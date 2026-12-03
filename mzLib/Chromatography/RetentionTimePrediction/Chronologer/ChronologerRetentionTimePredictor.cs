@@ -59,14 +59,9 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
             return null;
 
         // Encode to tensor
-        var ids = new long[ChronologerSequenceFormatSchema.EncodedLength]; // Zero-padded
-        for (int i = 0; i < formattedSequence.Length; i++)
-        {
-            if (!CodeToInt.TryGetValue(formattedSequence[i], out int v))
-                return null; // Invalid character
-
-            ids[i] = v;
-        }
+        var ids = Encode(formattedSequence);
+        if (ids == null)
+            return null; // Invalid character
 
         // Output shape: [1, MaxPepLen+2], dtype int64
         using Tensor sequenceTensor = tensor(ids, dtype: ScalarType.Int64).reshape(1, ChronologerSequenceFormatSchema.EncodedLength);
@@ -111,26 +106,7 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         System.Threading.Tasks.Parallel.For(0, n,
             new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, maxThreads) }, i =>
         {
-            var pep = list[i];
-            if (!ValidateBasicConstraints(pep, out RetentionTimeFailureReason? basicReason))
-            {
-                reasons[i] = basicReason;
-                return;
-            }
-            string? formatted = GetFormattedSequence(pep, out RetentionTimeFailureReason? fmtReason);
-            if (formatted == null)
-            {
-                reasons[i] = fmtReason ?? RetentionTimeFailureReason.PredictionError;
-                return;
-            }
-            var ids = new long[encodedLength]; // zero-padded
-            for (int k = 0; k < formatted.Length; k++)
-            {
-                if (!CodeToInt.TryGetValue(formatted[k], out int v)) { ids = null!; break; }
-                ids[k] = v;
-            }
-            if (ids == null) { reasons[i] = RetentionTimeFailureReason.PredictionError; return; }
-            encoded[i] = ids;
+            encoded[i] = Encode(list[i], out reasons[i])!;
         });
 
         var valid = new List<int>(n);
@@ -169,6 +145,39 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
                 results[i] = ((double?)null, list[i], reasons[i]);
 
         return results;
+    }
+
+    /// <summary>
+    /// Validates, formats and encodes one peptide as the model's zero-padded token ids; null, with the reason, when it
+    /// cannot. The single path from a peptide to the model's input, shared by both prediction paths and by training.
+    /// </summary>
+    internal long[]? Encode(IRetentionPredictable peptide, out RetentionTimeFailureReason? failureReason)
+    {
+        if (!ValidateBasicConstraints(peptide, out failureReason))
+            return null;
+        string? formatted = GetFormattedSequence(peptide, out RetentionTimeFailureReason? formatReason);
+        if (formatted == null)
+        {
+            failureReason = formatReason ?? RetentionTimeFailureReason.PredictionError;
+            return null;
+        }
+        var ids = Encode(formatted);
+        if (ids == null)
+            failureReason = RetentionTimeFailureReason.PredictionError;
+        return ids;
+    }
+
+    /// <summary>A formatted Chronologer sequence as zero-padded token ids; null when it holds a character outside the alphabet.</summary>
+    internal static long[]? Encode(string formattedSequence)
+    {
+        var ids = new long[ChronologerSequenceFormatSchema.EncodedLength]; // zero-padded
+        for (int k = 0; k < formattedSequence.Length; k++)
+        {
+            if (!CodeToInt.TryGetValue(formattedSequence[k], out int v))
+                return null;
+            ids[k] = v;
+        }
+        return ids;
     }
 
     public override string? GetFormattedSequence(IRetentionPredictable peptide, out RetentionTimeFailureReason? failureReason)
