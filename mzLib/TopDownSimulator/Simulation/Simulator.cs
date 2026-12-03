@@ -115,9 +115,10 @@ public sealed class Simulator
         int minCharge,
         int maxCharge,
         IPeakWidthModel widthModel,
-        double[] scanTimes)
+        double[] scanTimes,
+        ChargeStateCoalescence? coalescence = null)
     {
-        var spectra = new ProfileCentroider(proteoforms, minCharge, maxCharge, widthModel).Centroid(scanTimes);
+        var spectra = new ProfileCentroider(proteoforms, minCharge, maxCharge, widthModel, coalescence).Centroid(scanTimes);
         var scans = _scanBuilder.BuildCentroidedMs1Scans(scanTimes, spectra);
         var file = _scanBuilder.BuildMsDataFile(scans);
         return new SimulationResult(null, scans, file);
@@ -185,7 +186,8 @@ public sealed class Simulator
         PeakJitterModel? jitter = null,
         IReadOnlyList<NoiseFloorModel>? scanNoise = null,
         IReadOnlyList<ProteoformModel>? background = null,
-        Func<MsDataScan[], IReadOnlyList<NoiseFloorModel>>? scanNoiseFromSignal = null)
+        Func<MsDataScan[], IReadOnlyList<NoiseFloorModel>>? scanNoiseFromSignal = null,
+        ChargeStateCoalescence? coalescence = null)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
             throw new ArgumentException("An output path is required.", nameof(outputPath));
@@ -193,7 +195,7 @@ public sealed class Simulator
         var rendered = background is { Count: > 0 } ? proteoforms.Concat(background).ToArray() : proteoforms;
         var prepared = PrepareMs1(
             rendered, minCharge, maxCharge, widthModel, scanTimes, reduction, noise, noiseSeed, jitter, scanNoise,
-            scanNoiseFromSignal);
+            scanNoiseFromSignal, coalescence);
 
         var scans = prepared.Ms1Scans;
         var scanNumbers = new int[scans.Length];
@@ -325,9 +327,10 @@ public sealed class Simulator
         int noiseSeed = 0,
         PeakJitterModel? jitter = null,
         IReadOnlyList<NoiseFloorModel>? scanNoise = null,
-        Func<MsDataScan[], IReadOnlyList<NoiseFloorModel>>? scanNoiseFromSignal = null)
+        Func<MsDataScan[], IReadOnlyList<NoiseFloorModel>>? scanNoiseFromSignal = null,
+        ChargeStateCoalescence? coalescence = null)
     {
-        var simulation = SimulateCentroided(proteoforms, minCharge, maxCharge, widthModel, scanTimes);
+        var simulation = SimulateCentroided(proteoforms, minCharge, maxCharge, widthModel, scanTimes, coalescence);
         if (scanNoiseFromSignal is not null)
             scanNoise = scanNoiseFromSignal(simulation.Scans);
 
