@@ -82,7 +82,7 @@ public sealed class ProfileCentroider
                 if (coalescence != null && coalescence.Applies(kernel, z, widthModel))
                 {
                     // One unit-area Gaussian for the whole merged charge state.
-                    var (mu, sigma) = coalescence.Peak(kernel, z, widthModel);
+                    var (mu, sigma) = coalescence.Peak(kernel, z, widthModel, model.CoalescenceWidthFactor);
                     envelopes.Add(new Envelope(p, fz, new[] { mu }, new[] { 1 / (sigma * Math.Sqrt(2 * Math.PI)) },
                         new[] { 1.0 / (2 * sigma * sigma) }, new[] { sigma }));
                     continue;
