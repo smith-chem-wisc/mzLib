@@ -100,7 +100,7 @@ public class MzLibSequenceParser : SequenceParserBase
             MzLibModification: modification);
     }
 
-    // Entries can share a name: prefer the one of the written type, then the one whose location restriction fits the position.
+    // Entries of the written type can share a name: prefer the one whose location restriction fits the position.
     private static Modification? FindCatalogModification(string name, ModificationPositionType positionType, int? residueIndex)
     {
         var separator = name.IndexOf(':');
@@ -122,8 +122,8 @@ public class MzLibSequenceParser : SequenceParserBase
         }
 
         return candidates
-            .OrderBy(m => m.ModificationType == type ? 0 : 1)
-            .ThenBy(m => PositionRank(m, positionType, residueIndex))
+            .Where(m => m.ModificationType == type)
+            .OrderBy(m => PositionRank(m, positionType, residueIndex))
             .FirstOrDefault();
     }
 

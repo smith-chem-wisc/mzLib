@@ -532,6 +532,31 @@ public class PeptideAndProteinConversion
             Throws.TypeOf<SequenceConversionException>().With.Message.Contains("Custom:Nameless on K"));
     }
 
+    [TestCase("PEPM[MyCustomType:Oxidation on M]K")]
+    [TestCase("PEPTIDE-[Common Biological:Amidation on X]")]
+    [TestCase("GLSS[O-linked glycosylation:Hex on S]DEFK")]
+    [TestCase("GLSA[2+ nucleotide substitution:A->I on A]DEFK")]
+    public static void MzLibParser_CatalogNameUnderAnotherType_AttachesNothingAndIsWrittenBackUnchanged(string fullSequence)
+    {
+        var parsed = MzLibSequenceParser.Instance.Parse(fullSequence)!.Value;
+        var mod = parsed.Modifications.Single();
+
+        var id = mod.MzLibId![(mod.MzLibId.IndexOf(':') + 1)..];
+        Assert.That(Mods.AllProteinModsList.Concat(Mods.AllRnaModsList).Any(m => m.IdWithMotif == id), "The name is in a catalog.");
+        Assert.That(mod.MzLibModification, Is.Null);
+        Assert.That(mod.UnimodId, Is.Null);
+        Assert.That(MzLibSequenceSerializer.Instance.Serialize(parsed), Is.EqualTo(fullSequence));
+    }
+
+    [Test]
+    public static void FromCanonicalSequence_SubstitutionNamedLikeAnRnaModification_ThrowsNamingIt()
+    {
+        var parsed = MzLibSequenceParser.Instance.Parse("GLSA[2+ nucleotide substitution:A->I on A]DEFK")!.Value;
+
+        Assert.That(() => PeptideWithSetModifications.FromCanonicalSequence(parsed),
+            Throws.TypeOf<SequenceConversionException>().With.Message.Contains("2+ nucleotide substitution:A->I on A"));
+    }
+
     [Test]
     public static void GlobalModificationLookupProteinOnly_LeavesOutRnaModifications()
     {
