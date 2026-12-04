@@ -34,7 +34,10 @@ public enum PredictorType
     /// Pulls in TorchSharp and large native runtime binaries; use only when
     /// model-based prediction is actually required.
     /// </summary>
-    Chronologer
+    Chronologer,
+
+    /// <summary>Stub for the red commit.</summary>
+    ChronologerPtm
 }
 
 /// <summary>

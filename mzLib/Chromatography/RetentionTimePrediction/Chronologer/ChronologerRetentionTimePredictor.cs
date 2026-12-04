@@ -50,6 +50,11 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
     }
 
+    /// <summary>Stub for the red commit.</summary>
+    public static ChronologerRetentionTimePredictor CreatePtm(
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
+        throw new NotImplementedException();
+
     /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
     private readonly ChronologerSequenceSerializer? _slotSerializer;
 
