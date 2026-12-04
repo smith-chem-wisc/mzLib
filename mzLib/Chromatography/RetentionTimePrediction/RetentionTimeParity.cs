@@ -244,23 +244,26 @@ public static class RetentionTimeParity
                 .Select(d => d.GroupBy(p => p.Row.Peptidoform).OrderBy(g => g.Key, StringComparer.Ordinal)
                     .Select(g => g.Select(p => (p.Baseline, p.Candidate)).ToArray()).ToArray())
                 .ToArray();
+
+            // Both models' rows sorted once, numbered by the same peptidoform groups: one draw of counts per resample (the
+            // same generator calls as drawing the rows) weights both, and each is summarized by a scan
+            var baselineRows = new SortedRows(groups.Select(d => d.Select(g => g.Select(p => (0, p.Baseline)).ToArray()).ToArray()).ToArray());
+            var candidateRows = new SortedRows(groups.Select(d => d.Select(g => g.Select(p => (0, p.Candidate)).ToArray()).ToArray()).ToArray());
+            var counts = new int[baselineRows.GroupCount];
+            var baselineWeights = new double[baselineRows.Values.Length];
+            var candidateWeights = new double[candidateRows.Values.Length];
             var random = new Random(SubSeed(options.Seed, label.Key));
             var spreads = new double[options.BootstrapResamples];
             var p90s = new double[options.BootstrapResamples];
-            var drawnBaseline = new List<double>();
-            var drawnCandidate = new List<double>();
             for (int b = 0; b < options.BootstrapResamples; b++)
             {
-                drawnBaseline.Clear();
-                drawnCandidate.Clear();
-                foreach (var deposit in groups)
-                    for (int k = 0; k < deposit.Length; k++)
-                        foreach (var (baselineValue, candidateValue) in deposit[random.Next(deposit.Length)])
-                        {
-                            drawnBaseline.Add(baselineValue);
-                            drawnCandidate.Add(candidateValue);
-                        }
-                (spreads[b], p90s[b]) = CompareModels(drawnBaseline.ToArray(), drawnCandidate.ToArray());
+                baselineRows.Draw(random, counts);
+                for (int i = 0; i < baselineWeights.Length; i++) baselineWeights[i] = counts[baselineRows.Groups[i]];
+                for (int i = 0; i < candidateWeights.Length; i++) candidateWeights[i] = counts[candidateRows.Groups[i]];
+                var drawnBaseline = SummarizeSorted(baselineRows.Values, baselineWeights);
+                var drawnCandidate = SummarizeSorted(candidateRows.Values, candidateWeights);
+                spreads[b] = drawnCandidate.Spread / drawnBaseline.Spread;
+                p90s[b] = drawnCandidate.P90 / drawnBaseline.P90;
             }
 
             var spreadInterval = Interval(spread, spreads, options.IntervalLevel);
