@@ -320,7 +320,7 @@ public static class RetentionTimeParity
                 var model = o.ModificationClass == Unmodified ? withoutFold[Fold(o.BaseSequence, options)] : all;
                 residual = model.ToIrt(o.ObservedRt).Value - predicted.Value;
             }
-            return new RetentionTimeResidual(o.Peptidoform, o.Run, o.Deposit, o.LabelClass, o.ModificationClass, residual);
+            return new RetentionTimeResidual(o.Peptidoform, o.Run, o.Deposit, o.LabelClass, o.ModificationClass, residual, o.PredictedIrt?.Value);
         }).ToList();
     }
 
@@ -653,6 +653,8 @@ public static class RetentionTimeParity
             throw new ArgumentOutOfRangeException(nameof(options), options.MinimumAnchors, "MinimumAnchors must be at least 3.");
         if (options.CrossFitFolds < 2)
             throw new ArgumentOutOfRangeException(nameof(options), options.CrossFitFolds, "CrossFitFolds must be at least 2.");
+        if (options.ElutionStrata < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.ElutionStrata, "ElutionStrata must be at least 1.");
         if (options.BootstrapResamples < 1)
             throw new ArgumentOutOfRangeException(nameof(options), options.BootstrapResamples, "BootstrapResamples must be at least 1.");
         if (!(options.IntervalLevel > 0 && options.IntervalLevel < 1))
