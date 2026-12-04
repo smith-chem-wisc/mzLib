@@ -155,31 +155,40 @@ public class ChronologerSequenceSerializerTests
     }
 
     /// <summary>
-    /// An N-terminal ammonia loss (-17.03 Da) on a carbamidomethylated cysteine is the cyclized CAM-Cys
-    /// (pyro-carbamidomethyl) that Chronologer has its own token for, '(', as MetaMorpheus writes it:
-    /// [Common Artifact:Ammonia loss on C]C[Common Fixed:Carbamidomethyl on C]... It is not pyro-glutamate, ')',
-    /// which forms only from an N-terminal Q or E.
+    /// Chronologer writes its two N-terminal cyclizations as an N-terminal token and a residue code together
+    /// (searlelab/chronologer, tensorize.py, modseq_to_codedseq): pyroglutamate from E or Q is "(e", and a cyclized
+    /// carbamidomethylcysteine is ")d". MetaMorpheus writes the latter as an N-terminal ammonia loss beside a
+    /// carbamidomethylated C.
     /// </summary>
-    [Test]
-    public void Serialize_NTerminalAmmoniaLossOnCysteine_IsTheCyclizedCamCysToken()
+    [TestCase("CPEPTIDEK", "Common Artifact:Ammonia loss on C", -17.026549, ")dPEPTIDEK_")]
+    [TestCase("QPEPTIDEK", "Common Artifact:Ammonia loss on Q", -17.026549, "(ePEPTIDEK_")]
+    [TestCase("EPEPTIDEK", "Common Artifact:Water Loss on E", -18.010565, "(ePEPTIDEK_")]
+    public void Serialize_NTerminalCyclization_IsChronologersTokenAndResidueCode(string baseSequence, string name, double mass, string expected)
     {
-        var canonical = new CanonicalSequenceBuilder("CPEPTIDEK")
-            .AddNTerminalModification("Common Artifact:Ammonia loss on C", mass: -17.026549)
-            .AddResidueModification(0, "Common Fixed:Carbamidomethyl on C", unimodId: 4)
-            .Build();
+        var builder = new CanonicalSequenceBuilder(baseSequence).AddNTerminalModification(name, mass: mass);
+        if (baseSequence[0] == 'C')
+            builder = builder.AddResidueModification(0, "Common Fixed:Carbamidomethyl on C", unimodId: 4);
 
-        Assert.That(_serializer.Serialize(canonical), Is.EqualTo("(cPEPTIDEK_"));
+        Assert.That(_serializer.Serialize(builder.Build()), Is.EqualTo(expected));
     }
 
-    /// <summary>The same mass on an N-terminal glutamine stays pyro-glutamate, and so does water loss on glutamate.</summary>
-    [TestCase("QPEPTIDEK", "Common Artifact:Ammonia loss on Q", -17.026549, ")QPEPTIDEK_")]
-    [TestCase("EPEPTIDEK", "Common Artifact:Water Loss on E", -18.010565, ")EPEPTIDEK_")]
-    public void Serialize_NTerminalPyroGlutamate_KeepsItsToken(string baseSequence, string name, double mass, string expected)
+    /// <summary>Pyroglutamate written on the residue itself (MetaMorpheus's "Glu to PyroGlu on Q" at position 0), or by its UNIMOD id.</summary>
+    [Test]
+    public void Serialize_PyroglutamateOnTheResidueOrByUnimod_IsTheSameEncoding()
     {
-        var canonical = new CanonicalSequenceBuilder(baseSequence)
-            .AddNTerminalModification(name, mass: mass)
-            .Build();
+        var onResidue = new CanonicalSequenceBuilder("QPEPTIDE").AddResidueModification(0, "Common Biological:Glu to PyroGlu on Q", mass: -17.026549).Build();
+        var byUnimod = new CanonicalSequenceBuilder("QPEPTIDE").AddNTerminalModification("Gln->pyro-Glu", unimodId: 28).Build();
 
-        Assert.That(_serializer.Serialize(canonical), Is.EqualTo(expected));
+        Assert.That(_serializer.Serialize(onResidue), Is.EqualTo("(ePEPTIDE_"));
+        Assert.That(_serializer.Serialize(byUnimod), Is.EqualTo("(ePEPTIDE_"));
+    }
+
+    /// <summary>A cyclization's mass at the N-terminus of a residue that cannot cyclize is not guessed at: it is refused.</summary>
+    [Test]
+    public void Serialize_NTerminalAmmoniaLossOnAResidueThatCannotCyclize_IsRefused()
+    {
+        var canonical = new CanonicalSequenceBuilder("NPEPTIDEK").AddNTerminalModification("Common Artifact:Ammonia loss on N", mass: -17.026549).Build();
+
+        Assert.That(_serializer.Serialize(canonical, new ConversionWarnings(), SequenceConversionHandlingMode.ReturnNull), Is.Null);
     }
 }
