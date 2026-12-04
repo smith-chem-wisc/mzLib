@@ -11,6 +11,7 @@
     <None Remove="RetentionTimePrediction\Chronologer\Chronologer_20220601193755_TorchSharp.dat" />
     <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261204_TorchSharp.dat" />
     <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261204.slots.tsv" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261204.irt_map.tsv" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +22,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </EmbeddedResource>
     <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261204.slots.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261204.irt_map.tsv">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </EmbeddedResource>
   </ItemGroup>

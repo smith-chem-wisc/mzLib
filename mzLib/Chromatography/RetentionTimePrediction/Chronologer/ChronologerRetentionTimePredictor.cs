@@ -53,6 +53,7 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// <summary>The modification-aware weights shipped beside the published ones, and the slot map they were trained with.</summary>
     internal const string PtmWeightsFile = "Chronologer_PTM_20261204_TorchSharp.dat";
     internal const string PtmSlotsFile = "Chronologer_PTM_20261204.slots.tsv";
+    internal const string PtmIrtMapFile = "Chronologer_PTM_20261204.irt_map.tsv";
 
     /// <summary>
     /// Chronologer fine-tuned for modified peptides: the published weights trained further on about 740,000 peptidoforms
@@ -71,10 +72,19 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
         new(sequenceHandlingMode, Chronologer.ExtractEmbedded(PtmWeightsFile), ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)));
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// <see cref="CreatePtm"/> on Prosit 2025's iRT scale: its % acetonitrile read through the monotone map shipped with
+    /// these weights (fitted against Prosit 2025 40PTM on unmodified peptides), so a spectral library built with it stays
+    /// on the iRT scale the rest of the library and the search assume. A retrained model needs its own map.
+    /// </summary>
+    /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>
     public static MappedRetentionTimePredictor CreatePtmOnIrtScale(
-        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
-        throw new NotImplementedException();
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements)
+    {
+        var map = MappedRetentionTimePredictor.ParseMapTable(Chronologer.ReadEmbeddedText(PtmIrtMapFile), out string provenance);
+        return new MappedRetentionTimePredictor(CreatePtm(sequenceHandlingMode), map, "ChronologerPtm (iRT, mapped onto Prosit 2025)",
+            $"weights: {PtmWeightsFile}; map: {PtmIrtMapFile}. {provenance}", ownsInner: true);
+    }
 
     /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
     private readonly ChronologerSequenceSerializer? _slotSerializer;

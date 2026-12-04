@@ -42,7 +42,10 @@ public enum PredictorType
     /// </summary>
     ChronologerPtm,
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// <see cref="ChronologerPtm"/> on Prosit 2025's iRT scale, through the map shipped with its weights (see
+    /// <see cref="ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>), for spectral libraries.
+    /// </summary>
     ChronologerPtmIrt
 }
 
@@ -120,6 +123,7 @@ public static class RetentionTimePredictorFactory
         PredictorType.CZE => new CZERetentionTimePredictor(),
         PredictorType.Chronologer => new ChronologerRetentionTimePredictor(),
         PredictorType.ChronologerPtm => ChronologerRetentionTimePredictor.CreatePtm(),
+        PredictorType.ChronologerPtmIrt => ChronologerRetentionTimePredictor.CreatePtmOnIrtScale(),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
     };
 }
