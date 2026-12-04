@@ -71,6 +71,11 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
         new(sequenceHandlingMode, Chronologer.ExtractEmbedded(PtmWeightsFile), ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)));
 
+    /// <summary>Stub for the red commit.</summary>
+    public static MappedRetentionTimePredictor CreatePtmOnIrtScale(
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
+        throw new NotImplementedException();
+
     /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
     private readonly ChronologerSequenceSerializer? _slotSerializer;
 

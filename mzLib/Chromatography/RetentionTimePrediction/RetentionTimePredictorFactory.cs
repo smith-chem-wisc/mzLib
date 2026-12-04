@@ -40,7 +40,10 @@ public enum PredictorType
     /// Chronologer fine-tuned for modified peptides, with tokens for modifications the published weights refuse (see
     /// <see cref="ChronologerRetentionTimePredictor.CreatePtm"/>). Same dependencies as <see cref="Chronologer"/>.
     /// </summary>
-    ChronologerPtm
+    ChronologerPtm,
+
+    /// <summary>Stub for the red commit.</summary>
+    ChronologerPtmIrt
 }
 
 /// <summary>
