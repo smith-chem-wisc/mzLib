@@ -30,6 +30,7 @@ public sealed record RetentionTimeObservation(
 /// <summary>
 /// One observation's prediction error after its run's calibration: observed time mapped onto iRT, minus the predicted
 /// iRT. Positive means the peptidoform eluted later than predicted. Null when the model refused it.
+/// <see cref="PredictedIrt"/> places it on the gradient, for matching the reference by elution position.
 /// </summary>
 public sealed record RetentionTimeResidual(
     string Peptidoform,
@@ -37,7 +38,8 @@ public sealed record RetentionTimeResidual(
     string Deposit,
     string LabelClass,
     string ModificationClass,
-    double? ResidualIrt);
+    double? ResidualIrt,
+    double? PredictedIrt = null);
 
 /// <param name="ParityMargin">The most a class's spread or P90 may exceed the reference's, as a ratio (the upper bound).</param>
 /// <param name="BiasMargin">The most a class's bias may differ from the reference's, as a fraction of the reference spread.</param>
@@ -54,6 +56,11 @@ public sealed record RetentionTimeResidual(
 /// </param>
 /// <param name="Seed">Fixes the folds and every resample, so the same input always gives the same report.</param>
 /// <param name="Calibration">How each run is calibrated; <see cref="IrtCalibration"/>'s defaults when null.</param>
+/// <param name="ElutionStrata">
+/// Quantile bands of predicted retention (over a label class's unmodified rows) the reference is matched in, as well as
+/// by run: prediction error grows along the gradient, so a class is compared with reference rows that elute where it
+/// does. 1 matches by run alone; rows without a prediction count as one band.
+/// </param>
 public sealed record RetentionTimeParityOptions(
     double ParityMargin = 1.10,
     double BiasMargin = 0.20,
@@ -66,7 +73,8 @@ public sealed record RetentionTimeParityOptions(
     int BootstrapResamples = 2000,
     double IntervalLevel = 0.90,
     int Seed = 20261203,
-    IrtCalibrationOptions? Calibration = null);
+    IrtCalibrationOptions? Calibration = null,
+    int ElutionStrata = 10);
 
 /// <summary>What the parity test concluded for one class.</summary>
 public enum ParityVerdict

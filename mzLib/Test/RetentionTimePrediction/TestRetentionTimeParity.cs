@@ -170,6 +170,39 @@ public class TestRetentionTimeParity
         Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Insufficient));
     }
 
+    /// <summary>
+    /// Contract v1.4 (iRT D19): prediction error grows along the gradient, so the reference is matched to the class by
+    /// decile of predicted retention as well as by run. A class that elutes late, with the late reference's own error, is
+    /// at parity matched that way; matched by run alone it looks worse than it is.
+    /// </summary>
+    [Test]
+    public void TheReferenceIsAlsoWeightedByElutionDecileAsTheClassIs()
+    {
+        var random = new Random(11);
+        var rows = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 3; d++)
+        {
+            for (int i = 0; i < 4000; i++)
+            {
+                double predicted = 100.0 * i / 4000;
+                rows.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", (0.2 + 0.8 * predicted / 100) * Gaussian(random))
+                    with { PredictedIrt = predicted });
+            }
+            for (int i = 0; i < 1000; i++)
+            {
+                double predicted = 80 + 20.0 * i / 1000; // the class elutes in the last fifth
+                rows.Add(Row(Phospho, d, 0, $"MOD{d}_{i}", (0.2 + 0.8 * predicted / 100) * Gaussian(random)) with { PredictedIrt = predicted });
+            }
+        }
+        var options = new RetentionTimeParityOptions(MinimumPeptidoforms: 1, BootstrapResamples: 200);
+
+        var matched = PhosphoRow(RetentionTimeParity.Judge(rows, options));
+        var runOnly = PhosphoRow(RetentionTimeParity.Judge(rows, options with { ElutionStrata = 1 }));
+
+        Assert.That(matched.SpreadRatio.Estimate, Is.EqualTo(1).Within(0.08), "matched by decile, the late class is at parity");
+        Assert.That(runOnly.SpreadRatio.Estimate, Is.GreaterThan(1.3), "matched by run alone it is not (contract v1.3)");
+    }
+
     // ---- 4. determinism ----
 
     [Test]
