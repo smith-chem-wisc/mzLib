@@ -36,7 +36,10 @@ public enum PredictorType
     /// </summary>
     Chronologer,
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// Chronologer fine-tuned for modified peptides, with tokens for modifications the published weights refuse (see
+    /// <see cref="ChronologerRetentionTimePredictor.CreatePtm"/>). Same dependencies as <see cref="Chronologer"/>.
+    /// </summary>
     ChronologerPtm
 }
 
@@ -113,6 +116,7 @@ public static class RetentionTimePredictorFactory
         PredictorType.SSRCalc3 => new SSRCalc3RetentionTimePredictor(),
         PredictorType.CZE => new CZERetentionTimePredictor(),
         PredictorType.Chronologer => new ChronologerRetentionTimePredictor(),
+        PredictorType.ChronologerPtm => ChronologerRetentionTimePredictor.CreatePtm(),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
     };
 }

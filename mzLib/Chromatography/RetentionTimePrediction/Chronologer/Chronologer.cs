@@ -34,29 +34,7 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
         seq_embed = torch.nn.Embedding(vocabulary, 64, 0);
         bool published = weightsPath == null;
         if (weightsPath == null)
-        {
-            // Locate embedded weights file
-            var info = Assembly.GetExecutingAssembly().GetName();
-            using var resourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{info.Name}.RetentionTimePrediction.Chronologer.Chronologer_20220601193755_TorchSharp.dat");
-            
-            if (resourceStream == null)
-            {
-                weightsPath = Path.Combine(AppContext.BaseDirectory, "Resources", "Chronologer_20220601193755_TorchSharp.dat");
-
-                if (!File.Exists(weightsPath))
-                {
-                    throw new FileNotFoundException($"Default Chronologer weights file not found at expected location: {weightsPath}. " +
-                        $"Please ensure the resource file is correctly embedded or provide a valid path to the weights file.");
-                }
-            }
-            else
-            {
-                // Extract embedded resource to temporary file
-                weightsPath = Path.Combine(Path.GetTempPath(), "Chronologer_20220601193755_TorchSharp.dat");
-                using var fileStream = new FileStream(weightsPath, FileMode.Create, FileAccess.Write);
-                resourceStream.CopyTo(fileStream);
-            }
-        }
+            weightsPath = ExtractEmbedded(PublishedWeightsFile);
 
         RegisterComponents();
         if (published && vocabulary != PublishedVocabulary)
@@ -123,6 +101,45 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
         input = output.forward(input);
 
         return input;
+    }
+
+    /// <summary>The published weights, embedded in this assembly.</summary>
+    internal const string PublishedWeightsFile = "Chronologer_20220601193755_TorchSharp.dat";
+
+    /// <summary>
+    /// A file embedded beside this class, written to the temporary directory, since TorchSharp loads weights from a path.
+    /// When the assembly does not embed it, the copy under Resources beside the application.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">Neither the embedded file nor the copy exists.</exception>
+    internal static string ExtractEmbedded(string fileName)
+    {
+        var info = Assembly.GetExecutingAssembly().GetName();
+        using var resourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{info.Name}.RetentionTimePrediction.Chronologer.{fileName}");
+        if (resourceStream == null)
+        {
+            string copy = Path.Combine(AppContext.BaseDirectory, "Resources", fileName);
+            if (!File.Exists(copy))
+            {
+                throw new FileNotFoundException($"Chronologer file {fileName} not found at expected location: {copy}. " +
+                    $"Please ensure the resource file is correctly embedded or provide a valid path to the weights file.");
+            }
+            return copy;
+        }
+        string extracted = Path.Combine(Path.GetTempPath(), fileName);
+        using var fileStream = new FileStream(extracted, FileMode.Create, FileAccess.Write);
+        resourceStream.CopyTo(fileStream);
+        return extracted;
+    }
+
+    /// <summary>The text of a file embedded beside this class (a slot map that belongs with embedded weights).</summary>
+    /// <exception cref="FileNotFoundException">The file is not embedded.</exception>
+    internal static string ReadEmbeddedText(string fileName)
+    {
+        var info = Assembly.GetExecutingAssembly().GetName();
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{info.Name}.RetentionTimePrediction.Chronologer.{fileName}")
+            ?? throw new FileNotFoundException($"Chronologer file {fileName} is not embedded in {info.Name}.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     /// <summary>

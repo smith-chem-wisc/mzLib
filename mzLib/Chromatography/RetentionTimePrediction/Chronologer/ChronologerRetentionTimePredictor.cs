@@ -50,10 +50,26 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
     }
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>The modification-aware weights shipped beside the published ones, and the slot map they were trained with.</summary>
+    internal const string PtmWeightsFile = "Chronologer_PTM_20261204_TorchSharp.dat";
+    internal const string PtmSlotsFile = "Chronologer_PTM_20261204.slots.tsv";
+
+    /// <summary>
+    /// Chronologer fine-tuned for modified peptides: the published weights trained further on about 740,000 peptidoforms
+    /// from 159 public deposits (reanalysed by MetaMorpheus), with user slots for modifications the published alphabet
+    /// lacks. Those are deamidation (N, Q), carbamylation (N-terminus, K, R), hydroxylation (P, K, N), ammonia loss (N),
+    /// citrullination (R) and TMTpro (N-terminus, K).
+    /// <para>
+    /// On held-out deposits from other labs it predicts every one of those classes, where the published weights refuse
+    /// them, and it predicts unmodified peptides as accurately as the published weights. Its error on a modified class
+    /// is still larger than on unmodified peptides, from about 1.1 times (oxidation, acetylation) to about 2.5 times
+    /// (methylation, phosphorylation, citrullination).
+    /// </para>
+    /// </summary>
+    /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>
     public static ChronologerRetentionTimePredictor CreatePtm(
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
-        throw new NotImplementedException();
+        new(sequenceHandlingMode, Chronologer.ExtractEmbedded(PtmWeightsFile), ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)));
 
     /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
     private readonly ChronologerSequenceSerializer? _slotSerializer;
