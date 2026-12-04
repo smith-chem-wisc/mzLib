@@ -170,6 +170,10 @@ public static class ChronologerTrainer
         return new ChronologerTrainingResult(n, refused, epochError, outputWeightsPath);
     }
 
+    /// <summary>The model training starts from.</summary>
+    internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode) =>
+        startWeightsPath is null ? new Chronologer(evalMode: evalMode) : new Chronologer(startWeightsPath, evalMode);
+
     /// <summary>Batched predictions for encoded peptides from the published weights or a given file.</summary>
     internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath)
     {
@@ -182,7 +186,7 @@ public static class ChronologerTrainer
     /// The model's predictions without gradients, on the model's device, in chunks, each in its own dispose scope (as the
     /// predictor does).
     /// </summary>
-    private static double[] PredictWith(Chronologer model, IReadOnlyList<long[]> tokens)
+    internal static double[] PredictWith(Chronologer model, IReadOnlyList<long[]> tokens)
     {
         const int chunk = 2048;
         int length = ChronologerSequenceFormatSchema.EncodedLength;

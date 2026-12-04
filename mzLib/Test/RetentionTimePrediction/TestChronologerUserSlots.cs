@@ -101,4 +101,29 @@ public class TestChronologerUserSlots
             Assert.That(Formatted(tuned, full, baseSequence), Is.EqualTo(Formatted(standard, full, baseSequence)), full);
         Assert.That(Formatted(tuned, sequences[1].Full, sequences[1].Base), Does.Contain("m"), "oxidation keeps its token");
     }
+
+    /// <summary>
+    /// Nine more user slots follow the ten digits (iRT D16): enough for the classes a public corpus needs. A map that uses
+    /// one belongs with weights of the extended vocabulary.
+    /// </summary>
+    [Test]
+    public void NineMoreSlotsFollowTheTenDigits()
+    {
+        Assert.That(ChronologerUserSlots.SlotCharacters, Is.EqualTo("0123456789fghijklvw"));
+        var nineteen = new ChronologerUserSlots(ChronologerUserSlots.SlotCharacters.Select((slot, i) => (100.0 + i, 'K', slot)));
+
+        Assert.That(nineteen.Entries, Has.Count.EqualTo(19));
+        Assert.That(nineteen.UsesExtendedSlots, Is.True);
+        Assert.That(Slots.UsesExtendedSlots, Is.False);
+        Assert.Throws<ArgumentException>(() => new ChronologerUserSlots([(0.98, 'N', 'x')]), "a built-in token is not a slot");
+    }
+
+    [Test]
+    public void AnExtendedSlotIsEncoded()
+    {
+        using var tuned = new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, weightsPath: null,
+            new ChronologerUserSlots([(0.98, 'N', 'f')]));
+
+        Assert.That(Formatted(tuned, "PEPTIDEN[Common Artifact:Deamidation on N]K", "PEPTIDENK"), Does.Contain("PEPTIDEfK"));
+    }
 }

@@ -19,6 +19,12 @@ public sealed class ChronologerUserSlots
     /// <summary>The residue key for a modification of the N-terminus.</summary>
     public const char NTerminus = '[';
 
+    /// <summary>The user slot characters, in token order.</summary>
+    public const string SlotCharacters = "0123456789";
+
+    /// <summary>Whether a slot beyond the ten digits is used.</summary>
+    public bool UsesExtendedSlots => false;
+
     private readonly Dictionary<(double MassShift, char Residue), char> _slots;
 
     /// <summary>The slot entries: rounded mass shift, residue (or <see cref="NTerminus"/>), and slot character.</summary>

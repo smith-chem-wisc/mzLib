@@ -203,12 +203,13 @@ public class TestChronologerTrainer
     /// Through the public API: a modification the published alphabet lacks (deamidation on N) is trained in a user slot,
     /// the slot map is saved beside the weights, and a predictor built from both predicts the learned shift.
     /// </summary>
-    [Test]
-    public void APublicFineTuneTrainsASlottedModificationAndSavesItsSlots()
+    [TestCase('0')]
+    [TestCase('f')] // an extended slot (D16): the weights grow to the extended vocabulary
+    public void APublicFineTuneTrainsASlottedModificationAndSavesItsSlots(char slot)
     {
         var peptides = Peptides(300, 7).Where(p => p.BaseSequence.Contains('N')).Take(150).ToList();
         var published = Published(peptides);
-        var slots = new ChronologerUserSlots([(0.98, 'N', '0')]);
+        var slots = new ChronologerUserSlots([(0.98, 'N', slot)]);
         var examples = new List<ChronologerTrainingExample>();
         for (int i = 0; i < peptides.Count; i++)
         {
@@ -252,5 +253,25 @@ public class TestChronologerTrainer
             ChronologerTrainer.FineTune(examples, weights, new ChronologerTrainingOptions(Device: "cuda")));
         Assert.That(refused!.Message, Does.Contain("CUDA"));
         Assert.That(File.Exists(weights), Is.False, "nothing was trained or written");
+    }
+
+    /// <summary>
+    /// A slot starts as its residue: before any training, a peptide with a slotted modification is predicted exactly as
+    /// its unmodified form, for an extended residue slot and for an N-terminal slot alike, so a new modification starts
+    /// from its peptide and not from an untrained token.
+    /// </summary>
+    [Test]
+    public void ASlotStartsAsItsResidue()
+    {
+        var slots = new ChronologerUserSlots([(0.98, 'N', 'f'), (43.01, ChronologerUserSlots.NTerminus, '0')]);
+        using var model = ChronologerTrainer.StartModel(null, slots, evalMode: true);
+        var plain = new List<long[]> { ChronologerRetentionTimePredictor.Encode("-PEPTIDENK_")!, ChronologerRetentionTimePredictor.Encode("-PEPTIDENK_")! };
+        var slotted = new List<long[]> { ChronologerRetentionTimePredictor.Encode("-PEPTIDEfK_")!, ChronologerRetentionTimePredictor.Encode("0PEPTIDENK_")! };
+
+        var expected = ChronologerTrainer.PredictWith(model, plain);
+        var actual = ChronologerTrainer.PredictWith(model, slotted);
+
+        Assert.That(actual[0], Is.EqualTo(expected[0]).Within(1e-5), "residue slot");
+        Assert.That(actual[1], Is.EqualTo(expected[1]).Within(1e-5), "N-terminal slot");
     }
 }
