@@ -43,9 +43,10 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// <exception cref="ArgumentNullException"><paramref name="userSlots"/> is null.</exception>
     public ChronologerRetentionTimePredictor(SequenceConversionHandlingMode sequenceHandlingMode, string? weightsPath,
         ChronologerUserSlots userSlots)
-        : this(sequenceHandlingMode, weightsPath)
+        : base(sequenceHandlingMode)
     {
         ArgumentNullException.ThrowIfNull(userSlots);
+        _model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots));
         _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
     }
 
@@ -327,8 +328,12 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         "ACDEFGHIKLMNPQRSTVWY" +     // 1-20: canonical amino acids
         "cmdestyabunopqrxz" +         // 21-37: modified residues
         "-^()&*_" +                   // 38-44: N/C terminus states
-        "0123456789"                  // 45-54: user-defined slots
+        "0123456789" +                // 45-54: user-defined slots
+        "fghijklvw"                   // 55-63: more user slots, for weights of the extended vocabulary (ChronologerUserSlots)
     ).ToCharArray();
+
+    /// <summary>The token id of a Chronologer code character.</summary>
+    internal static int TokenOf(char code) => CodeToInt[code];
 
     private static readonly Dictionary<char, int> CodeToInt =
         Residues.Select((c, i) => (c, i + 1)).ToDictionary(t => t.c, t => t.Item2);

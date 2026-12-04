@@ -41,13 +41,18 @@ public sealed record ChronologerTrainingResult(int Examples, int Refused, IReadO
 /// </summary>
 public static class ChronologerTrainer
 {
-    /// <summary>Fine-tunes on <paramref name="examples"/> and writes the weights to <paramref name="outputWeightsPath"/>.</summary>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
-    /// <exception cref="ArgumentException">No example can be encoded.</exception>
     /// <summary>Where <see cref="FineTune(IReadOnlyList{ChronologerTrainingExample}, string, ChronologerTrainingOptions?, string?, ChronologerUserSlots?)"/> saves the slot map of these weights.</summary>
     public static string SlotsPathFor(string weightsPath) => Path.ChangeExtension(weightsPath, ".slots.tsv");
 
+    /// <summary>Fine-tunes on <paramref name="examples"/> and writes the weights to <paramref name="outputWeightsPath"/>.</summary>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
+    /// <param name="userSlots">
+    /// Tokens for modifications the published alphabet lacks. Examples are encoded with them; from the published weights each
+    /// slot starts as its base residue; and the map is saved at <see cref="SlotsPathFor"/>, so a predictor built from the
+    /// weights and the map predicts what was learned.
+    /// </param>
+    /// <exception cref="ArgumentException">No example can be encoded.</exception>
     public static ChronologerTrainingResult FineTune(IReadOnlyList<ChronologerTrainingExample> examples, string outputWeightsPath,
         ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null)
     {
@@ -70,7 +75,7 @@ public static class ChronologerTrainer
         }
         if (encoded.Count == 0)
             throw new ArgumentException("No example could be encoded for Chronologer.", nameof(examples));
-        var result = FineTune(encoded, refused, outputWeightsPath, options, startWeightsPath);
+        var result = FineTune(encoded, refused, outputWeightsPath, options, startWeightsPath, userSlots);
         // The slots belong with the weights that learned them
         if (userSlots is not null)
             File.WriteAllText(SlotsPathFor(outputWeightsPath), userSlots.ToTsv());
@@ -79,7 +84,7 @@ public static class ChronologerTrainer
 
     /// <summary>Fine-tunes on examples already encoded as token ids (see <see cref="ChronologerRetentionTimePredictor.Encode(string)"/>).</summary>
     internal static ChronologerTrainingResult FineTune(IReadOnlyList<(long[] Tokens, double Target)> encoded, int refused,
-        string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath)
+        string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath, ChronologerUserSlots? userSlots = null)
     {
         ArgumentNullException.ThrowIfNull(encoded);
         ArgumentNullException.ThrowIfNull(outputWeightsPath);
@@ -93,7 +98,7 @@ public static class ChronologerTrainer
         var random = new Random(options.Seed);
         int n = encoded.Count, length = ChronologerSequenceFormatSchema.EncodedLength;
 
-        using var model = startWeightsPath is null ? new Chronologer(evalMode: false) : new Chronologer(startWeightsPath, evalMode: false);
+        using var model = StartModel(startWeightsPath, userSlots, evalMode: false);
         model.to(device); // before the parameters are collected: moving replaces them
         model.train();
         var frozen = options.FrozenParameterPrefixes ?? [];
@@ -170,15 +175,27 @@ public static class ChronologerTrainer
         return new ChronologerTrainingResult(n, refused, epochError, outputWeightsPath);
     }
 
-    /// <summary>The model training starts from.</summary>
-    internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode) =>
-        startWeightsPath is null ? new Chronologer(evalMode: evalMode) : new Chronologer(startWeightsPath, evalMode);
+    /// <summary>
+    /// The model training starts from: the published weights or a given file, in the vocabulary the slot map needs. From
+    /// the published weights, each slot's row starts as its base residue's (the free N-terminus for an N-terminal slot), so
+    /// a new modification starts as its unmodified peptide. Weights trained before keep the slots they learned.
+    /// </summary>
+    internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode)
+    {
+        var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots));
+        if (startWeightsPath is null && userSlots is not null)
+            foreach (var (_, residue, slot) in userSlots.Entries)
+                model.CopyEmbeddingRow(
+                    ChronologerRetentionTimePredictor.TokenOf(residue == ChronologerUserSlots.NTerminus ? ChronologerSequenceFormatSchema.FreeNTerminus : residue),
+                    ChronologerRetentionTimePredictor.TokenOf(slot));
+        return model;
+    }
 
     /// <summary>Batched predictions for encoded peptides from the published weights or a given file.</summary>
-    internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath)
+    internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath, ChronologerUserSlots? userSlots = null)
     {
         ArgumentNullException.ThrowIfNull(tokens);
-        using var model = weightsPath is null ? new Chronologer() : new Chronologer(weightsPath);
+        using var model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots));
         return PredictWith(model, tokens);
     }
 

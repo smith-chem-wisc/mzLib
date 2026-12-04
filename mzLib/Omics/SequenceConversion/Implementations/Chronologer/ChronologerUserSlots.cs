@@ -19,11 +19,14 @@ public sealed class ChronologerUserSlots
     /// <summary>The residue key for a modification of the N-terminus.</summary>
     public const char NTerminus = '[';
 
-    /// <summary>The user slot characters, in token order.</summary>
-    public const string SlotCharacters = "0123456789";
+    /// <summary>
+    /// The user slot characters, in token order: Chronologer's ten digits, then nine more letters its alphabet does not
+    /// use. Weights whose map uses one of the nine have an extended vocabulary (<see cref="UsesExtendedSlots"/>).
+    /// </summary>
+    public const string SlotCharacters = "0123456789fghijklvw";
 
-    /// <summary>Whether a slot beyond the ten digits is used.</summary>
-    public bool UsesExtendedSlots => false;
+    /// <summary>Whether a slot beyond the ten digits is used, so the weights need the extended vocabulary.</summary>
+    public bool UsesExtendedSlots => Entries.Any(e => e.Slot is < '0' or > '9');
 
     private readonly Dictionary<(double MassShift, char Residue), char> _slots;
 
@@ -41,8 +44,8 @@ public sealed class ChronologerUserSlots
         var entries = new List<(double MassShift, char Residue, char Slot)>();
         foreach (var (massShift, residue, slot) in slots)
         {
-            if (slot is < '0' or > '9')
-                throw new ArgumentException($"Slot '{slot}' is not one of Chronologer's user tokens '0'-'9'.", nameof(slots));
+            if (SlotCharacters.IndexOf(slot) < 0)
+                throw new ArgumentException($"Slot '{slot}' is not one of the user tokens ({SlotCharacters}).", nameof(slots));
             if (residue != NTerminus && residue is < 'A' or > 'Z')
                 throw new ArgumentException($"Residue '{residue}' is neither an uppercase amino acid nor '{NTerminus}'.", nameof(slots));
             var key = (Round(massShift), residue);
