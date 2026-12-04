@@ -172,14 +172,19 @@ public static class RetentionTimeParity
         options ??= new RetentionTimeParityOptions();
         ValidateOptions(options);
 
-        var rows = new List<RetentionTimeParityRow>();
+        var classes = new List<(string Label, string Modification, List<RetentionTimeResidual> Rows, List<RetentionTimeResidual> Reference)>();
         foreach (var label in residuals.GroupBy(r => r.LabelClass).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var reference = label.Where(r => r.ModificationClass == Unmodified && r.ResidualIrt.HasValue).ToList();
             foreach (var modification in label.Where(r => r.ModificationClass != Unmodified)
                          .GroupBy(r => r.ModificationClass).OrderBy(g => g.Key, StringComparer.Ordinal))
-                rows.Add(JudgeClass(label.Key, modification.Key, modification.ToList(), reference, options));
+                classes.Add((label.Key, modification.Key, modification.ToList(), reference));
         }
+
+        // Each class draws from its own seeded generator, so judging them in parallel gives the same report
+        var rows = new RetentionTimeParityRow[classes.Count];
+        Parallel.For(0, classes.Count, i => rows[i] = JudgeClass(classes[i].Label, classes[i].Modification, classes[i].Rows,
+            classes[i].Reference, options));
         return new RetentionTimeParityReport(rows, [], options.Seed);
     }
 
@@ -332,20 +337,43 @@ public static class RetentionTimeParity
             return Row(ParityVerdict.Insufficient, Unresampled(estimate.SpreadRatio), Unresampled(estimate.P90Ratio),
                 Unresampled(estimate.BiasDifference));
 
+        // Each resample draws peptidoforms within deposits, as Compare would see the drawn rows, but as counts over rows
+        // sorted once: a scan per resample instead of a copy and two sorts of the whole reference
         var random = new Random(SubSeed(options.Seed, label + "\u0001" + modification));
         var spreadRatios = new double[options.BootstrapResamples];
         var p90Ratios = new double[options.BootstrapResamples];
         var biasDifferences = new double[options.BootstrapResamples];
-        var drawnClass = new List<(int Run, double Value)>();
-        var drawnReference = new List<(int Run, double Value)>();
+        var classRows = new SortedRows(classGroups);
+        var referenceRows = new SortedRows(referenceGroups);
+        var classCounts = new int[classRows.GroupCount];
+        var referenceCounts = new int[referenceRows.GroupCount];
+        var classPerRun = new double[runIndex.Count];
+        var referencePerRun = new double[runIndex.Count];
+        var classWeights = new double[classRows.Values.Length];
+        var referenceWeights = new double[referenceRows.Values.Length];
         for (int b = 0; b < options.BootstrapResamples; b++)
         {
-            Draw(classGroups, random, drawnClass);
-            Draw(referenceGroups, random, drawnReference);
-            var resample = Compare(drawnClass, drawnReference, runIndex.Count);
-            spreadRatios[b] = resample.SpreadRatio;
-            p90Ratios[b] = resample.P90Ratio;
-            biasDifferences[b] = resample.BiasDifference;
+            classRows.Draw(random, classCounts);
+            referenceRows.Draw(random, referenceCounts);
+            Array.Clear(classPerRun);
+            Array.Clear(referencePerRun);
+            for (int i = 0; i < classWeights.Length; i++)
+            {
+                classWeights[i] = classCounts[classRows.Groups[i]];
+                classPerRun[classRows.Runs[i]] += classWeights[i];
+            }
+            for (int i = 0; i < referenceWeights.Length; i++)
+                referencePerRun[referenceRows.Runs[i]] += referenceCounts[referenceRows.Groups[i]];
+            for (int i = 0; i < referenceWeights.Length; i++)
+            {
+                int drawn = referenceCounts[referenceRows.Groups[i]], run = referenceRows.Runs[i];
+                referenceWeights[i] = drawn == 0 ? 0 : drawn * classPerRun[run] / referencePerRun[run];
+            }
+            var drawnClass = SummarizeSorted(classRows.Values, classWeights);
+            var drawnReference = SummarizeSorted(referenceRows.Values, referenceWeights);
+            spreadRatios[b] = drawnClass.Spread / drawnReference.Spread;
+            p90Ratios[b] = drawnClass.P90 / drawnReference.P90;
+            biasDifferences[b] = Math.Abs(drawnClass.Bias - drawnReference.Bias);
         }
 
         var spreadRatio = Interval(estimate.SpreadRatio, spreadRatios, options.IntervalLevel);
@@ -370,6 +398,58 @@ public static class RetentionTimeParity
             .Select(d => d.GroupBy(r => r.Peptidoform).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => g.Select(r => (runOf(r), r.ResidualIrt!.Value)).ToArray()).ToArray())
             .ToArray();
+
+    /// <summary>
+    /// A class's or reference's rows sorted by value once, each with its run and its peptidoform group (numbered deposit
+    /// by deposit, as <see cref="PeptidoformGroups"/> orders them), so a resample is a count per group.
+    /// </summary>
+    private sealed class SortedRows
+    {
+        public readonly double[] Values;
+        public readonly int[] Runs;
+        public readonly int[] Groups;
+        public readonly int GroupCount;
+        private readonly (int Offset, int Size)[] _deposits;
+
+        public SortedRows((int Run, double Value)[][][] groups)
+        {
+            _deposits = new (int, int)[groups.Length];
+            var values = new List<double>();
+            var runs = new List<int>();
+            var members = new List<int>();
+            int group = 0;
+            for (int d = 0; d < groups.Length; d++)
+            {
+                _deposits[d] = (group, groups[d].Length);
+                foreach (var peptidoform in groups[d])
+                {
+                    foreach (var (run, value) in peptidoform)
+                    {
+                        values.Add(value);
+                        runs.Add(run);
+                        members.Add(group);
+                    }
+                    group++;
+                }
+            }
+            GroupCount = group;
+            Values = values.ToArray();
+            var order = Enumerable.Range(0, Values.Length).ToArray();
+            Array.Sort((double[])Values.Clone(), order);
+            Values = order.Select(i => values[i]).ToArray();
+            Runs = order.Select(i => runs[i]).ToArray();
+            Groups = order.Select(i => members[i]).ToArray();
+        }
+
+        /// <summary>Within every deposit, draws as many peptidoforms as it has, with replacement (the draws <see cref="Draw"/> makes).</summary>
+        public void Draw(Random random, int[] counts)
+        {
+            Array.Clear(counts);
+            foreach (var (offset, size) in _deposits)
+                for (int k = 0; k < size; k++)
+                    counts[offset + random.Next(size)]++;
+        }
+    }
 
     private static List<(int Run, double Value)> Flatten((int Run, double Value)[][][] groups) =>
         groups.SelectMany(d => d.SelectMany(g => g)).ToList();
@@ -428,7 +508,46 @@ public static class RetentionTimeParity
     }
 
     /// <summary><see cref="Summarize"/> of values already sorted ascending, by scanning them.</summary>
-    internal static Summary SummarizeSorted(double[] sortedValues, double[] weights) => throw new NotImplementedException();
+    internal static Summary SummarizeSorted(double[] sortedValues, double[] weights)
+    {
+        double total = 0;
+        for (int i = 0; i < weights.Length; i++) total += weights[i];
+        if (!(total > 0))
+            return new Summary(double.NaN, double.NaN, double.NaN);
+
+        // The weighted median: the first value whose cumulative weight reaches half the total
+        double target = 0.5 * total * (1 - 1e-12), cumulative = 0;
+        int median = -1;
+        for (int i = 0; i < sortedValues.Length; i++)
+        {
+            if (!(weights[i] > 0)) continue;
+            cumulative += weights[i];
+            median = i;
+            if (cumulative >= target) break;
+        }
+        double bias = sortedValues[median];
+
+        // Absolute deviations in ascending order, by walking outward from the median on both sides
+        double madTarget = 0.5 * total * (1 - 1e-12), p90Target = 0.9 * total * (1 - 1e-12);
+        double mad = double.NaN, lastDeviation = double.NaN;
+        cumulative = 0;
+        int right = median, left = median - 1;
+        while (right < sortedValues.Length || left >= 0)
+        {
+            double rightDeviation = right < sortedValues.Length ? sortedValues[right] - bias : double.PositiveInfinity;
+            double leftDeviation = left >= 0 ? bias - sortedValues[left] : double.PositiveInfinity;
+            int i;
+            double deviation;
+            if (rightDeviation <= leftDeviation) { i = right++; deviation = rightDeviation; }
+            else { i = left--; deviation = leftDeviation; }
+            if (!(weights[i] > 0)) continue;
+            cumulative += weights[i];
+            lastDeviation = deviation;
+            if (double.IsNaN(mad) && cumulative >= madTarget) mad = deviation;
+            if (cumulative >= p90Target) return new Summary(bias, MadScale * mad, deviation);
+        }
+        return new Summary(bias, MadScale * (double.IsNaN(mad) ? lastDeviation : mad), lastDeviation);
+    }
 
     /// <summary>
     /// The smallest value whose cumulative weight reaches <paramref name="probability"/> of the total: deterministic, and
