@@ -130,22 +130,25 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
     private static readonly Dictionary<int, char> NTermUnimodCodes = new()
     {
         { 1, ChronologerSequenceFormatSchema.NTermAcetyl },   // Acetyl
-        { 23, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Pyro Glutamate from E
-        { 24, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Pyro Glutamate from Q
-        { 26 , ChronologerSequenceFormatSchema.NTermCyclizedCamCys },  // cyclized CAM-Cys token.
+        { 23, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Dehydrated: pyroglutamate from E at the N-terminus
+        { 27, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Glu->pyro-Glu
+        { 28, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Gln->pyro-Glu
+        { 26, ChronologerSequenceFormatSchema.NTermCyclizedCamCys },  // Pyro-carbamidomethyl: cyclized CAM-Cys
         { 739, ChronologerSequenceFormatSchema.NTermTMT0 }, // TMT 0
         { 737, ChronologerSequenceFormatSchema.NTermTMT10 },  // TMT 10
     };
 
     /// <summary>
-    /// N-terminal modification mappings by mass shift.
+    /// N-terminal modification mappings by mass shift. A cyclization's mass names no residue (-17.03 Da is both Gln to
+    /// pyro-Glu and the ammonia loss that cyclizes a carbamidomethylated C): <see cref="TryCyclization"/> decides by the
+    /// residue that closed.
     /// </summary>
     private static readonly Dictionary<double, char> NTermMassCodes = new()
     {
         { 42.01, ChronologerSequenceFormatSchema.NTermAcetyl },     // Acetyl
         { -18.01, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Pyro Glutamate from E
         { -17.03, ChronologerSequenceFormatSchema.NTermPyroGlu },  // Pyro Glutamate from Q
-        { 39.99, ChronologerSequenceFormatSchema.NTermCyclizedCamCys },  // cyclized CAM-Cys token.
+        { 39.99, ChronologerSequenceFormatSchema.NTermCyclizedCamCys },  // Pyro-carbamidomethyl: cyclized CAM-Cys
         { 224.12, ChronologerSequenceFormatSchema.NTermTMT0 },  // TMT 0
         { 229.16, ChronologerSequenceFormatSchema.NTermTMT10 }, // TMT 10
     };
@@ -213,7 +216,7 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
             .ToDictionary(m => m.ResidueIndex!.Value, m => m);
 
         // Determine N-terminus token
-        char nTermToken = DetermineNTerminusToken(sequence, residueMods, warnings, mode, out bool nTermHandled);
+        char nTermToken = DetermineNTerminusToken(sequence, residueMods, warnings, mode, out bool nTermHandled, out char? cyclizedResidue);
         
         // If N-term handling failed and we need to return null
         if (nTermToken == '\0')
@@ -230,6 +233,14 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
         for (int i = 0; i < sequence.BaseSequence.Length; i++)
         {
             char residue = sequence.BaseSequence[i];
+
+            // The residue an N-terminal cyclization closed is written as its own code, in place of any modification it
+            // carries (the carbamidomethyl of a cyclized C, or the pyroglutamate written on the Q itself)
+            if (i == 0 && cyclizedResidue.HasValue)
+            {
+                sb.Append(cyclizedResidue.Value);
+                continue;
+            }
 
             if (residueMods.TryGetValue(i, out var mod))
             {
@@ -284,45 +295,28 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
     }
 
     /// <summary>
-    /// Determines the N-terminus token based on N-terminal modifications.
+    /// Determines the N-terminus token based on N-terminal modifications. For an N-terminal cyclization it also gives
+    /// the code its first residue is written as (<paramref name="cyclizedResidue"/>).
     /// </summary>
     private char DetermineNTerminusToken(
         CanonicalSequence sequence,
         Dictionary<int, CanonicalModification> residueMods,
         ConversionWarnings warnings,
         SequenceConversionHandlingMode mode,
-        out bool handled)
+        out bool handled,
+        out char? cyclizedResidue)
     {
         handled = true;
+        cyclizedResidue = null;
         var nTermMod = sequence.NTerminalModification;
 
-        // Check for PyroGlu at position 0
-        if (residueMods.TryGetValue(0, out var firstResidueMod))
+        // A cyclization written on the first residue itself (pyroglutamate as "Glu to PyroGlu on Q" at position 0)
+        if (residueMods.TryGetValue(0, out var firstResidueMod) && firstResidueMod.EffectiveMass.HasValue
+            && ResidueCyclizationMasses.Contains((Math.Round(firstResidueMod.EffectiveMass.Value, 2), sequence.BaseSequence[0]))
+            && TryCyclization(sequence.BaseSequence, out char residueToken, out char residueCode))
         {
-            char firstResidue = sequence.BaseSequence[0];
-            
-            // Check for PyroGlu from E/Q at N-terminus
-            if (firstResidue == 'E' || firstResidue == 'Q')
-            {
-                var code = GetChronologerCode(firstResidueMod, firstResidue, warnings, mode);
-                if (code == 'e')
-                {
-                    // PyroGlu detected - use appropriate N-term token
-                    return firstResidue == 'E' 
-                        ? ChronologerSequenceFormatSchema.NTermPyroGlu 
-                        : ChronologerSequenceFormatSchema.NTermPyroGlu;
-                }
-            }
-            
-            // Check for cyclized CAM-Cys at position 0
-            if (firstResidue == 'C')
-            {
-                var code = GetChronologerCode(firstResidueMod, firstResidue, warnings, mode);
-                if (code == 'd')
-                {
-                    return ChronologerSequenceFormatSchema.NTermCyclizedCamCys;
-                }
-            }
+            cyclizedResidue = residueCode;
+            return residueToken;
         }
 
         // Check explicit N-terminal modification
@@ -330,23 +324,22 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
         {
             var mod = nTermMod.Value;
 
-            // Try UNIMOD ID first
+            // UNIMOD ID first, then mass
+            char? code = null;
             if (mod.UnimodId.HasValue && NTermUnimodCodes.TryGetValue(mod.UnimodId.Value, out char unimodCode))
+                code = unimodCode;
+            else if (mod.EffectiveMass.HasValue && NTermMassCodes.TryGetValue(Math.Round(mod.EffectiveMass.Value, 2), out char massCode))
+                code = massCode;
+
+            if (code.HasValue && !IsCyclization(code.Value))
+                return code.Value;
+            if (code.HasValue && TryCyclization(sequence.BaseSequence, out char cyclizedToken, out char cyclizedCode))
             {
-                return unimodCode;
+                cyclizedResidue = cyclizedCode;
+                return cyclizedToken;
             }
 
-            // Try mass-based lookup
-            if (mod.EffectiveMass.HasValue)
-            {
-                double mass = Math.Round(mod.EffectiveMass.Value, 2);
-                if (NTermMassCodes.TryGetValue(mass, out char massCode))
-                {
-                    return massCode;
-                }
-            }
-
-            // N-terminal modification not recognized
+            // N-terminal modification not recognized (or a cyclization's mass on a residue that cannot cyclize so)
             handled = false;
             warnings.AddIncompatibleItem($"N-terminal: {mod.OriginalRepresentation}");
             warnings.AddWarning($"Unrecognized N-terminal modification: {mod.OriginalRepresentation}");
@@ -366,6 +359,42 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
 
         // Return free N-terminus by default
         return ChronologerSequenceFormatSchema.FreeNTerminus;
+    }
+
+    /// <summary>A cyclization's mass shift as written on the first residue itself, rounded to 0.01 Da.</summary>
+    private static readonly HashSet<(double MassRounded, char Residue)> ResidueCyclizationMasses = new()
+    {
+        (-18.01, 'E'),  // pyroglutamate from E
+        (-17.03, 'Q'),  // pyroglutamate from Q
+        (39.99, 'C'),   // cyclized CAM-Cys written as one modification
+    };
+
+    private static bool IsCyclization(char nTermToken) =>
+        nTermToken is ChronologerSequenceFormatSchema.NTermPyroGlu or ChronologerSequenceFormatSchema.NTermCyclizedCamCys;
+
+    /// <summary>
+    /// Chronologer writes an N-terminal cyclization as an N-terminal token and a residue code together, chosen by the
+    /// residue that closed (searlelab/chronologer, tensorize.py, modseq_to_codedseq): pyroglutamate from E or Q is "(e",
+    /// and a cyclized carbamidomethylcysteine is ")d".
+    /// </summary>
+    /// <returns>False when the first residue cannot cyclize so; the modification is then unrecognised.</returns>
+    private static bool TryCyclization(string baseSequence, out char nTermToken, out char residueCode)
+    {
+        switch (baseSequence.Length > 0 ? baseSequence[0] : '\0')
+        {
+            case 'E' or 'Q':
+                nTermToken = ChronologerSequenceFormatSchema.NTermPyroGlu;
+                residueCode = ChronologerSequenceFormatSchema.PyroGluResidue;
+                return true;
+            case 'C':
+                nTermToken = ChronologerSequenceFormatSchema.NTermCyclizedCamCys;
+                residueCode = ChronologerSequenceFormatSchema.CyclizedCamCysResidue;
+                return true;
+            default:
+                nTermToken = '\0';
+                residueCode = '\0';
+                return false;
+        }
     }
 
     /// <summary>
