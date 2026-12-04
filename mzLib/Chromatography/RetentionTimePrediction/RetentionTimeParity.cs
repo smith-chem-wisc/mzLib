@@ -180,19 +180,21 @@ public static class RetentionTimeParity
         options ??= new RetentionTimeParityOptions();
         ValidateOptions(options);
 
-        var classes = new List<(string Label, string Modification, List<RetentionTimeResidual> Rows, List<RetentionTimeResidual> Reference)>();
+        var classes = new List<(string Label, string Modification, List<RetentionTimeResidual> Rows, List<RetentionTimeResidual> Reference,
+            double[] Cuts)>();
         foreach (var label in residuals.GroupBy(r => r.LabelClass).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var reference = label.Where(r => r.ModificationClass == Unmodified && r.ResidualIrt.HasValue).ToList();
+            var cuts = ElutionCuts(reference, options.ElutionStrata);
             foreach (var modification in label.Where(r => r.ModificationClass != Unmodified)
                          .GroupBy(r => r.ModificationClass).OrderBy(g => g.Key, StringComparer.Ordinal))
-                classes.Add((label.Key, modification.Key, modification.ToList(), reference));
+                classes.Add((label.Key, modification.Key, modification.ToList(), reference, cuts));
         }
 
         // Each class draws from its own seeded generator, so judging them in parallel gives the same report
         var rows = new RetentionTimeParityRow[classes.Count];
         Parallel.For(0, classes.Count, i => rows[i] = JudgeClass(classes[i].Label, classes[i].Modification, classes[i].Rows,
-            classes[i].Reference, options));
+            classes[i].Reference, classes[i].Cuts, options));
         return new RetentionTimeParityReport(rows, [], options.Seed);
     }
 
@@ -325,8 +327,30 @@ public static class RetentionTimeParity
     private static List<(RtMinutes Rt, Irt Irt)> AnchorPairs(IEnumerable<RetentionTimeObservation> anchors) =>
         anchors.Select(a => (a.ObservedRt, a.PredictedIrt!.Value)).ToList();
 
+    /// <summary>
+    /// The predicted retention times that split a label class's reference into <paramref name="strata"/> equal-count bands;
+    /// none when there is one band or no reference row carries a prediction.
+    /// </summary>
+    private static double[] ElutionCuts(List<RetentionTimeResidual> reference, int strata)
+    {
+        var predicted = reference.Where(r => r.PredictedIrt.HasValue).Select(r => r.PredictedIrt!.Value).Order().ToArray();
+        if (strata <= 1 || predicted.Length == 0)
+            return [];
+        return Enumerable.Range(1, strata - 1).Select(k => predicted[(int)((long)predicted.Length * k / strata)]).ToArray();
+    }
+
+    /// <summary>The band a predicted time falls in: the number of cuts below it; band 0 without a prediction.</summary>
+    private static int ElutionBand(double? predicted, double[] cuts)
+    {
+        if (!predicted.HasValue || cuts.Length == 0)
+            return 0;
+        int band = 0;
+        while (band < cuts.Length && predicted.Value > cuts[band]) band++;
+        return band;
+    }
+
     private static RetentionTimeParityRow JudgeClass(string label, string modification, List<RetentionTimeResidual> all,
-        List<RetentionTimeResidual> reference, RetentionTimeParityOptions options)
+        List<RetentionTimeResidual> reference, double[] cuts, RetentionTimeParityOptions options)
     {
         var scored = all.Where(r => r.ResidualIrt.HasValue).ToList();
         double coverage = all.Count == 0 ? 0 : scored.Count / (double)all.Count;
@@ -334,15 +358,19 @@ public static class RetentionTimeParity
         int deposits = scored.Select(r => r.Deposit).Distinct().Count();
         int runCount = scored.Select(r => (r.Deposit, r.Run)).Distinct().Count();
 
-        // Runs are numbered so a resample can count them; only reference rows in the class's deposits can carry weight
+        // Cells (a run and a band of predicted retention, contract v1.4) are numbered so a resample can count them; only
+        // reference rows in the class's deposits can carry weight
+        int bands = cuts.Length + 1;
         var runIndex = new Dictionary<(string Deposit, string Run), int>();
-        int RunOf(RetentionTimeResidual r) =>
-            runIndex.TryGetValue((r.Deposit, r.Run), out int i) ? i : runIndex[(r.Deposit, r.Run)] = runIndex.Count;
+        int CellOf(RetentionTimeResidual r) =>
+            (runIndex.TryGetValue((r.Deposit, r.Run), out int i) ? i : runIndex[(r.Deposit, r.Run)] = runIndex.Count) * bands
+            + ElutionBand(r.PredictedIrt, cuts);
         var classDeposits = scored.Select(r => r.Deposit).ToHashSet();
-        var classGroups = PeptidoformGroups(scored, RunOf);
-        var referenceGroups = PeptidoformGroups(reference.Where(r => classDeposits.Contains(r.Deposit)), RunOf);
+        var classGroups = PeptidoformGroups(scored, CellOf);
+        var referenceGroups = PeptidoformGroups(reference.Where(r => classDeposits.Contains(r.Deposit)), CellOf);
+        int cells = runIndex.Count * bands;
 
-        var estimate = Compare(Flatten(classGroups), Flatten(referenceGroups), runIndex.Count);
+        var estimate = Compare(Flatten(classGroups), Flatten(referenceGroups), cells);
         bool referenceInClassRuns = !double.IsNaN(estimate.Reference.Bias);
         if (peptidoforms < options.MinimumPeptidoforms || deposits < options.MinimumDeposits || !referenceInClassRuns)
             return Row(ParityVerdict.Insufficient, Unresampled(estimate.SpreadRatio), Unresampled(estimate.P90Ratio),
@@ -358,8 +386,8 @@ public static class RetentionTimeParity
         var referenceRows = new SortedRows(referenceGroups);
         var classCounts = new int[classRows.GroupCount];
         var referenceCounts = new int[referenceRows.GroupCount];
-        var classPerRun = new double[runIndex.Count];
-        var referencePerRun = new double[runIndex.Count];
+        var classPerRun = new double[cells];
+        var referencePerRun = new double[cells];
         var classWeights = new double[classRows.Values.Length];
         var referenceWeights = new double[referenceRows.Values.Length];
         for (int b = 0; b < options.BootstrapResamples; b++)

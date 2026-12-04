@@ -522,6 +522,7 @@ public class TestRetentionTimeParity
         yield return new TestCaseData(o with { CrossFitFolds = 1 }).SetName("OneFold");
         yield return new TestCaseData(o with { BootstrapResamples = 0 }).SetName("NoResamples");
         yield return new TestCaseData(o with { IntervalLevel = 1 }).SetName("IntervalLevelOfOne");
+        yield return new TestCaseData(o with { ElutionStrata = 0 }).SetName("NoElutionStrata");
     }
 
     [TestCaseSource(nameof(BadOptions))]
@@ -529,6 +530,19 @@ public class TestRetentionTimeParity
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => RetentionTimeParity.Judge([], options));
         Assert.Throws<ArgumentOutOfRangeException>(() => RetentionTimeParity.Residuals([], options));
+    }
+
+    /// <summary>Each residual carries its observation's prediction, so the reference can be matched by elution position.</summary>
+    [Test]
+    public void ResidualsCarryTheirPrediction()
+    {
+        var observations = Run(new Random(5), "r", "PXD000001", unmodified: 80, modified: 20, noiseSd: 0.5);
+
+        var residuals = RetentionTimeParity.Residuals(observations);
+
+        var predicted = observations.ToDictionary(o => o.Peptidoform, o => o.PredictedIrt?.Value);
+        Assert.That(residuals.Where(r => r.ResidualIrt.HasValue), Is.Not.Empty);
+        Assert.That(residuals.All(r => r.PredictedIrt == predicted[r.Peptidoform]), Is.True);
     }
 
     [Test]
