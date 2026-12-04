@@ -383,7 +383,7 @@ public static class RetentionTimeParity
                 drawn.AddRange(deposit[random.Next(deposit.Length)]);
     }
 
-    private readonly record struct Summary(double Bias, double Spread, double P90);
+    internal readonly record struct Summary(double Bias, double Spread, double P90);
 
     private readonly record struct Comparison(Summary Class, Summary Reference, double SpreadRatio, double P90Ratio, double BiasDifference);
 
@@ -415,7 +415,7 @@ public static class RetentionTimeParity
     }
 
     /// <summary>Weighted median, 1.4826 × weighted median absolute deviation, and weighted 90th percentile of it.</summary>
-    private static Summary Summarize(double[] values, double[] weights)
+    internal static Summary Summarize(double[] values, double[] weights)
     {
         var sorted = (double[])values.Clone();
         var w = (double[])weights.Clone();
@@ -426,6 +426,9 @@ public static class RetentionTimeParity
         Array.Sort(sorted, w);
         return new Summary(bias, MadScale * LowerWeightedQuantile(sorted, w, 0.5), LowerWeightedQuantile(sorted, w, 0.9));
     }
+
+    /// <summary><see cref="Summarize"/> of values already sorted ascending, by scanning them.</summary>
+    internal static Summary SummarizeSorted(double[] sortedValues, double[] weights) => throw new NotImplementedException();
 
     /// <summary>
     /// The smallest value whose cumulative weight reaches <paramref name="probability"/> of the total: deterministic, and

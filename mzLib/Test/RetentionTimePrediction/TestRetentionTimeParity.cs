@@ -520,4 +520,27 @@ public class TestRetentionTimeParity
         Assert.That(residuals, Has.Count.EqualTo(105));
         Assert.That(residuals.Count(r => r.ResidualIrt is null), Is.EqualTo(1));
     }
+
+    /// <summary>
+    /// The bootstrap summarizes each resample by scanning rows sorted once, not by copying and sorting the drawn rows. The
+    /// scan must equal the direct summary, ties and zero weights included.
+    /// </summary>
+    [Test]
+    public void TheScanningSummaryEqualsTheSortingSummary()
+    {
+        var random = new Random(7);
+        for (int trial = 0; trial < 300; trial++)
+        {
+            int n = random.Next(1, 400);
+            int digits = trial % 3 == 0 ? 1 : 6; // coarse values tie often
+            var values = Enumerable.Range(0, n).Select(_ => Math.Round(random.NextDouble() * 10 - 5, digits)).ToArray();
+            var weights = Enumerable.Range(0, n).Select(_ => random.Next(4) == 0 ? 0.0 : random.Next(1, 4) * random.NextDouble()).ToArray();
+            var order = Enumerable.Range(0, n).OrderBy(i => values[i]).ToArray();
+
+            var expected = RetentionTimeParity.Summarize((double[])values.Clone(), (double[])weights.Clone());
+            var actual = RetentionTimeParity.SummarizeSorted(order.Select(i => values[i]).ToArray(), order.Select(i => weights[i]).ToArray());
+
+            Assert.That(actual, Is.EqualTo(expected), $"trial {trial}, {n} values");
+        }
+    }
 }
