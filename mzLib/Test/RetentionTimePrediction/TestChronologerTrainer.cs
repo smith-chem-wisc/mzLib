@@ -274,4 +274,54 @@ public class TestChronologerTrainer
         Assert.That(actual[0], Is.EqualTo(expected[0]).Within(1e-5), "residue slot");
         Assert.That(actual[1], Is.EqualTo(expected[1]).Within(1e-5), "N-terminal slot");
     }
+
+    /// <summary>
+    /// A model with several outputs, started from a one-output model's backbone, as D22's steepness factors start from
+    /// ChronologerPtm's: its new output layer learns each target.
+    /// </summary>
+    [Test]
+    public void AVectorModelLearnsEachTargetFromAScalarBackbone()
+    {
+        var peptides = Peptides(256, 11);
+        var examples = peptides.Select(p => new ChronologerVectorTrainingExample(p,
+            new[] { 10.0 * p.BaseSequence.Count(c => c == 'S') / p.BaseSequence.Length, p.BaseSequence.Length / 5.0 })).ToList();
+        string weights = Path.Combine(_dir, "vector.dat");
+
+        var result = ChronologerTrainer.FineTuneVectors(examples, weights,
+            new ChronologerTrainingOptions(Epochs: 30, BatchSize: 64, LearningRate: 1e-3, OutlierQuantile: 1, Threads: 1));
+
+        Assert.That(result.Examples, Is.EqualTo(256));
+        Assert.That(result.EpochMeanAbsoluteError[^1], Is.LessThan(0.5 * result.EpochMeanAbsoluteError[0]));
+        var predicted = ChronologerTrainer.PredictVectors(Tokens(peptides), weights, outputs: 2);
+        for (int k = 0; k < 2; k++)
+            Assert.That(Pearson(predicted.Select(v => v[k]).ToArray(), examples.Select(e => e.Targets[k]).ToArray()), Is.GreaterThan(0.8), $"output {k}");
+    }
+
+    [Test]
+    public void ANewOutputLayerStartsAtZero()
+    {
+        using var model = ChronologerTrainer.StartModel(null, null, evalMode: true, outputs: 2, newOutputLayer: true);
+
+        var predicted = ChronologerTrainer.PredictVectorsWith(model, Tokens(Peptides(20, 12)));
+
+        Assert.That(predicted.All(v => v.Length == 2 && v.All(x => x == 0)), Is.True);
+    }
+
+    [Test]
+    public void VectorTargetsAreValidated()
+    {
+        var peptide = new SequenceOnly("PEPTIDEK", "PEPTIDEK");
+        string weights = Path.Combine(_dir, "v.dat");
+        Assert.Throws<ArgumentNullException>(() => ChronologerTrainer.FineTuneVectors(null!, weights));
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
+            [new(peptide, new[] { 1.0, 2.0 }), new(new SequenceOnly("PEPTIDER", "PEPTIDER"), new[] { 1.0 })], weights), "one width for every example");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([new(peptide, Array.Empty<double>())], weights), "at least one output");
+    }
+
+    private static double Pearson(double[] x, double[] y)
+    {
+        double mx = x.Average(), my = y.Average();
+        double sxy = x.Zip(y, (a, b) => (a - mx) * (b - my)).Sum();
+        return sxy / Math.Sqrt(x.Sum(a => (a - mx) * (a - mx)) * y.Sum(b => (b - my) * (b - my)));
+    }
 }

@@ -7,6 +7,9 @@ namespace Chromatography.RetentionTimePrediction.Chronologer;
 /// <summary>One peptide and the retention time it should be predicted at, in Chronologer's units (% acetonitrile).</summary>
 public sealed record ChronologerTrainingExample(IRetentionPredictable Peptide, double TargetPercentAcetonitrile);
 
+/// <summary>Stub for the red commit.</summary>
+public sealed record ChronologerVectorTrainingExample(IRetentionPredictable Peptide, IReadOnlyList<double> Targets);
+
 /// <param name="Epochs">Passes over the examples.</param>
 /// <param name="BatchSize">Examples per optimizer step.</param>
 /// <param name="LearningRate">Adam's step size.</param>
@@ -180,7 +183,8 @@ public static class ChronologerTrainer
     /// the published weights, each slot's row starts as its base residue's (the free N-terminus for an N-terminal slot), so
     /// a new modification starts as its unmodified peptide. Weights trained before keep the slots they learned.
     /// </summary>
-    internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode)
+    internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode, int outputs = 1,
+        bool newOutputLayer = false)
     {
         var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots));
         if (startWeightsPath is null && userSlots is not null)
@@ -190,6 +194,18 @@ public static class ChronologerTrainer
                     ChronologerRetentionTimePredictor.TokenOf(slot));
         return model;
     }
+
+    /// <summary>Stub for the red commit.</summary>
+    public static ChronologerTrainingResult FineTuneVectors(IReadOnlyList<ChronologerVectorTrainingExample> examples, string outputWeightsPath,
+        ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null, bool newOutputLayer = true) =>
+        throw new NotImplementedException();
+
+    /// <summary>Stub for the red commit.</summary>
+    internal static double[][] PredictVectors(IReadOnlyList<long[]> tokens, string? weightsPath, int outputs, ChronologerUserSlots? userSlots = null) =>
+        throw new NotImplementedException();
+
+    /// <summary>Stub for the red commit.</summary>
+    internal static double[][] PredictVectorsWith(Chronologer model, IReadOnlyList<long[]> tokens) => throw new NotImplementedException();
 
     /// <summary>Batched predictions for encoded peptides from the published weights or a given file.</summary>
     internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath, ChronologerUserSlots? userSlots = null)
