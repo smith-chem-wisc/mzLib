@@ -68,10 +68,20 @@ public static class IrtCalibration
     /// covariates' effect.
     /// </para>
     /// <para>
+    /// With <paramref name="drift"/>, each coefficient may also change linearly along the run
+    /// (<see cref="IrtCalibrationModel.DriftCoefficients"/>): the shift is (coefficient + drift coefficient x position)
+    /// times the covariate, the position running from -1 at the anchors' 1st percentile of time to +1 at their 99th
+    /// (held there beyond). A predictor trained on one gradient can miss another by an amount that grows or shrinks
+    /// along it; on the iRT project's test runs this mattered most on gradients of 150 minutes and more.
+    /// </para>
+    /// <para>
     /// Without covariates (all of length 0) this is <see cref="Fit"/>. With fewer than <see cref="MinimumCovariateAnchors"/>
-    /// anchors the coefficients are zero.
+    /// anchors the coefficients (and drift coefficients) are zero.
     /// </para>
     /// </remarks>
+    /// <param name="anchors">Each anchor's observed time, predicted iRT and covariates.</param>
+    /// <param name="options">The curve's options, as for <see cref="Fit"/>.</param>
+    /// <param name="drift">Whether each coefficient may change linearly along the run.</param>
     /// <exception cref="ArgumentNullException"><paramref name="anchors"/>, or an anchor's covariates, is null.</exception>
     /// <exception cref="ArgumentException">
     /// Covariates of differing lengths or not finite, or anything <see cref="Fit"/> refuses.
@@ -79,7 +89,6 @@ public static class IrtCalibration
     public static IrtCalibrationModel FitWithCovariates(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
         IrtCalibrationOptions? options = null, bool drift = false)
     {
-        if (drift) throw new NotImplementedException();
         ArgumentNullException.ThrowIfNull(anchors);
         int count = anchors.Count == 0 ? 0 : anchors[0].Covariates?.Count ?? throw new ArgumentNullException(nameof(anchors), "An anchor's covariates are null.");
         foreach (var anchor in anchors)
@@ -95,18 +104,38 @@ public static class IrtCalibration
         if (count == 0)
             return Fit(plain, options);
         if (anchors.Count < MinimumCovariateAnchors)
-            return Fit(plain, options) with { Coefficients = new double[count] };
+            return Fit(plain, options) with { Coefficients = new double[count], DriftCoefficients = drift ? new double[count] : Array.Empty<double>() };
 
-        var coefficients = new double[count];
+        // With drift, each covariate is fitted twice: as given, and times the anchor's position along the run
+        double middle = 0, halfWidth = 1;
+        if (drift)
+        {
+            var times = anchors.Select(a => a.Rt.Value).Where(double.IsFinite).Order().ToArray();
+            double first = times[(int)(0.01 * (times.Length - 1))], last = times[(int)(0.99 * (times.Length - 1))];
+            middle = (first + last) / 2;
+            halfWidth = Math.Max((last - first) / 2, 1e-9);
+        }
+        var fitted = drift
+            ? anchors.Select(a => (a.Rt, a.Irt, (IReadOnlyList<double>)a.Covariates.Concat(a.Covariates.Select(c => c * IrtCalibrationModel.Position(a.Rt.Value, middle, halfWidth))).ToArray())).ToList()
+            : anchors;
+        int width = drift ? 2 * count : count;
+
+        var coefficients = new double[width];
         IrtCalibrationModel model = Fit(plain, options);
         for (int round = 0; round < CovariateRounds; round++)
         {
             var current = model;
-            coefficients = CovariateCoefficients(anchors, a => current.ToIrt(a.Rt).Value - a.Irt.Value, count);
+            coefficients = CovariateCoefficients(fitted, a => current.ToIrt(a.Rt).Value - a.Irt.Value, width);
             var shifted = coefficients;
-            model = Fit(anchors.Select(a => (a.Rt, new Irt(a.Irt.Value + Shift(shifted, a.Covariates)))).ToList(), options);
+            model = Fit(fitted.Select(a => (a.Rt, new Irt(a.Irt.Value + Shift(shifted, a.Covariates)))).ToList(), options);
         }
-        return model with { Coefficients = coefficients };
+        return model with
+        {
+            Coefficients = coefficients[..count],
+            DriftCoefficients = drift ? coefficients[count..] : Array.Empty<double>(),
+            DriftMiddle = middle,
+            DriftHalfWidth = halfWidth,
+        };
     }
 
     /// <summary>The coefficients of covariates times shift, by least squares with an intercept, refitted twice without
@@ -453,16 +482,56 @@ public sealed record IrtCalibrationModel
     public IReadOnlyList<double> Coefficients { get; init; } = Array.Empty<double>();
 
     /// <summary>
-    /// Where this run's map finds an analyte with this iRT and these covariates: the iRT plus <see cref="Coefficients"/>
-    /// times the covariates. For a plain fit, with no covariates, the iRT itself.
+    /// How each of <see cref="Coefficients"/> changes along the run, when fitted with drift
+    /// (<see cref="IrtCalibration.FitWithCovariates"/>): per unit of position, which runs from -1 at the anchors' 1st
+    /// percentile of time to +1 at their 99th. Empty for a fit without drift.
+    /// </summary>
+    public IReadOnlyList<double> DriftCoefficients { get; init; } = Array.Empty<double>();
+
+    /// <summary>The middle of the anchors' 1st-to-99th-percentile time, where a drifting coefficient is itself.</summary>
+    internal double DriftMiddle { get; init; }
+
+    /// <summary>Half the anchors' 1st-to-99th-percentile time: a position of 1.</summary>
+    internal double DriftHalfWidth { get; init; } = 1;
+
+    /// <summary>A time's position along the run, -1 to +1, held at the ends. A missing time (NaN) has none.</summary>
+    internal static double Position(double minutes, double middle, double halfWidth) => Math.Clamp((minutes - middle) / halfWidth, -1, 1);
+
+    /// <summary>
+    /// Where this run's map finds an analyte with this iRT and these covariates, eluting at <paramref name="at"/>: for an
+    /// observed analyte, its own time. Without drift the time changes nothing, and this is
+    /// <see cref="Expected(Irt, IReadOnlyList{double})"/>. With drift, a missing time (NaN) has no expectation (NaN).
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="covariates"/> is null.</exception>
     /// <exception cref="ArgumentException">Not as many covariates as <see cref="Coefficients"/>.</exception>
-    public IReadOnlyList<double> DriftCoefficients { get; init; } = Array.Empty<double>();
+    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates, RtMinutes at)
+    {
+        double shift = FixedShift(covariates);
+        if (DriftCoefficients.Count > 0)
+            shift += DriftShift(covariates, at.Value);
+        return new Irt(predicted.Value + shift);
+    }
 
-    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates, RtMinutes at) => throw new NotImplementedException();
-
+    /// <summary>
+    /// Where this run's map finds an analyte with this iRT and these covariates: the iRT plus <see cref="Coefficients"/>
+    /// times the covariates. For a plain fit, with no covariates, the iRT itself. With drift, the analyte is taken to
+    /// elute where this map finds it (two rounds settle it), for an analyte not yet seen; an observed one is placed by
+    /// its own time with <see cref="Expected(Irt, IReadOnlyList{double}, RtMinutes)"/>.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="covariates"/> is null.</exception>
+    /// <exception cref="ArgumentException">Not as many covariates as <see cref="Coefficients"/>.</exception>
     public Irt Expected(Irt predicted, IReadOnlyList<double> covariates)
+    {
+        double shift = FixedShift(covariates);
+        if (DriftCoefficients.Count == 0)
+            return new Irt(predicted.Value + shift);
+        double total = shift;
+        for (int round = 0; round < 2; round++)
+            total = shift + DriftShift(covariates, ToRtMinutes(new Irt(predicted.Value + total)).Value);
+        return new Irt(predicted.Value + total);
+    }
+
+    private double FixedShift(IReadOnlyList<double> covariates)
     {
         ArgumentNullException.ThrowIfNull(covariates);
         if (covariates.Count != Coefficients.Count)
@@ -470,7 +539,15 @@ public sealed record IrtCalibrationModel
         double shift = 0;
         for (int k = 0; k < covariates.Count; k++)
             shift += Coefficients[k] * covariates[k];
-        return new Irt(predicted.Value + shift);
+        return shift;
+    }
+
+    private double DriftShift(IReadOnlyList<double> covariates, double minutes)
+    {
+        double position = Position(minutes, DriftMiddle, DriftHalfWidth), shift = 0;
+        for (int k = 0; k < covariates.Count; k++)
+            shift += DriftCoefficients[k] * position * covariates[k];
+        return shift;
     }
 
     /// <summary>The earliest retention time among the anchors the fit used; the map is fitted from here.</summary>
