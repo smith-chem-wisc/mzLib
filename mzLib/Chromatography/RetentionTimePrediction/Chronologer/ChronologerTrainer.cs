@@ -7,7 +7,10 @@ namespace Chromatography.RetentionTimePrediction.Chronologer;
 /// <summary>One peptide and the retention time it should be predicted at, in Chronologer's units (% acetonitrile).</summary>
 public sealed record ChronologerTrainingExample(IRetentionPredictable Peptide, double TargetPercentAcetonitrile);
 
-/// <summary>Stub for the red commit.</summary>
+/// <summary>
+/// A peptide and the values a model with several outputs should predict for it, in a fixed order: for example the iRT
+/// project's steepness factors (a peptide's sensitivity to gradient steepness, learned from many runs).
+/// </summary>
 public sealed record ChronologerVectorTrainingExample(IRetentionPredictable Peptide, IReadOnlyList<double> Targets);
 
 /// <param name="Epochs">Passes over the examples.</param>
@@ -90,6 +93,18 @@ public static class ChronologerTrainer
         string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath, ChronologerUserSlots? userSlots = null)
     {
         ArgumentNullException.ThrowIfNull(encoded);
+        return FineTuneVectors(encoded.Select(e => (e.Tokens, new[] { e.Target })).ToList(), outputs: 1, refused, outputWeightsPath, options,
+            startWeightsPath, userSlots, newOutputLayer: false);
+    }
+
+    /// <summary>
+    /// Fine-tunes on examples already encoded as token ids, each with <paramref name="outputs"/> targets: an L1 loss over
+    /// every output. One output is the retention-time model's case.
+    /// </summary>
+    internal static ChronologerTrainingResult FineTuneVectors(IReadOnlyList<(long[] Tokens, double[] Targets)> encoded, int outputs, int refused,
+        string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath, ChronologerUserSlots? userSlots, bool newOutputLayer)
+    {
+        ArgumentNullException.ThrowIfNull(encoded);
         ArgumentNullException.ThrowIfNull(outputWeightsPath);
         ValidateOptions(options);
         var device = DeviceOf(options.Device);
@@ -101,7 +116,7 @@ public static class ChronologerTrainer
         var random = new Random(options.Seed);
         int n = encoded.Count, length = ChronologerSequenceFormatSchema.EncodedLength;
 
-        using var model = StartModel(startWeightsPath, userSlots, evalMode: false);
+        using var model = StartModel(startWeightsPath, userSlots, evalMode: false, outputs, newOutputLayer);
         model.to(device); // before the parameters are collected: moving replaces them
         model.train();
         var frozen = options.FrozenParameterPrefixes ?? [];
@@ -118,7 +133,7 @@ public static class ChronologerTrainer
         var optimizer = torch.optim.Adam(trainable, options.LearningRate);
 
         var tokens = encoded.Select(e => e.Tokens).ToArray();
-        var targets = encoded.Select(e => e.Target).ToArray();
+        var targets = encoded.Select(e => e.Targets).ToArray();
         var epochError = new List<double>(options.Epochs);
         for (int epoch = 0; epoch < options.Epochs; epoch++)
         {
@@ -127,9 +142,9 @@ public static class ChronologerTrainer
             if (options.OutlierQuantile < 1)
             {
                 model.eval();
-                var current = PredictWith(model, tokens);
+                var current = PredictVectorsWith(model, tokens);
                 model.train();
-                var error = current.Select((p, i) => Math.Abs(p - targets[i])).ToArray();
+                var error = current.Select((p, i) => p.Zip(targets[i], (a, b) => Math.Abs(a - b)).Average()).ToArray();
                 var sorted = error.Order().ToArray();
                 double cutoff = sorted[Math.Clamp((int)Math.Ceiling(options.OutlierQuantile * n) - 1, 0, n - 1)];
                 kept = kept.Where(i => error[i] <= cutoff).ToArray();
@@ -149,16 +164,17 @@ public static class ChronologerTrainer
                     continue; // batch normalisation cannot train on one example
                 using var scope = NewDisposeScope();
                 var flat = new long[(long)m * length];
-                var target = new float[m];
+                var target = new float[m * outputs];
                 for (int k = 0; k < m; k++)
                 {
                     int i = kept[offset + k];
                     Array.Copy(tokens[i], 0, flat, (long)k * length, length);
-                    target[k] = (float)targets[i];
+                    for (int j = 0; j < outputs; j++)
+                        target[k * outputs + j] = (float)targets[i][j];
                 }
                 using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length).to(device);
-                using var expected = tensor(target).to(device);
-                using var output = model.call(input).reshape(m);
+                using var expected = tensor(target).reshape(m, outputs).to(device);
+                using var output = model.call(input).reshape(m, outputs);
                 using var loss = torch.nn.functional.l1_loss(output, expected);
                 optimizer.zero_grad();
                 loss.backward();
@@ -186,7 +202,7 @@ public static class ChronologerTrainer
     internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode, int outputs = 1,
         bool newOutputLayer = false)
     {
-        var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots));
+        var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots), outputs, newOutputLayer);
         if (startWeightsPath is null && userSlots is not null)
             foreach (var (_, residue, slot) in userSlots.Entries)
                 model.CopyEmbeddingRow(
@@ -195,17 +211,86 @@ public static class ChronologerTrainer
         return model;
     }
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// Fine-tunes a model that predicts several values per peptide on <paramref name="examples"/>, and writes its weights to
+    /// <paramref name="outputWeightsPath"/>. Examples are encoded as for the one-output FineTune.
+    /// </summary>
+    /// <param name="newOutputLayer">
+    /// Start a new output layer, at zero, on the start weights' backbone: true when they predict something else (a
+    /// retention time), false to continue a model of the same width.
+    /// </param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// No example, examples of differing widths, a width of 0, or no example that can be encoded.
+    /// </exception>
     public static ChronologerTrainingResult FineTuneVectors(IReadOnlyList<ChronologerVectorTrainingExample> examples, string outputWeightsPath,
-        ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null, bool newOutputLayer = true) =>
-        throw new NotImplementedException();
+        ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null, bool newOutputLayer = true)
+    {
+        ArgumentNullException.ThrowIfNull(examples);
+        ArgumentNullException.ThrowIfNull(outputWeightsPath);
+        if (examples.Count == 0)
+            throw new ArgumentException("No example to train on.", nameof(examples));
+        int outputs = examples[0].Targets?.Count ?? throw new ArgumentException("An example has no targets.", nameof(examples));
+        if (outputs == 0)
+            throw new ArgumentException("A model predicts at least one value: an example has no targets.", nameof(examples));
+        if (examples.Any(e => e.Targets is null || e.Targets.Count != outputs))
+            throw new ArgumentException($"Every example needs {outputs} targets.", nameof(examples));
+        options ??= new ChronologerTrainingOptions();
+        ValidateOptions(options);
 
-    /// <summary>Stub for the red commit.</summary>
-    internal static double[][] PredictVectors(IReadOnlyList<long[]> tokens, string? weightsPath, int outputs, ChronologerUserSlots? userSlots = null) =>
-        throw new NotImplementedException();
+        using var encoder = userSlots is null
+            ? new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath)
+            : new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath, userSlots);
+        var encoded = new List<(long[] Tokens, double[] Targets)>(examples.Count);
+        int refused = 0;
+        foreach (var example in examples)
+        {
+            var tokens = encoder.Encode(example.Peptide, out _);
+            if (tokens is null || example.Targets.Any(t => !double.IsFinite(t))) { refused++; continue; }
+            encoded.Add((tokens, example.Targets.ToArray()));
+        }
+        if (encoded.Count == 0)
+            throw new ArgumentException("No example could be encoded for Chronologer.", nameof(examples));
+        var result = FineTuneVectors(encoded, outputs, refused, outputWeightsPath, options, startWeightsPath, userSlots, newOutputLayer);
+        if (userSlots is not null)
+            File.WriteAllText(SlotsPathFor(outputWeightsPath), userSlots.ToTsv());
+        return result;
+    }
 
-    /// <summary>Stub for the red commit.</summary>
-    internal static double[][] PredictVectorsWith(Chronologer model, IReadOnlyList<long[]> tokens) => throw new NotImplementedException();
+    /// <summary>Batched predictions of a model with <paramref name="outputs"/> values per peptide.</summary>
+    internal static double[][] PredictVectors(IReadOnlyList<long[]> tokens, string? weightsPath, int outputs, ChronologerUserSlots? userSlots = null)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        using var model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), outputs);
+        return PredictVectorsWith(model, tokens);
+    }
+
+    /// <summary>
+    /// The model's predictions, every output per peptide, without gradients, on the model's device, in chunks, each in its
+    /// own dispose scope (as the predictor does).
+    /// </summary>
+    internal static double[][] PredictVectorsWith(Chronologer model, IReadOnlyList<long[]> tokens)
+    {
+        const int chunk = 2048;
+        int length = ChronologerSequenceFormatSchema.EncodedLength, outputs = model.Outputs;
+        var device = model.parameters().First().device;
+        var result = new double[tokens.Count][];
+        using var noGrad = torch.no_grad();
+        for (int offset = 0; offset < tokens.Count; offset += chunk)
+        {
+            using var scope = NewDisposeScope();
+            int m = Math.Min(chunk, tokens.Count - offset);
+            var flat = new long[(long)m * length];
+            for (int k = 0; k < m; k++)
+                Array.Copy(tokens[offset + k], 0, flat, (long)k * length, length);
+            using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length).to(device);
+            using var output = model.call(input);
+            var values = output.reshape(m * outputs).to(ScalarType.Float64).cpu().data<double>().ToArray();
+            for (int k = 0; k < m; k++)
+                result[offset + k] = values.AsSpan(k * outputs, outputs).ToArray();
+        }
+        return result;
+    }
 
     /// <summary>Batched predictions for encoded peptides from the published weights or a given file.</summary>
     internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath, ChronologerUserSlots? userSlots = null)
