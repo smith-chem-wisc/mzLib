@@ -45,8 +45,27 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
         _model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), latentFactors);
     }
 
+    /// <summary>The steepness weights shipped beside ChronologerPtm's: two factors, trained with its slot map.</summary>
+    internal const string PtmWeightsFile = "Chronologer_PTM_steepness_20261207_TorchSharp.dat";
+
+    /// <summary>
+    /// The steepness model that goes with <see cref="ChronologerRetentionTimePredictor.CreatePtm"/>: two factors, from
+    /// ChronologerPtm's backbone with a new two-output layer, trained on the per-peptide steepness factors learned from the
+    /// iRT project's training runs (peptidoforms seen in at least 5 runs). It encodes as ChronologerPtm does, with its slot
+    /// map, so it gives covariates wherever ChronologerPtm predicts and refuses what it refuses.
+    /// </summary>
+    /// <remarks>
+    /// With these covariates and drift (<see cref="RetentionTimeCalibration.IrtCalibration.FitWithCovariates"/>), a run's
+    /// calibration of ChronologerPtm's % acetonitrile came to 0.90 and 0.97 of Prosit 2025's unmodified spread on 30- and
+    /// 60-minute gradients (PXD022589's HF-X series), from 1.22 and 1.15 with a plain calibration, and improved held-out DDA
+    /// runs of every gradient length (iRT project, D22).
+    /// </remarks>
+    /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers; the
+    /// default is ChronologerPtm's, so the two refuse the same peptides.</param>
     public static ChronologerSteepnessPredictor CreatePtm(
-        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) => throw new NotImplementedException();
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
+        new(Chronologer.ExtractEmbedded(PtmWeightsFile), latentFactors: 2,
+            ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(ChronologerRetentionTimePredictor.PtmSlotsFile)), sequenceHandlingMode);
 
     /// <summary>The factors the model predicts, after the length factor.</summary>
     public int LatentFactors { get; }

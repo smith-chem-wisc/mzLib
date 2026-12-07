@@ -27,6 +27,9 @@
     <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212.biognosys_irt_map.tsv">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_20261207_TorchSharp.dat">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
