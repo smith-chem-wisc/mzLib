@@ -18,7 +18,10 @@ namespace Quantification.PtmQtl;
 /// </param>
 /// <param name="Effect">Change in the log odds of occupancy per unit of the trait, other covariates held fixed, on <see cref="Scale"/>.</param>
 /// <param name="StandardError">Standard error of <paramref name="Effect"/>.</param>
-/// <param name="DegreesOfFreedom">Denominator df of the test (containment rule, see <see cref="MixedModel"/>).</param>
+/// <param name="DegreesOfFreedom">
+/// Denominator df of the test (containment rule, see <see cref="MixedModel"/>); without the replicate term the residual df,
+/// or with counted runs the moderated variance's.
+/// </param>
 /// <param name="PValue">
 /// Two-sided p-value of the trait coefficient: the t test, or for a site with counted runs the likelihood-ratio test of
 /// <see cref="LogitNormalMixedModel"/>.
@@ -41,9 +44,10 @@ public sealed record SiteTraitEffect(ModificationSite Site, string Status, doubl
     public int CountedRuns { get; init; }
 
     /// <summary>
-    /// Whether <see cref="ResidualVariance"/> was borrowed (the call's median over sites with their own) because the site
-    /// has fewer than <see cref="SiteTraitEffects.MinMeasuredRunsForScatter"/> measured runs, or no replicate with two
-    /// of them.
+    /// Whether none of <see cref="ResidualVariance"/> is the site's own. With the replicate term: the site has fewer than
+    /// <see cref="SiteTraitEffects.MinMeasuredRunsForScatter"/> measured runs, or no replicate with two of them, and takes
+    /// the call's median over sites with their own. Without it: the site's measured runs leave no degree of freedom about
+    /// the design, and it takes the other sites' typical variance.
     /// </summary>
     public bool ResidualVarianceBorrowed { get; init; }
 
@@ -51,7 +55,7 @@ public sealed record SiteTraitEffect(ModificationSite Site, string Status, doubl
     /// Whether the fit had the per-replicate random intercept (default). False when no replicate held two of the site's
     /// runs, so the two variances could not be told apart: the replicate term was dropped, each run counts as its own
     /// replicate, <see cref="ReplicateVariance"/> is NaN, and <see cref="ResidualVariance"/> is the runs' one variance
-    /// (least squares when nothing was counted). ptmQtl D88.
+    /// (least squares when nothing was counted, else moderated). ptmQtl D88, D94.
     /// </summary>
     public bool ReplicateTerm { get; init; } = true;
 
@@ -157,10 +161,13 @@ public sealed record SiteTraitOptions
 /// once per call, on whether the modified form was seen, from the sites with at least
 /// <see cref="MinMeasuredRunsForScatter"/> measured runs (their mean and SD of log odds as each cell's latent).
 /// A site needs at least <see cref="MinRunsOffExtremes"/> runs that are not 0 of N or N of N (else the trait could
-/// separate them and its estimate run to infinity); one with fewer than <see cref="MinMeasuredRunsForScatter"/>
-/// measured runs, or with no replicate measured in two runs, borrows the call's median run-to-run variance (over Fitted
-/// sites with their own only). Without a replicate measured twice, the measured runs say nothing of the run-to-run
-/// variance, and its own estimate would run to the edge of the search (ptmQtl D87). A site whose trait effect
+/// separate them and its estimate run to infinity). With the replicate term, one with fewer than
+/// <see cref="MinMeasuredRunsForScatter"/> measured runs, or with no replicate measured in two runs, borrows the call's
+/// median run-to-run variance (over Fitted sites with their own only): without a replicate measured twice, the measured
+/// runs say nothing of that variance, and its own estimate would run to the edge of the search (ptmQtl D87). Without the
+/// replicate term, the one variance is moderated and held (ptmQtl D94): estimated from its own runs, a site's variance
+/// falls toward 0 when a few measured runs fit nearly exactly, and any trait passes; borrowed whole, it is too small for
+/// the many sites that vary more than the typical one. A site whose trait effect
 /// the data cannot size is <c>Unbounded</c>, with its p-value. A site with no counted run is fitted by
 /// <see cref="MixedModel"/> exactly as under <see cref="BoundCellModel.Exclude"/>.
 /// </para>
@@ -171,10 +178,16 @@ public static class SiteTraitEffects
     public const int MinRunsOffExtremes = 3;
 
     /// <summary>
-    /// With <see cref="BoundCellModel.Sampling"/>: the fewest measured runs for a site's own run-to-run variance (which
-    /// also needs a replicate measured in two of them), and for it to inform the link.
+    /// With <see cref="BoundCellModel.Sampling"/>: the fewest measured runs for a site's own run-to-run variance in a fit
+    /// with the replicate term (which also needs a replicate measured in two of them), and for it to inform the link.
     /// </summary>
     public const int MinMeasuredRunsForScatter = 3;
+
+    /// <summary>
+    /// With <see cref="BoundCellModel.Sampling"/>, in a fit without the replicate term: the fewest sites whose measured runs
+    /// leave a degree of freedom about the design, to moderate the run-to-run variances by.
+    /// </summary>
+    public const int MinSitesForScatterPrior = 3;
 
     /// <summary>With <see cref="BoundCellModel.Sampling"/>: the fewest cells to fit the link from; below this the fallback link is used.</summary>
     public const int MinLinkCells = 100;
@@ -281,17 +294,22 @@ public static class SiteTraitEffects
 
         var names = new[] { "intercept", "trait" }.Concat(covariateNames).ToList();
         // A site with no replicate in two of its runs is fitted without the replicate term (ptmQtl D88): its runs' spread
-        // is one variance, so it is borrowed from, and lent to, only sites fitted the same way.
+        // is one variance, so it shares it only with sites fitted the same way.
         bool Replicated(int s) => sites[s].cells.GroupBy(t => replicate[t.cell.Run], StringComparer.Ordinal).Any(g => g.Count() >= 2);
-        var ownScatter = new Dictionary<bool, List<double>> { [true] = new(), [false] = new() };
+        double[,] Responses(IReadOnlyList<int> batch)
+        {
+            var y = new double[batch.Count, runs.Count];
+            for (int f = 0; f < batch.Count; f++)
+            {
+                for (int r = 0; r < runs.Count; r++) y[f, r] = double.NaN;
+                foreach (var t in sites[batch[f]].cells) y[f, runIndex[t.cell.Run]] = t.measured;
+            }
+            return y;
+        }
+        var ownScatter = new List<double>();
         if (measuredOnly.Count > 0)
         {
-            var matrix = new double[measuredOnly.Count, runs.Count];
-            for (int f = 0; f < measuredOnly.Count; f++)
-            {
-                for (int r = 0; r < runs.Count; r++) matrix[f, r] = double.NaN;
-                foreach (var t in sites[measuredOnly[f]].cells) matrix[f, runIndex[t.cell.Run]] = t.measured;
-            }
+            var matrix = Responses(measuredOnly);
             var fit = MixedModel.Fit(matrix, design, groups, names);
             // Without the replicate term: least squares, t at the residual df (the mixed model with u_replicate dropped).
             var ols = LinearModel.Fit(matrix, design, names);
@@ -302,14 +320,15 @@ public static class SiteTraitEffects
             for (int f = 0; f < measuredOnly.Count; f++)
             {
                 int s = measuredOnly[f];
-                bool term = Replicated(s);
-                results[s] = term
-                    ? Read(results[s], fit.Status[f], fit.Coefficient, fit.StandardError, fit.DegreesOfFreedom, fit.PValue,
-                        f, k, unit, fit.GroupVariance[f], fit.ResidualVariance[f])
-                    : Read(results[s], ols.Status[f], ols.Coefficient, Se, Df, P, f, k, unit, double.NaN, ols.Sigma[f] * ols.Sigma[f]) with { ReplicateTerm = false };
-                var (status, variance) = term ? (fit.Status[f], fit.ResidualVariance[f]) : (ols.Status[f], ols.Sigma[f] * ols.Sigma[f]);
-                if (status == FeatureFitStatus.Fitted && sites[s].cells.Count(t => double.IsFinite(t.measured)) >= MinMeasuredRunsForScatter)
-                    ownScatter[term].Add(variance);
+                if (!Replicated(s))
+                {
+                    results[s] = Read(results[s], ols.Status[f], ols.Coefficient, Se, Df, P, f, k, unit, double.NaN, ols.Sigma[f] * ols.Sigma[f])
+                        with { ReplicateTerm = false };
+                    continue;
+                }
+                results[s] = Read(results[s], fit.Status[f], fit.Coefficient, fit.StandardError, fit.DegreesOfFreedom, fit.PValue,
+                    f, k, unit, fit.GroupVariance[f], fit.ResidualVariance[f]);
+                if (fit.Status[f] == FeatureFitStatus.Fitted && sites[s].cells.Count >= MinMeasuredRunsForScatter) ownScatter.Add(fit.ResidualVariance[f]);
             }
         }
 
@@ -323,46 +342,53 @@ public static class SiteTraitEffects
             {
                 if (link.DepthSlope != 0 && depth == null)
                     throw new ArgumentException("The fallback detection link has a depth term; supply RunDepth.", nameof(options));
-                var own = withCounts.Where(s => HasOwnScatter(sites[s].cells.Where(t => double.IsFinite(t.measured)).Select(t => replicate[t.cell.Run]), Replicated(s))).ToList();
-                var borrowing = withCounts.Except(own).ToList();
-                foreach (var (batch, borrowed, withReplicateTerm) in new[] { true, false }.SelectMany(term => new[]
-                    {
-                        (own.Where(s => Replicated(s) == term).ToList(), false, term),
-                        (borrowing.Where(s => Replicated(s) == term).ToList(), true, term),
-                    }))
+                LogitNormalMixedModelFit FitCounted(IReadOnlyList<int> batch, double[] residualVariance, bool replicateTerm)
                 {
-                    if (batch.Count == 0) continue;
-                    double scatter = double.NaN;
-                    if (borrowed)
-                    {
-                        if (ownScatter[withReplicateTerm].Count == 0)
-                        {
-                            foreach (int s in batch) results[s] = results[s] with { Status = "NoScatterToBorrow", ReplicateTerm = withReplicateTerm };
-                            continue;
-                        }
-                        scatter = Median(ownScatter[withReplicateTerm].ToArray());
-                    }
-                    var y = new double[batch.Count, runs.Count];
                     var counts = new BinomialCount?[batch.Count, runs.Count];
                     for (int f = 0; f < batch.Count; f++)
-                    {
-                        for (int r = 0; r < runs.Count; r++) y[f, r] = double.NaN;
-                        foreach (var t in sites[batch[f]].cells)
-                        {
-                            if (double.IsFinite(t.measured)) y[f, runIndex[t.cell.Run]] = t.measured;
-                            else counts[f, runIndex[t.cell.Run]] = t.count;
-                        }
-                    }
+                        foreach (var t in sites[batch[f]].cells) counts[f, runIndex[t.cell.Run]] = t.count;
                     // Only the trait is tested: each tested coefficient costs two more ML fits per site.
-                    var fit = LogitNormalMixedModel.Fit(y, counts, design, groups, link, depth,
-                        Enumerable.Repeat(scatter, batch.Count).ToArray(), names, testedCoefficients: TraitOnly, groupTerm: withReplicateTerm);
+                    return LogitNormalMixedModel.Fit(Responses(batch), counts, design, groups, link, depth, residualVariance, names,
+                        testedCoefficients: TraitOnly, groupTerm: replicateTerm);
+                }
+
+                var replicated = withCounts.Where(Replicated).ToList();
+                var own = replicated.Where(s => HasOwnScatter(sites[s].cells.Where(t => double.IsFinite(t.measured)).Select(t => replicate[t.cell.Run]))).ToList();
+                foreach (var (batch, borrowed) in new[] { (own, false), (replicated.Except(own).ToList(), true) })
+                {
+                    if (batch.Count == 0) continue;
+                    if (borrowed && ownScatter.Count == 0)
+                    {
+                        foreach (int s in batch) results[s] = results[s] with { Status = "NoScatterToBorrow" };
+                        continue;
+                    }
+                    var fit = FitCounted(batch, Enumerable.Repeat(borrowed ? Median(ownScatter) : double.NaN, batch.Count).ToArray(), replicateTerm: true);
                     for (int f = 0; f < batch.Count; f++)
                     {
                         int s = batch[f];
                         results[s] = Read(results[s], fit.Status[f], fit.Coefficient, fit.StandardError, fit.DegreesOfFreedom, fit.PValue,
-                            f, k, unit, withReplicateTerm ? fit.GroupVariance[f] : double.NaN, fit.ResidualVariance[f])
-                            with { ResidualVarianceBorrowed = borrowed, Link = link, ReplicateTerm = withReplicateTerm };
-                        if (!borrowed && fit.Status[f] == FeatureFitStatus.Fitted) ownScatter[withReplicateTerm].Add(fit.ResidualVariance[f]);
+                            f, k, unit, fit.GroupVariance[f], fit.ResidualVariance[f]) with { ResidualVarianceBorrowed = borrowed, Link = link };
+                        if (!borrowed && fit.Status[f] == FeatureFitStatus.Fitted) ownScatter.Add(fit.ResidualVariance[f]);
+                    }
+                }
+
+                var unreplicated = withCounts.Where(s => !Replicated(s)).ToList();
+                if (unreplicated.Count > 0)
+                {
+                    // The counted sites first, so that site f of the batch is feature f of the spread.
+                    var spread = LinearModel.Fit(Responses(unreplicated.Concat(measuredOnly.Where(s => !Replicated(s))).ToList()), design, names);
+                    if (ModeratedVariances(spread, unreplicated.Count) is not var (variance, df, borrowed))
+                        foreach (int s in unreplicated) results[s] = results[s] with { Status = "NoScatterToBorrow", ReplicateTerm = false };
+                    else
+                    {
+                        var fit = FitCounted(unreplicated, variance, replicateTerm: false);
+                        for (int f = 0; f < unreplicated.Count; f++)
+                        {
+                            int s = unreplicated[f];
+                            results[s] = Read(results[s], fit.Status[f], fit.Coefficient, fit.StandardError, (g, _) => df[g],
+                                (g, j) => 2 * StudentT.CDF(0, 1, df[g], -Math.Sqrt(fit.LikelihoodRatio(g, j))),
+                                f, k, unit, double.NaN, fit.ResidualVariance[f]) with { ResidualVarianceBorrowed = borrowed[f], Link = link, ReplicateTerm = false };
+                        }
                     }
                 }
             }
@@ -375,14 +401,36 @@ public static class SiteTraitEffects
     }
 
     /// <summary>
-    /// With Sampling, whether a site's measured runs, given by their replicates, can estimate its own run-to-run variance:
-    /// at least <see cref="MinMeasuredRunsForScatter"/> of them, and, when the fit has the replicate term, a replicate
-    /// measured in two (D87). Without the term the measured runs' spread is the one variance (D88).
+    /// With Sampling and the replicate term, whether a site's measured runs, given by their replicates, can estimate its own
+    /// run-to-run variance: at least <see cref="MinMeasuredRunsForScatter"/> of them, and a replicate measured in two (D87).
     /// </summary>
-    private static bool HasOwnScatter(IEnumerable<string> measuredReplicates, bool replicateTerm)
+    private static bool HasOwnScatter(IEnumerable<string> measuredReplicates)
     {
         var perReplicate = measuredReplicates.GroupBy(r => r, StringComparer.Ordinal).Select(g => g.Count()).ToList();
-        return perReplicate.Sum() >= MinMeasuredRunsForScatter && (!replicateTerm || perReplicate.Any(n => n >= 2));
+        return perReplicate.Sum() >= MinMeasuredRunsForScatter && perReplicate.Any(n => n >= 2);
+    }
+
+    /// <summary>
+    /// With Sampling and no replicate term, each site's run-to-run variance and the df of its test (ptmQtl D94): the spread of
+    /// its measured runs about the design (s² at d df, when d &gt; 0), moderated by the prior that every site's spread gives
+    /// (s0² at d0 df, <see cref="EmpiricalBayes.FitPrior"/>), as limma's eBayes does: (d0·s0² + d·s²) / (d0 + d), tested at
+    /// d0 + d df. A site whose measured runs leave no df takes s0² at d0 df (borrowed). Null with fewer than
+    /// <see cref="MinSitesForScatterPrior"/> sites to fit the prior from.
+    /// </summary>
+    /// <param name="spread">The measured log odds' least-squares fit to the design, one feature per site.</param>
+    /// <param name="count">How many of its features, from the first, are wanted.</param>
+    private static (double[] variance, double[] df, bool[] borrowed)? ModeratedVariances(LinearModelFit spread, int count)
+    {
+        var ownDf = spread.DfResidual.Select((d, f) => spread.Status[f] == FeatureFitStatus.Fitted && d > 0 ? (double)d : 0).ToArray();
+        if (ownDf.Count(d => d > 0) < MinSitesForScatterPrior) return null;
+        var own = spread.Sigma.Select((sd, f) => ownDf[f] > 0 ? sd * sd : double.NaN).ToArray();
+        var prior = EmpiricalBayes.FitPrior(own, ownDf, estimator: VariancePriorEstimator.MarginalLikelihood);
+        double typical = prior.Scale.First(double.IsFinite), pooledDf = ownDf.Sum();
+        var sites = Enumerable.Range(0, count).ToList();
+        return (sites.Select(f => ownDf[f] == 0 || double.IsPositiveInfinity(prior.Df) ? typical
+                : (prior.Df * typical + ownDf[f] * own[f]) / (prior.Df + ownDf[f])).ToArray(),
+            sites.Select(f => Math.Min(prior.Df + ownDf[f], pooledDf)).ToArray(),
+            sites.Select(f => ownDf[f] == 0).ToArray());
     }
 
     /// <summary>
