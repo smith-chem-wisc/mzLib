@@ -44,6 +44,13 @@ public static class IrtCalibration
     /// <summary>Equal stretches of the anchors' time span over which <see cref="IrtCalibrationOptions.MinimumBinShare"/> is judged.</summary>
     public const int DensityBins = 20;
 
+    /// <summary>Stub for the red commit.</summary>
+    public const int MinimumCovariateAnchors = 200;
+
+    /// <summary>Stub for the red commit.</summary>
+    public static IrtCalibrationModel FitWithCovariates(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
+        IrtCalibrationOptions? options = null) => throw new NotImplementedException();
+
     /// <exception cref="ArgumentNullException"><paramref name="anchors"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="ArgumentException">
@@ -324,6 +331,12 @@ public sealed record IrtCalibrationModel
     /// <see cref="IrtCalibrationOptions.MinimumBinShare"/>) are not counted, so this can be fewer than were given.
     /// </summary>
     public int AnchorCount { get; init; }
+
+    /// <summary>Stub for the red commit.</summary>
+    public IReadOnlyList<double> Coefficients { get; init; } = Array.Empty<double>();
+
+    /// <summary>Stub for the red commit.</summary>
+    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates) => throw new NotImplementedException();
 
     /// <summary>The earliest retention time among the anchors the fit used; the map is fitted from here.</summary>
     public RtMinutes FirstAnchor => new(_knotRt[0]);
