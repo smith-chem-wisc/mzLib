@@ -77,8 +77,9 @@ public static class IrtCalibration
     /// Covariates of differing lengths or not finite, or anything <see cref="Fit"/> refuses.
     /// </exception>
     public static IrtCalibrationModel FitWithCovariates(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
-        IrtCalibrationOptions? options = null)
+        IrtCalibrationOptions? options = null, bool drift = false)
     {
+        if (drift) throw new NotImplementedException();
         ArgumentNullException.ThrowIfNull(anchors);
         int count = anchors.Count == 0 ? 0 : anchors[0].Covariates?.Count ?? throw new ArgumentNullException(nameof(anchors), "An anchor's covariates are null.");
         foreach (var anchor in anchors)
@@ -457,6 +458,10 @@ public sealed record IrtCalibrationModel
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="covariates"/> is null.</exception>
     /// <exception cref="ArgumentException">Not as many covariates as <see cref="Coefficients"/>.</exception>
+    public IReadOnlyList<double> DriftCoefficients { get; init; } = Array.Empty<double>();
+
+    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates, RtMinutes at) => throw new NotImplementedException();
+
     public Irt Expected(Irt predicted, IReadOnlyList<double> covariates)
     {
         ArgumentNullException.ThrowIfNull(covariates);
