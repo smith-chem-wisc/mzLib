@@ -45,6 +45,9 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
         _model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), latentFactors);
     }
 
+    public static ChronologerSteepnessPredictor CreatePtm(
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) => throw new NotImplementedException();
+
     /// <summary>The factors the model predicts, after the length factor.</summary>
     public int LatentFactors { get; }
 

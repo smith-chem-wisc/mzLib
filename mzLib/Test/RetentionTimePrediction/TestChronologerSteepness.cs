@@ -102,4 +102,39 @@ public class TestChronologerSteepness
         predictor.Dispose();
         Assert.Throws<ObjectDisposedException>(() => predictor.PredictCovariates(peptides));
     }
+    /// <summary>
+    /// The shipped steepness model (D22 step 2, round 1) goes with ChronologerPtm: the same encoder and slots, so it
+    /// gives covariates wherever ChronologerPtm predicts, the label and modifications the published weights refuse included.
+    /// </summary>
+    [TestCase("PEPTIDEK", "PEPTIDEK")]
+    [TestCase("[Multiplex Label:TMT18 on X]PEPTIDEK[Multiplex Label:TMT18 on K]", "PEPTIDEK")]
+    [TestCase("PEPTIDER[Common Biological:Citrullination on R]K", "PEPTIDERK")]
+    public void TheShippedModelGivesCovariatesWhereChronologerPtmPredicts(string fullSequence, string baseSequence)
+    {
+        using var steepness = ChronologerSteepnessPredictor.CreatePtm();
+        using var ptm = ChronologerRetentionTimePredictor.CreatePtm();
+        var peptide = new SequenceOnly(fullSequence, baseSequence);
+
+        var result = steepness.PredictCovariates([peptide]).Single();
+
+        Assert.That(ptm.PredictRetentionTimeEquivalent(peptide, out _), Is.Not.Null, "premise: ChronologerPtm predicts it");
+        Assert.That(steepness.LatentFactors, Is.EqualTo(2));
+        Assert.That(result.Covariates, Is.Not.Null);
+        Assert.That(result.Covariates!.Count, Is.EqualTo(3));
+        Assert.That(result.Covariates.All(double.IsFinite), Is.True);
+        Assert.That(result.Covariates[0], Is.EqualTo(ChronologerSteepnessPredictor.LengthFactor(baseSequence)));
+    }
+
+    [Test]
+    public void TheShippedModelsFactorsDifferFromPeptideToPeptide()
+    {
+        using var steepness = ChronologerSteepnessPredictor.CreatePtm(SequenceConversionHandlingMode.ReturnNull);
+
+        var results = steepness.PredictCovariates([new SequenceOnly("PEPTIDEK", "PEPTIDEK"), new SequenceOnly("LLGLLAWWFLLK", "LLGLLAWWFLLK"),
+            new SequenceOnly("PEPXIDEK", "PEPXIDEK")]);
+
+        Assert.That(results[0].Covariates![1], Is.Not.EqualTo(results[1].Covariates![1]));
+        Assert.That(results[0].Covariates![2], Is.Not.EqualTo(results[1].Covariates![2]));
+        Assert.That(results[2].Covariates, Is.Null, "what ChronologerPtm refuses");
+    }
 }
