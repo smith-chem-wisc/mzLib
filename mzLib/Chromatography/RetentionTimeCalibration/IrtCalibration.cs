@@ -44,12 +44,125 @@ public static class IrtCalibration
     /// <summary>Equal stretches of the anchors' time span over which <see cref="IrtCalibrationOptions.MinimumBinShare"/> is judged.</summary>
     public const int DensityBins = 20;
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// With fewer anchors, <see cref="FitWithCovariates"/> fits no coefficients (they are zero) and the curve is the plain
+    /// fit: as MetaMorpheus's DIA composition model, which also fits a run's anchors on peptide terms.
+    /// </summary>
     public const int MinimumCovariateAnchors = 200;
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>Rounds of fitting the curve and the coefficients in turn.</summary>
+    private const int CovariateRounds = 3;
+
+    /// <summary>
+    /// Fits a run's calibration together with covariates of each anchor: the curve's iRT at an anchor's time is the
+    /// anchor's iRT plus <see cref="IrtCalibrationModel.Coefficients"/> times its covariates. For a predicted iRT whose error
+    /// depends, run by run, on properties of the peptide: a model trained on long gradients misses a steeper one by an
+    /// amount that grows with the peptide's sensitivity to steepness, which differs from peptide to peptide.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The curve and the coefficients are fitted in turn (backfitting): the curve onto iRT plus the current shift
+    /// (<see cref="Fit"/>, robust as ever), then the coefficients by least squares of the curve's residuals on the
+    /// covariates, with an intercept the curve absorbs, refitted without anchors beyond 3 robust SDs, twice. Fitting them
+    /// together matters: fitted only on the residuals of a plain fit, the curve has already bent to take part of the
+    /// covariates' effect.
+    /// </para>
+    /// <para>
+    /// Without covariates (all of length 0) this is <see cref="Fit"/>. With fewer than <see cref="MinimumCovariateAnchors"/>
+    /// anchors the coefficients are zero.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="anchors"/>, or an anchor's covariates, is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// Covariates of differing lengths or not finite, or anything <see cref="Fit"/> refuses.
+    /// </exception>
     public static IrtCalibrationModel FitWithCovariates(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
-        IrtCalibrationOptions? options = null) => throw new NotImplementedException();
+        IrtCalibrationOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(anchors);
+        int count = anchors.Count == 0 ? 0 : anchors[0].Covariates?.Count ?? throw new ArgumentNullException(nameof(anchors), "An anchor's covariates are null.");
+        foreach (var anchor in anchors)
+        {
+            if (anchor.Covariates is null)
+                throw new ArgumentNullException(nameof(anchors), "An anchor's covariates are null.");
+            if (anchor.Covariates.Count != count)
+                throw new ArgumentException($"Every anchor needs {count} covariates; one has {anchor.Covariates.Count}.", nameof(anchors));
+            if (anchor.Covariates.Any(c => !double.IsFinite(c)))
+                throw new ArgumentException("Every covariate must be finite.", nameof(anchors));
+        }
+        var plain = anchors.Select(a => (a.Rt, a.Irt)).ToList();
+        if (count == 0)
+            return Fit(plain, options);
+        if (anchors.Count < MinimumCovariateAnchors)
+            return Fit(plain, options) with { Coefficients = new double[count] };
+
+        var coefficients = new double[count];
+        IrtCalibrationModel model = Fit(plain, options);
+        for (int round = 0; round < CovariateRounds; round++)
+        {
+            var current = model;
+            coefficients = CovariateCoefficients(anchors, a => current.ToIrt(a.Rt).Value - a.Irt.Value, count);
+            var shifted = coefficients;
+            model = Fit(anchors.Select(a => (a.Rt, new Irt(a.Irt.Value + Shift(shifted, a.Covariates)))).ToList(), options);
+        }
+        return model with { Coefficients = coefficients };
+    }
+
+    /// <summary>The coefficients of covariates times shift, by least squares with an intercept, refitted twice without
+    /// anchors beyond 3 robust SDs (1.4826 x the median absolute deviation) of the fit before.</summary>
+    private static double[] CovariateCoefficients(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
+        Func<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates), double> residual, int count)
+    {
+        var rows = anchors.Select(a => (X: a.Covariates, Y: residual(a))).Where(r => double.IsFinite(r.Y)).ToList();
+        double[] solution = LeastSquares(rows, count);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var fitted = solution;
+            var left = rows.Select(r => r.Y - fitted[0] - Shift(fitted.Skip(1).ToArray(), r.X)).ToArray();
+            double median = left.Median();
+            double scale = 1.4826 * left.Select(v => Math.Abs(v - median)).Median();
+            if (!(scale > 0))
+                break;
+            var kept = rows.Where((_, i) => Math.Abs(left[i] - median) <= 3 * scale).ToList();
+            if (kept.Count <= count + 1)
+                break;
+            solution = LeastSquares(kept, count);
+        }
+        return solution.Skip(1).ToArray();
+    }
+
+    /// <summary>Intercept then coefficients, by the normal equations (a vanishing ridge keeps a degenerate column solvable).</summary>
+    private static double[] LeastSquares(List<(IReadOnlyList<double> X, double Y)> rows, int count)
+    {
+        int n = count + 1;
+        var xtx = new double[n, n];
+        var xty = new double[n];
+        var x = new double[n];
+        foreach (var (covariates, y) in rows)
+        {
+            x[0] = 1;
+            for (int k = 0; k < count; k++)
+                x[k + 1] = covariates[k];
+            for (int i = 0; i < n; i++)
+            {
+                xty[i] += x[i] * y;
+                for (int j = 0; j < n; j++)
+                    xtx[i, j] += x[i] * x[j];
+            }
+        }
+        for (int i = 0; i < n; i++)
+            xtx[i, i] += 1e-9 * (1 + xtx[i, i]);
+        return MathNet.Numerics.LinearAlgebra.Matrix<double>.Build.DenseOfArray(xtx)
+            .Solve(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.DenseOfArray(xty)).ToArray();
+    }
+
+    private static double Shift(IReadOnlyList<double> coefficients, IReadOnlyList<double> covariates)
+    {
+        double sum = 0;
+        for (int k = 0; k < coefficients.Count; k++)
+            sum += coefficients[k] * covariates[k];
+        return sum;
+    }
 
     /// <exception cref="ArgumentNullException"><paramref name="anchors"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
@@ -332,11 +445,28 @@ public sealed record IrtCalibrationModel
     /// </summary>
     public int AnchorCount { get; init; }
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// The run's coefficients on the anchors' covariates (<see cref="IrtCalibration.FitWithCovariates"/>): this run's map finds
+    /// an analyte at its iRT plus these times its covariates. Empty for a plain fit.
+    /// </summary>
     public IReadOnlyList<double> Coefficients { get; init; } = Array.Empty<double>();
 
-    /// <summary>Stub for the red commit.</summary>
-    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates) => throw new NotImplementedException();
+    /// <summary>
+    /// Where this run's map finds an analyte with this iRT and these covariates: the iRT plus <see cref="Coefficients"/>
+    /// times the covariates. For a plain fit, with no covariates, the iRT itself.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="covariates"/> is null.</exception>
+    /// <exception cref="ArgumentException">Not as many covariates as <see cref="Coefficients"/>.</exception>
+    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates)
+    {
+        ArgumentNullException.ThrowIfNull(covariates);
+        if (covariates.Count != Coefficients.Count)
+            throw new ArgumentException($"This calibration has {Coefficients.Count} coefficients; got {covariates.Count} covariates.", nameof(covariates));
+        double shift = 0;
+        for (int k = 0; k < covariates.Count; k++)
+            shift += Coefficients[k] * covariates[k];
+        return new Irt(predicted.Value + shift);
+    }
 
     /// <summary>The earliest retention time among the anchors the fit used; the map is fitted from here.</summary>
     public RtMinutes FirstAnchor => new(_knotRt[0]);
