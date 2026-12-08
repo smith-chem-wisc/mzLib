@@ -11,7 +11,7 @@ using Quantification.Differential;
 namespace Test.Quantification.Differential;
 
 /// <summary>
-/// The STAT1 runner on an isobaric table (MSstatsTMT's protein summary, REQ-QP-15 PLAN 6k): two plexes of seven channels
+/// The STAT1 runner on an isobaric table (MSstatsTMT's protein summary, REQ-QP-15 PLAN 6k, GR-35): two plexes of seven channels
 /// (three A, three B, a pooled reference), several ions per protein, B = A + 1 in log2 for three proteins against 100
 /// unchanged ones, each plex run at its own level. The polish sets the ions' levels aside, the reference channel is no
 /// sample, and the effect is recovered after normalization, which needs the unchanged background to align on. Then, against R
@@ -117,7 +117,8 @@ public class DifferentialAnalysisTmtTests
         var fitted = result.Rows.Where(r => DifferentialStatus.IsFitted(r.Status)).Select(r => r.FeatureId).Distinct();
         Assert.That(fit.ModelUsed, Is.EqualTo(DifferentialConstants.ProteinSummary));
         Assert.That(fit.FeatureIds, Is.EquivalentTo(fitted));
-        Assert.That(fit.PriorVariance, Is.All.EqualTo(result.Metadata.Models.Single().Prior!.Variance!.Value));
+        Assert.That(result.Metadata.Models.Single().Prior!.Trended, Is.True);
+        Assert.That(fit.PriorVariance.Concat(fit.Log2PeptideValues!), Is.All.GreaterThan(0));
         Assert.That(fit.ResidualVariance, Is.All.GreaterThan(0));
     }
 
@@ -154,10 +155,9 @@ public class DifferentialAnalysisTmtTests
             Assert.That(row.NPeptides, Is.EqualTo(4), "four peptides, each one ion in each of two plex runs (M5b ruling 13)");
         }
         var model = result.Metadata.Models.Single();
-        Assert.That(model.Formula, Is.EqualTo("log2 protein_summary ~ plex_run + condition"),
+        Assert.That(model.Formula, Is.EqualTo("log2 protein_summary ~ plex + condition"),
             "one value per protein and sample leaves no random term, and plex is never also a batch column");
         Assert.That((model.RobustRule, model.DfMethod), Is.EqualTo(((string?)null, DifferentialConstants.DfResidual)));
-        Assert.That(model.Prior!.Variance, Is.Not.Null.And.GreaterThan(0), "the prior variance, from whichever part has a fit");
         Assert.That(result.Metadata.Normalization.Single().Setting, Is.EqualTo(IsobaricNormalization.ChannelThenProteinMedian));
     }
 
@@ -215,8 +215,8 @@ public class DifferentialAnalysisTmtTests
         StatisticalReportWriter.Build(result.Metadata, result.Rows, result.Diagnostics, result.Decisions).Markdown;
 
     /// <summary>
-    /// The report says at its top that the MSstatsTMT method was used, then gives its eight steps as this run took them, where
-    /// mzLib differs from the R package, and the references. The decisions file's settings line names the method too.
+    /// The report says at its top that the MSstatsTMT method was used, then gives its steps as this run took them, where mzLib differs
+    /// from the R package, and the references, numbered as they are cited. The decisions file's settings line names the method too.
     /// </summary>
     [Test]
     public void TheReportGivesTheMSstatsTMTMethodItsDifferencesAndItsReferences()
@@ -224,26 +224,40 @@ public class DifferentialAnalysisTmtTests
         var result = RunReference(1);
         string report = Report(result);
 
-        Assert.That(report.IndexOf("estimated by the **MSstatsTMT method** (Huang et al., 2020)", StringComparison.Ordinal),
+        Assert.That(report.IndexOf("estimated by the **MSstatsTMT method** (Huang et al., 2020), with variances shared between proteins as in **DEqMS**", StringComparison.Ordinal),
             Is.InRange(0, report.IndexOf("## 1. Methods", StringComparison.Ordinal)), "before everything else");
-        string method = report[report.IndexOf("### The MSstatsTMT method", StringComparison.Ordinal)..report.IndexOf("## 2. Design", StringComparison.Ordinal)];
-        for (int step = 1; step <= 8; step++) Assert.That(method, Does.Contain($"\n{step}. **"));
-        Assert.That(method, Does.Contain("3. **Channel normalization.** Each channel's median").And.Contain("5. **Protein normalization.** In each plex run")
+        string method = Method(report);
+        Assert.That(method, Does.Contain("3. **Normalization.** Each channel's median").And.Contain("5. **Protein normalization.** In each plex, each sample's median")
             .And.Contain("by least squares. No value was down-weighted").And.Contain("| normalization | ion medians | ion medians, then protein medians |"));
-        Assert.That(method, Does.Contain("The 40 protein groups with two or more usable ions, and the 4 with one ion in one plex run (`moderated_t`)"));
-        Assert.That(method, Does.Contain("not the R package").And.Contain("| missing values | imputed").And.Contain("| plex runs | a random effect | a fixed effect |"));
-        foreach (string doi in new[] { "10.1074/mcp.RA120.002105", "10.1093/bioinformatics/btu305", "10.2202/1544-6115.1027", "10.1111/j.2517-6161.1995.tb02031.x" })
+        Assert.That(method, Does.Contain("The 40 protein groups with two or more usable ions, and the 4 with one in one plex run (`moderated_t`)"));
+        Assert.That(method, Does.Contain("not the R package").And.Contain("| missing values | imputed").And.Contain("| plex runs | a random effect |"));
+        Assert.That(References(method), Is.EqualTo(new[] { "Huang", "Choi", "Tukey", "Smyth", "Zhu", "Benjamini" }));
+        foreach (string doi in new[] { "10.1074/mcp.RA120.002105", "10.1093/bioinformatics/btu305", "10.2202/1544-6115.1027", "10.1074/mcp.TIR119.001646", "10.1111/j.2517-6161.1995.tb02031.x" })
             Assert.That(method, Does.Contain("https://doi.org/" + doi));
-        Assert.That(method, Does.Contain("Tukey, J. W.").And.Not.Contain("[6]").And.Not.Contain("\n6. Kuznetsova"), "no mixed model, so no reference for one");
-        Assert.That(result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.Settings).Facts, Does.Contain("the MSstatsTMT method (Huang et al. 2020")
+        Assert.That(result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.Settings).Facts, Does.Contain("MSstatsTMT's (Huang et al. 2020")
             .And.Contain("normalization global_channel_median,"), "never the label-free default's name");
 
-        Assert.That(Report(RunReference(2)), Does.Contain("linear mixed model by REML with Satterthwaite's degrees of freedom [6]").And.Contain("\n6. Kuznetsova"),
-            "a sample injected twice");
-        Assert.That(Report(RunReference(1, new DifferentialSettings())), Does.Contain("5. **Protein normalization.** None: too few proteins")
-            .And.Contain("3. **Channel normalization.** Each channel's median").And.Not.Contain("| normalization |"), "44 proteins, fewer than 100");
-        Assert.That(Report(RunReference(1, new DifferentialSettings { Normalization = SharedPeptideNormalization.None })), Does.Contain("3. **Channel normalization.** None.")
-            .And.Contain("5. **Protein normalization.** None.\n").And.Contain("| normalization | ion medians | none |"));
+        string animals = Method(Report(RunReference(1, individual: "animal")));
+        Assert.That(animals, Does.Contain("linear mixed model by REML with Satterthwaite's degrees of freedom [4]").And.Contain("None: each protein has its own, because an individual has several values."));
+        Assert.That(References(animals), Is.EqualTo(new[] { "Huang", "Choi", "Tukey", "Kuznetsova", "Benjamini" }));
+        Assert.That(Method(Report(RunReference(1, new DifferentialSettings()))), Does.Contain("5. **Protein normalization.** None: too few proteins")
+            .And.Contain("3. **Normalization.** Each channel's median").And.Not.Contain("| normalization |"), "44 proteins, fewer than 100");
+        Assert.That(Method(Report(RunReference(1, new DifferentialSettings { Normalization = SharedPeptideNormalization.None }))), Does.Contain("3. **Normalization.** None.")
+            .And.Contain("5. **Protein normalization.** None.").And.Contain("| normalization | ion medians | none |"));
+    }
+
+    /// <summary>The report's section on the method.</summary>
+    internal static string Method(string report) =>
+        report[report.IndexOf("### The MSstats", StringComparison.Ordinal)..report.IndexOf("## 2. Design", StringComparison.Ordinal)];
+
+    /// <summary>The first author of each reference, after checking that every citation in the text has one, and every one a citation.</summary>
+    internal static string[] References(string method)
+    {
+        int at = method.IndexOf("References:", StringComparison.Ordinal);
+        var listed = method[at..].Split((char)10).Select(l => l.Split(". ", 2)).Where(l => l.Length == 2 && int.TryParse(l[0], out _)).ToList();
+        var cited = System.Text.RegularExpressions.Regex.Matches(method[..at], "[[]([0-9]+)]").Select(m => int.Parse(m.Groups[1].Value)).Distinct().Order();
+        Assert.That(listed.Select(l => int.Parse(l[0])), Is.EqualTo(cited));
+        return listed.Select(l => l[1].Split(',')[0]).ToArray();
     }
 
     private static List<Dictionary<string, string>> Read(string file)
@@ -281,20 +295,21 @@ public class DifferentialAnalysisTmtTests
     }
 
     /// <summary>
-    /// One injection: medpolish, the two normalizations and limma give the runner's effect, SE, df, p and adjusted p for every
-    /// protein. The four proteins with one ion in one run are moderated apart.
+    /// With one injection of each plex, and with two polished together: medpolish, the two normalizations and limma give the runner's
+    /// effect, SE, df, p and adjusted p for every protein. The four proteins with one ion in one run are moderated apart.
     /// </summary>
-    [Test]
-    public void TheProteinSummaryAgreesWithMedpolishAndLimma()
+    [TestCase(1, "once")]
+    [TestCase(2, "twice")]
+    public void TheProteinSummaryAgreesWithMedpolishAndLimma(int injections, string layout)
     {
-        var rows = RunReference(1).Rows.ToDictionary(r => r.FeatureId);
-        var reference = Read("tmt_summary_results.tsv").Where(r => r["layout"] == "once").ToList();
+        var rows = RunReference(injections).Rows.ToDictionary(r => r.FeatureId);
+        var reference = Read("tmt_summary_results.tsv").Where(r => r["layout"] == layout).ToList();
 
         Assert.That(rows.Keys, Is.EquivalentTo(reference.Select(r => r["protein"])));
         foreach (var r in reference)
         {
             var row = rows[r["protein"]];
-            bool oneIon = string.CompareOrdinal(row.FeatureId, "P40") > 0;
+            bool oneIon = injections == 1 && string.CompareOrdinal(row.FeatureId, "P40") > 0;
             Assert.That((row.Status, row.ModelUsed), Is.EqualTo(oneIon
                 ? (DifferentialStatus.FittedSinglePeptide, DifferentialConstants.ModeratedT)
                 : (DifferentialStatus.Fitted, DifferentialConstants.ProteinSummary)), row.FeatureId);
@@ -308,20 +323,15 @@ public class DifferentialAnalysisTmtTests
     }
 
     /// <summary>
-    /// Two injections of each plex give each sample two values, so the sample is a random term (lme4's estimates). An animal with a
-    /// sample in each plex is one too; an individual label that only repeats the sample's changes nothing.
+    /// An animal with a sample in each plex is a random term, and then nothing is moderated; an individual label that only repeats the
+    /// sample's changes nothing.
     /// </summary>
     [Test]
-    public void ASampleInjectedTwiceOrAnAnimalMeasuredTwiceIsARandomTerm()
+    public void AnAnimalInTwoPlexesIsARandomTerm()
     {
-        var twice = RunReference(2);
-        foreach (var r in Read("tmt_summary_results.tsv").Where(r => r["layout"] == "twice"))
-            Assert.That(twice.Rows.Single(x => x.FeatureId == r["protein"]).Log2Effect, Is.EqualTo(Num(r["estimate"])).Within(1e-5), r["protein"]);
-
-        string Formula(DifferentialAnalysisResult result) => result.Metadata.Models.First(m => m.ModelUsed == DifferentialConstants.ProteinSummary).Formula;
-        Assert.That(Formula(twice), Is.EqualTo("log2 protein_summary ~ plex_run + condition + (1|sample)"));
-        Assert.That(Formula(RunReference(1, individual: "animal")), Is.EqualTo("log2 protein_summary ~ plex_run + condition + (1|individual)"));
-        Assert.That(Formula(RunReference(2, individual: "animal")), Is.EqualTo("log2 protein_summary ~ plex_run + condition + (1|individual/sample)"));
+        var result = RunReference(1, individual: "animal");
+        Assert.That(result.Metadata.Models.Select(m => m.Formula).First(), Is.EqualTo("log2 protein_summary ~ plex + condition + (1|individual)"));
+        Assert.That(result.Metadata.Models.Select(m => m.Prior!.Df), Is.All.Zero);
         Assert.That(RunReference(1, individual: "sample").Rows.Select(r => r.PValue), Is.EqualTo(RunReference(1).Rows.Select(r => r.PValue)));
     }
 
@@ -345,7 +355,7 @@ public class DifferentialAnalysisTmtTests
 
         var normalization = result.Metadata.Normalization.Single();
         Assert.That((normalization.Setting, normalization.ReferenceSetSize), Is.EqualTo((IsobaricNormalization.GlobalChannelMedian, 0)));
-        Assert.That(normalization.Warnings, Has.Count.EqualTo(2).And.Some.Contains("plex1.run1: ").And.Some.Contains("fewer than 100"));
+        Assert.That(normalization.Warnings, Has.Count.EqualTo(2).And.Some.Contains("plex1: ").And.Some.Contains("fewer than 100"));
         Assert.That(result.Rows.Select(r => r.Normalization), Is.All.EqualTo(IsobaricNormalization.GlobalChannelMedian));
 
         var evened = RunReference(1).Metadata.Normalization.Single().PerSampleShift;

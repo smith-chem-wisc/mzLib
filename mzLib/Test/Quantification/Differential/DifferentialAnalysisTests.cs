@@ -106,11 +106,11 @@ public class DifferentialAnalysisTests
         Assert.That(Row(result, "P5", "c1").Status, Is.EqualTo(DifferentialStatus.BelowSupport(DifferentialConstants.NoUniquePeptides)));
         Assert.That(Row(result, "P5", "c1").Log2Effect, Is.Null);
 
-        // covariates_fitted: the group is the comparison's own factor, so a full peptide model shows its random sample term
-        // only; the t-test row and a row with no fit show nothing. design_sha256: one stratum, one hash, on every row.
-        Assert.That(Row(result, "P1", "c1").CovariatesFitted, Is.EqualTo("sample(random)"));
-        Assert.That(Row(result, "P4", "c2").CovariatesFitted, Is.Null);
-        Assert.That(Row(result, "P5", "c1").CovariatesFitted, Is.Null);
+        // covariates_fitted: the group is the comparison's own factor and the only term. design_sha256: one stratum, one hash, on
+        // every row. Nothing is reweighted, whatever the setting.
+        Assert.That(result.Rows.Select(r => r.CovariatesFitted), Is.All.Null);
+        Assert.That(Row(result, "P1", "c1").ModelUsed, Is.EqualTo(DifferentialConstants.ProteinSummary));
+        Assert.That((Row(result, "P1", "c1").Robust, Row(result, "P1", "c1").RobustFellBack), Is.EqualTo(((bool?)false, (bool?)null)));
         Assert.That(result.Rows.Select(r => r.DesignSha256).Distinct().Single(), Does.Match("^[0-9a-f]{64}$"));
     }
 
@@ -189,28 +189,26 @@ public class DifferentialAnalysisTests
         Assert.That(recorded.Select(d => d.Facts), Is.All.EqualTo("no value in batch=b2"));
         Assert.That(result.Decisions.Select(d => d.Rule), Has.None.EqualTo(DifferentialDecisionRules.MeansNotEstimable));
         Assert.That(result.Rows.Where(r => r.FeatureId == "FULL1"), Is.All.Matches<DifferentialResult>(r => r.MeanNumerator is not null));
-        Assert.That(result.Rows.Where(r => r.FeatureId == "FULL1").Select(r => r.CovariatesFitted), Is.All.EqualTo("batch;sample(random)"));
-        Assert.That(only.Select(r => r.CovariatesFitted), Is.All.EqualTo("sample(random)"), "batch left out of its own fit");
+        Assert.That(result.Rows.Where(r => r.FeatureId == "FULL1").Select(r => r.CovariatesFitted), Is.All.EqualTo("batch"));
+        Assert.That(only.Select(r => r.CovariatesFitted), Is.All.Null, "batch left out of its own fit");
     }
 
     /// <summary>
-    /// A protein never measured in batch b3, and measured in batch b2 only through a peptide it has nowhere else: b2 is a
-    /// batch it was measured in, yet its data cannot tell batch b2 from that peptide, so a mean weighing them differently (b2
-    /// half of the samples of b1 and b2, the peptide a quarter of the peptides) cannot be estimated even over the batches it
-    /// was measured in (ruling 18): both means are left empty and recorded, and the effect is still reported.
+    /// A protein never measured in batch b3, whose samples fall in three parts that share no peptide: two in batch b1, and all it
+    /// has of b2. Its data cannot tell batch b2 from that part, so a mean weighing them differently (b2 a quarter of the samples of b1
+    /// and b2, the part a third of the parts) cannot be estimated even over the batches it was measured in (ruling 18): both means
+    /// are left empty and recorded, and the effect is still reported.
     /// </summary>
     [Test]
     public void AMeanItsDataCannotGiveEvenOverTheBatchesItWasMeasuredInIsLeftEmptyAndRecorded()
     {
         var rng = new Random(11);
-        string BatchOf(string id) => (Array.IndexOf(Ids, id) % 3) switch { 0 => "b2", 1 => "b3", _ => "b1" };
-        var inB1 = Ids.Where(s => BatchOf(s) == "b1").ToArray();
-        var inB2 = Ids.Where(s => BatchOf(s) == "b2").ToArray();
+        string BatchOf(string id) => id switch { "s3" or "s6" => "b2", "s9" => "b3", _ => "b1" };
         var peptides = new List<PeptideRunValues>();
         foreach (var protein in new[] { "FULL1", "FULL2" })
             for (int k = 0; k < 3; k++) peptides.Add(Peptide(rng, $"{protein}PEP{k}", protein, k * 0.5, Ids));
-        for (int k = 0; k < 3; k++) peptides.Add(Peptide(rng, $"CONFPEP{k}", "CONF", k * 0.5, inB1));
-        peptides.Add(Peptide(rng, "CONFPEP3", "CONF", 0.2, inB2));
+        foreach (var (k, part) in new[] { (0, "s1 s4 s7"), (1, "s1 s4 s7"), (2, "s2 s5 s8"), (3, "s2 s5 s8"), (4, "s3 s6") })
+            peptides.Add(Peptide(rng, $"CONFPEP{k}", "CONF", k * 0.3, part.Split(' ')));
         var groups = new[] { "FULL1", "FULL2", "CONF" }.Select(g => new ProteinGroupInfo(g, 0, false, false)).ToArray();
         var runs = Ids.Select(s => new ObservationRun(s, s)).ToList();
         var request = Request() with
@@ -239,67 +237,114 @@ public class DifferentialAnalysisTests
     }
 
     /// <summary>
-    /// robust_fell_back (ruling 8, DATA-DEFINITIONS v3.21): a robust mixed-model row says whether its reweighting settled
-    /// (here every one did: false); a moderated_t row is never reweighted and an evidence-only row has no fit, so both leave
-    /// it empty; with robust weighting off no row carries it.
+    /// Ruling 19: SPLIT has peptide X in some samples of every group and Y in the rest. No peptide links the two sets, so each is
+    /// summarized alone and the groups are compared within them. APART has X in group A only, and Y in B and C: a median polish of all
+    /// its samples would say B is A's equal, but nothing compares them, so those comparisons are confounded and C against B is fitted.
     /// </summary>
     [Test]
-    public void RobustFellBackIsSetOnRobustMixedModelRowsOnly()
+    public void SamplesThatNoPeptideLinksAreNotComparedWithEachOther()
     {
-        var result = DifferentialAnalysis.Run(Request(), maxThreads: 1);
+        var rng = new Random(5);
+        var result = DifferentialAnalysis.Run(With(Request(), new[] { "SPLIT", "APART" }, new[]
+        {
+            Peptide(rng, "SPLITX", "SPLIT", 0, new[] { "s1", "s2", "s4", "s7" }), Peptide(rng, "SPLITY", "SPLIT", 5, new[] { "s3", "s5", "s6", "s8", "s9" }),
+            Peptide(rng, "APARTX", "APART", 0, new[] { "s1", "s2", "s3" }), Peptide(rng, "APARTY", "APART", 5, new[] { "s4", "s5", "s6", "s7", "s8", "s9" }),
+        }), maxThreads: 1);
 
-        var mixed = result.Rows.Where(r => r.Status == DifferentialStatus.Fitted).ToList();
-        Assert.That(mixed, Is.Not.Empty);
-        Assert.That(mixed.Select(r => r.RobustFellBack), Is.All.EqualTo(false));
-        Assert.That(result.Rows.Where(r => r.Status != DifferentialStatus.Fitted).Select(r => r.RobustFellBack), Is.All.Null);
-        Assert.That(result.Decisions.Any(d => d.Rule == DifferentialDecisionRules.RobustFellBack), Is.False);
+        foreach (var (contrast, truth) in new[] { ("c1", 1.0), ("c2", 2.0), ("c3", 1.0) })
+        {
+            Assert.That(Row(result, "SPLIT", contrast).Status, Is.EqualTo(DifferentialStatus.Fitted));
+            Assert.That(Row(result, "SPLIT", contrast).Log2Effect, Is.EqualTo(truth).Within(0.2), contrast);
+        }
+        Assert.That(new[] { "c1", "c2", "c3" }.Select(c => Row(result, "APART", c).Status),
+            Is.EqualTo(new[] { AnalysisDesign.NotEstimableConfounded, AnalysisDesign.NotEstimableConfounded, DifferentialStatus.Fitted }));
+        Assert.That(Row(result, "APART", "c3").Log2Effect, Is.EqualTo(1).Within(0.2));
+        Assert.That(result.Decisions.Where(d => d.Rule == DifferentialDecisionRules.SeparateParts).Select(d => d.FeatureId), Is.EqualTo(new[] { "APART", "SPLIT" }));
+        Assert.That(DifferentialDecisionRules.Ruling(DifferentialDecisionRules.SeparateParts), Is.EqualTo("M5b-19"));
+    }
 
-        var plain = DifferentialAnalysis.Run(Request() with { Settings = Request().Settings with { Robust = false } }, maxThreads: 1);
-        Assert.That(plain.Rows.Select(r => r.RobustFellBack), Is.All.Null);
-        Assert.That(plain.Rows.Where(r => r.Status == DifferentialStatus.Fitted).Select(r => r.Robust), Is.All.EqualTo(false));
+    /// <summary>A request with more proteins and peptides in its table.</summary>
+    private static DifferentialRequest With(DifferentialRequest request, IEnumerable<string> groups, IEnumerable<PeptideRunValues> peptides)
+    {
+        var runs = Ids.Select(s => new ObservationRun(s, s)).ToList();
+        return request with
+        {
+            Table = ObservationTable.Build(runs, runs.Select(r => r.FileName),
+                request.Table!.Peptides.Select((pep, p) => new PeptideRunValues(pep.FullSequence, pep.BaseSequence, pep.ProteinGroups,
+                    Ids.Select((id, s) => (id, v: request.Table.Log2Intensity(p, s))).Where(t => !double.IsNaN(t.v))
+                        .ToDictionary(t => t.id, t => new RunValue(Math.Pow(2, t.v), ObservationState.Quantified)))).Concat(peptides),
+                request.Table.ProteinGroups.Values.Concat(groups.Select(g => new ProteinGroupInfo(g, 0, false, false))), QuantBasis.MsmsOnly),
+        };
+    }
+
+    private static DifferentialRequest Individuals(Func<string, string> individual, Func<string, string>? group = null) => Request() with
+    {
+        Samples = Ids.Select(s => new AnalysisSample(s) { Individual = individual(s), Factors = new Dictionary<string, string> { ["group"] = (group ?? GroupOf)(s) } }).ToList(),
+    };
+
+    /// <summary>
+    /// Ruling 20: two samples of one individual in one group are repeats. Their protein values are averaged, so a one-peptide protein
+    /// gives what it gives with the two samples' log2 values averaged beforehand, and the support rule counts individuals: with one
+    /// in each group, no row has a number.
+    /// </summary>
+    [Test]
+    public void SeveralSamplesOfOneIndividualInAGroupAreOneValue()
+    {
+        // s1 and s2 are one individual of A; every other sample is its own.
+        var request = Individuals(s => s == "s2" ? "s1" : s);
+        var result = DifferentialAnalysis.Run(request, maxThreads: 1);
+        int s1 = 0, s2 = 1;
+        var averaged = Ids.Where(s => s != "s2").ToList();
+        var table = ObservationTable.Build(averaged.Select(s => new ObservationRun(s, s)).ToList(), averaged, request.Table!.Peptides.Select((pep, p) =>
+            new PeptideRunValues(pep.FullSequence, pep.BaseSequence, pep.ProteinGroups, averaged.Select(s => (s, v: s == "s1"
+                    ? (request.Table.Log2Intensity(p, s1) + request.Table.Log2Intensity(p, s2)) / 2 : request.Table.Log2Intensity(p, Array.IndexOf(Ids, s))))
+                .Where(t => !double.IsNaN(t.v)).ToDictionary(t => t.s, t => new RunValue(Math.Pow(2, t.v), ObservationState.Quantified)))),
+            request.Table.ProteinGroups.Values, QuantBasis.MsmsOnly);
+        var before = DifferentialAnalysis.Run(request with { Table = table, Samples = request.Samples.Where(s => s.SampleId != "s2").ToList() }, maxThreads: 1);
+
+        foreach (string contrast in new[] { "c1", "c2", "c3" })
+        {
+            var (row, expected) = (Row(result, "P4", contrast), Row(before, "P4", contrast));
+            Assert.That(row.Log2Effect, Is.EqualTo(expected.Log2Effect!.Value).Within(1e-9), contrast);
+            Assert.That(row.PValue, Is.EqualTo(expected.PValue!.Value).Within(1e-6).Percent, contrast);
+        }
+        Assert.That((Row(result, "P4", "c1").NSamplesDenominator, Row(result, "P4", "c1").NObservations), Is.EqualTo(((int?)3, (int?)8)), "three samples, two values of A");
+        Assert.That(result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.RepeatsAveraged).Facts, Does.EndWith(": s1"));
+        Assert.That(result.Metadata.Models.Select(m => m.Formula), Is.All.EqualTo("log2 protein_summary ~ group"));
+
+        var one = DifferentialAnalysis.Run(Individuals(GroupOf), maxThreads: 1);
+        Assert.That(one.Rows.Select(r => r.PValue), Is.All.Null);
+        Assert.That(Row(one, "P1", "c1").Status, Is.EqualTo("below_support:min_2_per_side"));
+        Assert.That(Row(one, "P1", "c1").StatusDetail, Is.EqualTo("individuals with a value: numerator 1, denominator 1 (samples: 3, 3)"));
     }
 
     /// <summary>
-    /// Ruling 16: a protein with two peptides but one value per sample (X in s1, s2, s4, s7; Y in the rest) cannot have its
-    /// sample term estimated, so it is fitted with no random term (least squares, residual df) instead of being refused, and
-    /// the decisions record says so. It is moderated in a family of its own (ruling 17): alone there, it has no prior.
+    /// Ruling 20: an individual in several groups is information. Each individual (s1, s4 and s7, and so on) is in all three groups, so
+    /// it is a random term and no variance is shared between proteins: each estimate's df is its own. When two individuals are each in
+    /// one group at two times, nothing says how much individuals differ, so the groups cannot be compared and the times can.
     /// </summary>
     [Test]
-    public void AProteinWithOneValuePerSampleIsFittedWithoutItsSampleTerm()
+    public void AnIndividualInSeveralGroupsIsARandomTermAndNothingIsModerated()
     {
-        var request = Request();
-        var rng = new Random(5);
-        var peptides = new List<PeptideRunValues>
+        string Who(string s) => "d" + Array.IndexOf(Ids, s) % 3;
+        var paired = DifferentialAnalysis.Run(Individuals(Who), maxThreads: 1);
+
+        var row = Row(paired, "P1", "c2");
+        Assert.That((row.Status, row.CovariatesFitted, row.DfMethod), Is.EqualTo((DifferentialStatus.Fitted, "individual(random)", DifferentialConstants.DfSatterthwaite)));
+        Assert.That(row.Log2Effect, Is.EqualTo(2).Within(0.15));
+        Assert.That(row.Df, Is.LessThanOrEqualTo(6.001), "nine values and three groups: no prior's df are added");
+        Assert.That(paired.Metadata.Models.Select(m => m.Prior!.Df), Is.All.Zero);
+        Assert.That(paired.Decisions.Count(d => d.Rule == DifferentialDecisionRules.NotModerated), Is.EqualTo(1));
+        Assert.That(paired.Decisions.Select(d => d.Rule), Has.None.EqualTo(DifferentialDecisionRules.NoPrior));
+
+        var request = Individuals(s => s is "s1" or "s2" or "s3" or "s7" ? "x" : "y", s => s is "s1" or "s2" or "s3" or "s7" ? "A" : "B") with
         {
-            Peptide(rng, "SPLITX", "SPLIT", 0, new[] { "s1", "s2", "s4", "s7" }),
-            Peptide(rng, "SPLITY", "SPLIT", 0.5, new[] { "s3", "s5", "s6", "s8", "s9" }),
+            Contrasts = new[] { DifferentialContrastRequest.Between("group", "B", "A"), DifferentialContrastRequest.Between("time", "t2", "t1") },
+            Spec = new DesignSpec { Factors = new[] { new FactorSpec("group", "A"), new FactorSpec("time", "t1") } },
         };
-        var runs = Ids.Select(s => new ObservationRun(s, s)).ToList();
-        var table = ObservationTable.Build(runs, runs.Select(r => r.FileName),
-            request.Table!.Peptides.Select((pep, p) => new PeptideRunValues(pep.FullSequence, pep.BaseSequence, pep.ProteinGroups,
-                Ids.Select((id, s) => (id, v: request.Table.Log2Intensity(p, s))).Where(t => !double.IsNaN(t.v))
-                    .ToDictionary(t => t.id, t => new RunValue(Math.Pow(2, t.v), ObservationState.Quantified)))).Concat(peptides),
-            request.Table.ProteinGroups.Values.Append(new ProteinGroupInfo("SPLIT", 0, false, false)), QuantBasis.MsmsOnly);
-
-        var result = DifferentialAnalysis.Run(request with { Table = table }, maxThreads: 1);
-
-        var split = result.Rows.Where(r => r.FeatureId == "SPLIT").ToList();
-        Assert.That(split.Select(r => r.Status), Is.All.EqualTo(DifferentialStatus.Fitted));
-        Assert.That(split.Select(r => r.ModelUsed), Is.All.EqualTo(DifferentialConstants.MixedModelReduced));
-        Assert.That(Row(result, "P1", "c1").ModelUsed, Is.EqualTo(DifferentialConstants.MixedModel));
-        var reducedModel = result.Metadata.Models.Single(m => m.ModelUsed == DifferentialConstants.MixedModelReduced);
-        Assert.That(reducedModel.Prior!.Df, Is.EqualTo(0), "one protein in the family: no prior (ruling 5)");
-        Assert.That(reducedModel.Formula, Does.Contain("only the random terms each protein's values can estimate"));
-        Assert.That(result.Metadata.Models.Single(m => m.ModelUsed == DifferentialConstants.MixedModel).Prior!.Features, Is.EqualTo(3),
-            "P1, P2 and P3, not SPLIT");
-        Assert.That(split.Select(r => r.DfMethod), Is.All.EqualTo(DifferentialConstants.DfResidual));
-        Assert.That(Row(result, "SPLIT", "c2").Log2Effect, Is.EqualTo(2).Within(0.2));
-        Assert.That(Row(result, "P1", "c1").DfMethod, Is.EqualTo(DifferentialConstants.DfSatterthwaite));
-        var dropped = result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.RandomTermsDropped);
-        Assert.That(dropped.FeatureId, Is.EqualTo("SPLIT"));
-        Assert.That(dropped.Facts, Does.Contain("(1|sample)").And.Contain("9 value(s)"));
-        Assert.That(dropped.Effect, Does.Contain("no random term"));
-        Assert.That(split.Select(r => r.CovariatesFitted), Is.All.Null, "no term besides the group, no random term");
+        request = request with { Samples = request.Samples.Select(s => s with
+            { Factors = new Dictionary<string, string>(s.Factors) { ["time"] = Array.IndexOf(Ids, s.SampleId) % 2 == 0 ? "t1" : "t2" } }).ToList() };
+        Assert.That(Row(DifferentialAnalysis.Run(request, maxThreads: 1), "P1", "c1").PValue, Is.Null, "one individual a group");
     }
 
     /// <summary>
@@ -333,7 +378,7 @@ public class DifferentialAnalysisTests
 
         Assert.DoesNotThrow(() => DifferentialResultWriter.Write(TextWriter.Null, result.Rows, DifferentialHeaderStyle.Machine));
         var c2 = result.Rows.Where(r => r.ContrastId == "c2" && DifferentialStatus.IsFitted(r.Status)).ToList();
-        Assert.That(c2.Select(r => r.ModelUsed).Distinct(), Is.EquivalentTo(new[] { DifferentialConstants.MixedModel, DifferentialConstants.ModeratedT }));
+        Assert.That(c2.Select(r => r.ModelUsed).Distinct(), Is.EquivalentTo(new[] { DifferentialConstants.ProteinSummary, DifferentialConstants.ModeratedT }));
         Assert.That(c2.Select(r => r.FamilySize), Is.All.EqualTo(c2.Count));
     }
 
