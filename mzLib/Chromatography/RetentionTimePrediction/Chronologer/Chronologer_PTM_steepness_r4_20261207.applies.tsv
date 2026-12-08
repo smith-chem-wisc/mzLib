@@ -1,0 +1,32 @@
+# Where the steepness covariates of Chronologer_PTM_steepness_r4_20261207 apply (the iRT project's D25): unmodified
+# peptides always; a modification class when the test split had at least 200 of its rows and the covariates did not
+# widen its spread there (IrtHarness steepguard on steepclasses' test table). Every other class keeps the plain calibration.
+label_class	peptidoform_class	test_rows	test_spread_plain	test_spread_steepness	applies
+TMT	unmodified	631102	0.02670	0.02370	yes
+TMT	Oxidation	49064	0.02983	0.02677	yes
+TMT	Acetylation	10259	0.04803	0.05426	no
+TMT	Two or more types	2136	0.07135	0.06841	yes
+TMT	Phosphorylation	1753	0.05150	0.06415	no
+TMT	Methylation	1532	0.11692	0.12450	no
+TMT	Hydroxylation	870	0.02764	0.02903	no
+TMT	Succinylation	396	0.06696	0.08181	no
+TMTpro	unmodified	495009	0.03235	0.02976	yes
+TMTpro	Phosphorylation	14134	0.07848	0.09127	no
+TMTpro	Acetylation	8684	0.05194	0.04535	yes
+TMTpro	Oxidation	6848	0.05851	0.05075	yes
+TMTpro	Two or more types	2443	0.07154	0.09588	no
+TMTpro	Methylation	800	0.08262	0.06052	yes
+unlabelled	unmodified	1506305	0.02240	0.01805	yes
+unlabelled	Oxidation	83829	0.03420	0.02776	yes
+unlabelled	Carbamylation	66792	0.05610	0.05324	yes
+unlabelled	Deamidation	62733	0.03650	0.03262	yes
+unlabelled	Ammonia loss	31433	0.05204	0.04687	yes
+unlabelled	Two or more types	29770	0.07090	0.06965	yes
+unlabelled	Acetylation	24266	0.03415	0.02828	yes
+unlabelled	Hydroxylation	24051	0.04457	0.03985	yes
+unlabelled	Phosphorylation	8379	0.03678	0.03893	no
+unlabelled	Methylation	6232	0.12896	0.11595	yes
+unlabelled	Water loss	4030	0.05946	0.05542	yes
+unlabelled	Citrullination	3799	0.08462	0.08812	no
+unlabelled	Succinylation	980	0.08696	0.09613	no
+unlabelled	Ubiquitination (GG)	211	0.07863	0.06645	yes
