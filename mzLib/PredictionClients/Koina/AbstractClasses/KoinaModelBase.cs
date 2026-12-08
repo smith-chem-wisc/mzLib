@@ -209,7 +209,7 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
     /// The other modes leave it unpredicted with the warning; RemoveIncompatibleElements cannot do better, because
     /// Koina does not say which part of the input it refused.
     /// </remarks>
-    protected async Task<(List<TModelOutput> Predictions, IReadOnlyDictionary<int, WarningException> RefusedInputs)> RequestPredictionsAsync(
+    protected virtual async Task<(List<TModelOutput> Predictions, IReadOnlyDictionary<int, WarningException> RefusedInputs)> RequestPredictionsAsync(
         List<TModelInput> validInputs,
         bool[] validInputsMask,
         Func<IReadOnlyList<string>, List<TModelInput>, List<TModelOutput>> responseToPredictions)
