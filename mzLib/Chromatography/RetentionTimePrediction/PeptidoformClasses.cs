@@ -1,3 +1,5 @@
+using Omics.Modifications;
+
 namespace Chromatography.RetentionTimePrediction;
 
 /// <summary>
@@ -24,20 +26,26 @@ public static class PeptidoformClasses
     /// <summary>The control class for metal-cation calls: reported, never a parity class.</summary>
     public const string MetalAdduct = "Metal adduct";
 
-    /// <summary>The label class: <see cref="Unlabelled"/> without a "Multiplex Label", otherwise the label's.</summary>
+    /// <summary>
+    /// The label class: <see cref="Unlabelled"/> without a "Multiplex Label"; otherwise its kit
+    /// (<see cref="IsobaricMassTag.TryGetTagType"/>) folded into <see cref="Tmt"/>, <see cref="TmtPro"/>, "iTRAQ" or
+    /// "DiLeu", or "other label" for a kit it does not know.
+    /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="fullSequence"/> is null.</exception>
     public static string LabelClassOf(string fullSequence)
     {
         ArgumentNullException.ThrowIfNull(fullSequence);
         foreach (var label in Labels(fullSequence))
             if (IsLabel(label))
-            {
-                string n = label.ToLowerInvariant();
-                if (n.Contains("tmtpro") || n.Contains("tmt16") || n.Contains("tmt18")) return TmtPro;
-                if (n.Contains("tmt")) return Tmt;
-                if (n.Contains("itraq")) return "iTRAQ";
-                return "other label";
-            }
+                return IsobaricMassTag.TryGetTagType(label[MultiplexLabelPrefix.Length..], out var kit)
+                    ? kit switch
+                    {
+                        IsobaricMassTagType.TMT6 or IsobaricMassTagType.TMT10 or IsobaricMassTagType.TMT11 => Tmt,
+                        IsobaricMassTagType.TMT16 or IsobaricMassTagType.TMT18 => TmtPro,
+                        IsobaricMassTagType.iTRAQ4 or IsobaricMassTagType.iTRAQ8 => "iTRAQ",
+                        _ => "DiLeu",
+                    }
+                    : "other label";
         return Unlabelled;
     }
 
@@ -72,7 +80,10 @@ public static class PeptidoformClasses
         }
     }
 
-    private static bool IsLabel(string label) => label.StartsWith("Multiplex Label:", StringComparison.Ordinal);
+    /// <summary>How MetaMorpheus writes an isobaric label in a full sequence: "[Multiplex Label:TMT10 on K]".</summary>
+    private const string MultiplexLabelPrefix = "Multiplex Label:";
+
+    private static bool IsLabel(string label) => label.StartsWith(MultiplexLabelPrefix, StringComparison.Ordinal);
 
     /// <summary>The name without its "Type:" prefix and " on X" site.</summary>
     private static string NameOf(string label)
