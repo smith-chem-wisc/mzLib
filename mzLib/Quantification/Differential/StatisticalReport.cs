@@ -10,11 +10,12 @@ namespace Quantification.Differential;
 /// <summary>
 /// One fit's per-feature values for the mean-variance diagnostic, as limma's <c>plotSA</c> draws it: each feature's average
 /// log2 intensity, its residual variance (s^2) and the empirical-Bayes prior variance it was moderated toward (s0^2; the
-/// same value for every feature under a constant prior). The four lists are aligned on <see cref="FeatureIds"/>.
+/// same value for every feature under a constant prior). With a trended prior, also what it follows: log2 of how many peptide
+/// values stand, on average, behind each of the feature's values. The lists are aligned on <see cref="FeatureIds"/>.
 /// </summary>
 public sealed record DiagnosticFit(string Stratum, string? QuantBasis, string Method, string ModelUsed, string Grain,
     IReadOnlyList<string> FeatureIds, IReadOnlyList<double> AverageLog2, IReadOnlyList<double> ResidualVariance,
-    IReadOnlyList<double> PriorVariance);
+    IReadOnlyList<double> PriorVariance, IReadOnlyList<double>? Log2PeptideValues = null);
 
 /// <summary>
 /// One stratum's per-sample log2 values in one quant basis, for the sample-correlation diagnostic. <see cref="Values"/> has
@@ -116,6 +117,10 @@ public static class StatisticalReportWriter
         md.Append($"Analysis `{metadata.AnalysisId}` (`{DifferentialMetadata.Version}`). Generated from `")
             .Append(DifferentialResultWriter.MetadataFileName).Append("` and `").Append(DifferentialResultWriter.ResultsFileName)
             .Append("`; nothing here is written by hand.\n\n");
+        if (ProteinsSummarized(metadata))
+            md.Append("Protein changes were estimated by the ").Append(Isobaric(ordered) ? "**MSstatsTMT method** (Huang et al., 2020)" : "**MSstats method** (Choi et al., 2014)")
+                .Append(", with variances shared between proteins as in **DEqMS** (Zhu et al., 2020). Section 1 gives every step, where mzLib differs ")
+                .Append("from the R packages, and the references.\n\n");
         Methods(md, metadata, ordered);
         Design(md, metadata);
         Results(md, ordered);
@@ -138,7 +143,7 @@ public static class StatisticalReportWriter
             if (!fits.Add((f.Stratum, f.QuantBasis ?? "", f.Method, f.ModelUsed, f.Grain)))
                 throw new ArgumentException($"{at} appears twice.", nameof(diagnostics));
             int n = f.FeatureIds.Count;
-            if (f.AverageLog2.Count != n || f.ResidualVariance.Count != n || f.PriorVariance.Count != n)
+            if (f.AverageLog2.Count != n || f.ResidualVariance.Count != n || f.PriorVariance.Count != n || (f.Log2PeptideValues?.Count ?? n) != n)
                 throw new ArgumentException($"{at} has {n} feature ids but {f.AverageLog2.Count} average intensities, " +
                                             $"{f.ResidualVariance.Count} residual variances and {f.PriorVariance.Count} prior variances.",
                     nameof(diagnostics));
@@ -202,9 +207,9 @@ public static class StatisticalReportWriter
             if (model.RobustRule is { } robust) md.Append($"; robust weighting: {robust}");
             if (model.Prior is { } p)
             {
-                md.Append(p.Trended
+                md.Append(p.Df == 0 ? "; no variance prior" : p.Trended
                     ? $"; a trended empirical-Bayes variance prior (`{p.Estimator}`) with {PriorDf(p.Df)} degrees of freedom, its variance " +
-                      "depending on the average intensity (see the mean-variance figure)"
+                      "differing between features (see the mean-variance figure)"
                     : $"; an empirical-Bayes variance prior (`{p.Estimator}`) with {PriorDf(p.Df)} degrees of freedom and variance " +
                       $"{Num(p.Variance ?? double.NaN)}");
                 md.Append($", fitted on {Int(p.Features)} features");
@@ -212,7 +217,7 @@ public static class StatisticalReportWriter
             md.Append(".\n");
         }
         md.Append('\n');
-        if (m.Settings.Robust) md.Append("Outlying values were down-weighted (robust weighting on).\n\n");
+        if (m.Settings.Robust && !ProteinsSummarized(m)) md.Append("Outlying values were down-weighted (robust weighting on).\n\n");
 
         md.Append($"**Tests.** Every comparison is tested two-sided. Each estimate is reported with its standard error, a ")
             .Append($"{Num(m.Settings.CiLevel * 100)}% confidence interval (t-based, on the stated degrees of freedom), its test ")
@@ -231,7 +236,102 @@ public static class StatisticalReportWriter
             .Append("adjusted p < 0.05 in section 3 are descriptive only (ASA statements, 2016 and 2019).\n\n");
         if (m.Settings.Seed is { } seed)
             md.Append($"**Seed.** Random seed: {seed.ToString(CultureInfo.InvariantCulture)}.\n\n");
+        if (ProteinsSummarized(m)) SummaryMethod(md, m, rows);
     }
+
+    /// <summary>Whether the run tested protein summaries (<see cref="ProteinSummary"/>).</summary>
+    private static bool ProteinsSummarized(DifferentialMetadata m) =>
+        m.Models.Any(x => x.ModelUsed is DifferentialConstants.ProteinSummary or DifferentialConstants.ProteinSummaryReduced);
+
+    /// <summary>Whether the rows are an isobaric table's: no quant basis, and not DIA.</summary>
+    private static bool Isobaric(IReadOnlyList<DifferentialResult> rows) =>
+        rows.Any(r => r.QuantBasis is null && r.QuantStyle != DifferentialConstants.DiaStyle);
+
+    /// <summary>The method as this run used it: its steps, where it differs from MSstats, and its references.</summary>
+    private static void SummaryMethod(StringBuilder md, DifferentialMetadata m, IReadOnlyList<DifferentialResult> rows)
+    {
+        bool isobaric = Isobaric(rows), dia = rows.Any(r => r.QuantStyle == DifferentialConstants.DiaStyle);
+        bool proteins = m.Normalization.Any(n => n.Setting == IsobaricNormalization.ChannelThenProteinMedian);
+        bool normalized = m.Normalization.Any(n => n.Setting != IsobaricNormalization.None);
+        bool mixed = m.Models.Any(x => x.DfMethod == DifferentialConstants.DfSatterthwaite);
+        bool moderated = m.Models.Any(x => x.Prior is { Df: not 0 });
+        string name = isobaric ? "MSstatsTMT" : "MSstats", ion = isobaric ? "ion" : dia ? "precursor" : "peptide";
+        int Tested(bool one) => rows.Where(r => DifferentialStatus.IsFitted(r.Status) && r.ModelUsed == DifferentialConstants.ModeratedT == one)
+            .Select(r => (r.Stratum, r.QuantBasis, r.FeatureId)).Distinct().Count();
+
+        var references = new List<string>();
+        string Cite(string reference)
+        {
+            if (!references.Contains(reference)) references.Add(reference);
+            return $"[{Int(references.IndexOf(reference) + 1)}]";
+        }
+
+        md.Append($"### The {name} method\n\n")
+            .Append(isobaric
+                ? $"Isobaric (TMT or iTRAQ) protein changes were estimated by the method of MSstatsTMT {Cite(MSstatsTmt)}, the isobaric member of the MSstats family {Cite(MSstats)}"
+                : $"Protein changes were estimated by the method of MSstats {Cite(MSstats)}")
+            .Append($": each protein's {ion}s are summarized to one value per sample, and those values are tested with a linear model. The calculation is ")
+            .Append("mzLib's own, not the R package.").Append(isobaric
+                ? " An ion is a peptide with its modifications and charge; a plex run is one injection of a plex, all its fractions together.\n\n"
+                : dia ? " A precursor is a peptide with its modifications and charge.\n\n" : " A peptide is a sequence with its modifications.\n\n");
+        var steps = new List<string>
+        {
+            isobaric
+                ? "**One value per ion and plex run.** Of an ion's identifications in a plex run, the one with the largest summed reporter intensity was used. " +
+                  "An ion with a reporter in only one or two channels was left out."
+                : $"**One value per {ion} and sample.** {(dia ? "T" : "Fractions were summed, and t")}echnical replicates were averaged.",
+            $"**{char.ToUpperInvariant(ion[0])}{ion[1..]}s used.** Those {(ion == "peptide" ? "" : "of peptides ")}unique to one protein group, with a value in at least " +
+            $"{Int(DifferentialAnalysis.UsableMinimumSamples)} of the stratum's samples.{(isobaric ? " Pooled reference and unused channels were left out." : "")}",
+            "**Normalization.** " + (!normalized ? "None." : isobaric
+                ? "Each channel's median log2 ion intensity was made equal, over all plex runs."
+                : "As the normalization paragraph above says."),
+            $"**Protein summary.** {(isobaric ? "In each plex, " : "")}Tukey's median polish {Cite(Tukey)} of a protein's log2 {ion} values gave it one value per sample, setting aside " +
+            $"each {ion}'s own level (as R's medpolish: at most 10 rounds, tolerance 0.01). No missing value was imputed. Where no chain of shared {ion}s linked a protein's samples, each " +
+            "linked set was summarized alone, and the sets were not compared.",
+        };
+        if (isobaric)
+            steps.Add("**Protein normalization.** " + (proteins
+                ? "In each plex, each sample's median protein was made equal, over the proteins with a value in every sample. A plex left as it was is in the normalization warnings above."
+                : normalized ? "None: too few proteins had a value in every sample (see the normalization warnings above)." : "None."));
+        steps.Add("**Repeats.** Samples of one individual with the same design were averaged to one value per protein.");
+        steps.Add($"**Test.** Each protein's values were fitted to the design{(isobaric ? " and their plex" : "")}, as the model formulas above show, by least squares" + (mixed
+            ? $", or as a linear mixed model by REML with Satterthwaite's degrees of freedom {Cite(LmerTest)} where an individual has several values. A protein whose values cannot estimate how individuals differ was fitted without that term"
+            : "") + ". No value was down-weighted.");
+        steps.Add("**Shared variances.** " + (moderated
+            ? $"The proteins' variances were moderated by empirical Bayes {Cite(Smyth)}, toward a value that depends on how many {ion} values stand behind each protein value, as in DEqMS {Cite(DEqMS)}. " +
+              $"The {Int(Tested(one: false))} protein groups with two or more usable {ion}s, and the {Int(Tested(one: true))} with one{(isobaric ? " in one plex run" : "")} (`{DifferentialConstants.ModeratedT}`), were moderated " +
+              $"separately{(m.Strata.Count > 1 ? " (counted once per stratum)" : "")}." + (mixed ? " Not in a stratum where an individual has several values: there, each protein has its own." : "")
+            : "None: each protein has its own" + (mixed ? ", because an individual has several values." : ".")));
+        steps.Add($"**Multiple testing.** Benjamini-Hochberg {Cite(BenjaminiHochberg)}.");
+        for (int i = 0; i < steps.Count; i++) md.Append($"{Int(i + 1)}. {steps[i]}\n");
+
+        md.Append($"\nWhere this differs from {(isobaric ? "MSstatsTMT 2.20.0" : "MSstats 4.20.0")}'s defaults:\n\n| | {name} | here |\n|---|---|---|\n")
+            .Append("| missing values | imputed before the polish, by an accelerated failure time model | not imputed |\n");
+        if (isobaric)
+            md.Append("| pooled reference channels | used to align the plex runs | not used |\n| plex runs | a random effect | a plex is a fixed effect, its runs polished together |\n")
+                .Append(proteins ? "| normalization | ion medians | ion medians, then protein medians |\n" : normalized ? "" : "| normalization | ion medians | none |\n");
+        else
+            md.Append($"| normalization | the runs' median intensities made equal | {(normalized ? "as above" : "none")} |\n| features used | the 100 most intense of a protein | all |\n");
+        md.Append($"| repeats of one individual | a random effect | averaged |\n| variances | {(isobaric ? "moderated only if asked" : "not moderated")} | {(moderated ? "moderated, by peptide count" : "not moderated")} |\n\n");
+        md.Append("References:\n\n");
+        for (int i = 0; i < references.Count; i++) md.Append($"{Int(i + 1)}. {references[i]}\n");
+        md.Append('\n');
+    }
+
+    private const string MSstats = "Choi, M.; Chang, C.-Y.; Clough, T.; Broudy, D.; Killeen, T.; MacLean, B.; Vitek, O. MSstats: an R package for statistical analysis of " +
+        "quantitative mass spectrometry-based proteomic experiments. *Bioinformatics* **2014**, 30 (17), 2524-2526. https://doi.org/10.1093/bioinformatics/btu305";
+    private const string MSstatsTmt = "Huang, T.; Choi, M.; Tzouros, M.; Golling, S.; Pandya, N. J.; Banfai, B.; Dunkley, T.; Vitek, O. MSstatsTMT: Statistical Detection of " +
+        "Differentially Abundant Proteins in Experiments with Isobaric Labeling and Multiple Mixtures. *Mol. Cell. Proteomics* **2020**, 19 (10), 1706-1723. " +
+        "https://doi.org/10.1074/mcp.RA120.002105";
+    private const string Tukey = "Tukey, J. W. *Exploratory Data Analysis*; Addison-Wesley: Reading, MA, **1977**.";
+    private const string Smyth = "Smyth, G. K. Linear Models and Empirical Bayes Methods for Assessing Differential Expression in Microarray Experiments. *Stat. Appl. Genet. " +
+        "Mol. Biol.* **2004**, 3 (1), 1-25. https://doi.org/10.2202/1544-6115.1027";
+    private const string DEqMS = "Zhu, Y.; Orre, L. M.; Zhou Tran, Y.; Mermelekas, G.; Johansson, H. J.; Malyutina, A.; Anders, S.; Lehti\u00f6, J. DEqMS: A Method for Accurate " +
+        "Variance Estimation in Differential Protein Expression Analysis. *Mol. Cell. Proteomics* **2020**, 19 (6), 1047-1057. https://doi.org/10.1074/mcp.TIR119.001646";
+    private const string LmerTest = "Kuznetsova, A.; Brockhoff, P. B.; Christensen, R. H. B. lmerTest Package: Tests in Linear Mixed Effects Models. *J. Stat. Softw.* **2017**, " +
+        "82 (13), 1-26. https://doi.org/10.18637/jss.v082.i13";
+    private const string BenjaminiHochberg = "Benjamini, Y.; Hochberg, Y. Controlling the False Discovery Rate: A Practical and Powerful Approach to Multiple Testing. " +
+        "*J. R. Stat. Soc. B* **1995**, 57 (1), 289-300. https://doi.org/10.1111/j.2517-6161.1995.tb02031.x";
 
     private static string NormalizationSentence(DifferentialNormalizationInfo n) => n.Setting switch
     {
@@ -244,6 +344,11 @@ public static class StatisticalReportWriter
             "had a value in every one; the differences were measured again on the shifted values until the shifts stopped changing, " +
             "and the shifts were centred to average 0.",
         "none" => "not normalized.",
+        IsobaricNormalization.ChannelThenProteinMedian =>
+            "each channel's median log2 intensity in each plex run was moved to the median of those medians over every plex " +
+            "run (decoy, contaminant and entrapment rows left out; MSstatsTMT's global normalization); then, within each plex, " +
+            $"each sample's median protein was evened, over the proteins with a value in every sample (at least {Int(n.ReferenceSetSize)} in each plex evened; " +
+            $"{Int(n.MinimumReferenceSetSize)} required).",
         "global_channel_median" =>
             "each channel's median log2 intensity in each plex run was moved to the median of those medians over every plex " +
             "run (decoy, contaminant and entrapment rows left out; MSstatsTMT's global normalization).",
@@ -360,7 +465,8 @@ public static class StatisticalReportWriter
             int points = DiagnosticFigures.MeanVariancePoints(fit).Count;
             Add("mean_variance", $"Mean-variance: stratum `{fit.Stratum}`{Basis(fit.QuantBasis)}, `{fit.Grain}`, `{fit.ModelUsed}`",
                 DiagnosticFigures.MeanVariance($"Mean-variance: {fit.Stratum}{(fit.QuantBasis is null ? "" : ", " + fit.QuantBasis)}, {fit.ModelUsed}", fit),
-                $"Each feature's sqrt(sigma), the square root of its residual standard deviation, against its average log2 intensity, for " +
+                $"Each feature's sqrt(sigma), the square root of its residual standard deviation, against " +
+                (fit.Log2PeptideValues is null ? "its average log2 intensity" : "log2 of how many peptide values stand, on average, behind each of its values") + ", for " +
                 $"{Int(points)} features, as limma's plotSA draws it. The line is the empirical-Bayes prior at the same scale ((s0^2)^(1/4)): " +
                 (prior is null ? "the metadata records no prior for this fit." : prior.Trended ? "a curve, because the prior is trended." : "flat, because the prior is constant."));
         }

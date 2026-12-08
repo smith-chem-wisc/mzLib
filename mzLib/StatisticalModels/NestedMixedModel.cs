@@ -378,8 +378,9 @@ namespace StatisticalModels
     /// <param name="Contrasts">Weights on this fit's common columns; names unique within the part; may be empty.</param>
     /// <param name="VarianceDfRows">The condition terms, as weights on this fit's common columns, whose joint
     /// Satterthwaite F df is each feature's variance df; at least one.</param>
+    /// <param name="PriorCovariate">Per feature, what the prior variance follows (limma's trend); null on any part for one prior variance.</param>
     public sealed record MixedModelModerationPart(NestedMixedModelFit Fit, IReadOnlyList<ContrastWeights> Contrasts,
-        IReadOnlyList<IReadOnlyList<double>> VarianceDfRows);
+        IReadOnlyList<IReadOnlyList<double>> VarianceDfRows, IReadOnlyList<double>? PriorCovariate = null);
 
     /// <summary>
     /// A linear mixed model fitted separately for each feature, each with its own design: the response (e.g. every
@@ -599,8 +600,9 @@ namespace StatisticalModels
         /// <param name="parts">At least one: each a fit, its contrasts and the condition terms of its variance df.</param>
         /// <param name="confidenceLevel">Two-sided interval level, strictly between 0 and 1.</param>
         /// <returns>Per part, in order, one result per contrast of that part, in its order.</returns>
+        /// <param name="moderate">False for no prior: each feature keeps its own variance, and each contrast its own Satterthwaite df.</param>
         public static IReadOnlyList<IReadOnlyList<ModeratedContrast>> ModerateContrasts(
-            IReadOnlyList<MixedModelModerationPart> parts, double confidenceLevel = 0.95)
+            IReadOnlyList<MixedModelModerationPart> parts, double confidenceLevel = 0.95, bool moderate = true)
         {
             ArgumentNullException.ThrowIfNull(parts);
             EmpiricalBayes.CheckLevel(confidenceLevel);
@@ -647,9 +649,9 @@ namespace StatisticalModels
                         for (int b = 0; b < p; b++) unscaled += w[a] * w[b] * fit.UnscaledCovariance(f, a, b);
                     }
                     return new FeatureContrast(estimate, Math.Sqrt(unscaled), fit.Satterthwaite(f, w, out _));
-                }));
+                }, part.PriorCovariate));
             }
-            return EmpiricalBayes.ModeratePooled(pooled, confidenceLevel);
+            return EmpiricalBayes.ModeratePooled(pooled, confidenceLevel, moderate);
         }
 
         /// <summary>
