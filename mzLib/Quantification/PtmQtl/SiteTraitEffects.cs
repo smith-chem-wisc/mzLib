@@ -44,10 +44,10 @@ public sealed record SiteTraitEffect(ModificationSite Site, string Status, doubl
     public int CountedRuns { get; init; }
 
     /// <summary>
-    /// Whether none of <see cref="ResidualVariance"/> is the site's own. With the replicate term: the site has fewer than
-    /// <see cref="SiteTraitEffects.MinMeasuredRunsForScatter"/> measured runs, or no replicate with two of them, and takes
-    /// the call's median over sites with their own. Without it: the site's measured runs leave no degree of freedom about
-    /// the design, and it takes the other sites' typical variance.
+    /// Whether none of <see cref="ResidualVariance"/> is the site's own. With the replicate term: the site is measured in
+    /// fewer than <see cref="SiteTraitEffects.MinMeasuredReplicatesForScatter"/> replicates, or in none of them twice, and
+    /// takes the call's median over sites with their own. Without it: the site's measured runs leave no degree of freedom
+    /// about the design, and it takes the other sites' typical variance.
     /// </summary>
     public bool ResidualVarianceBorrowed { get; init; }
 
@@ -161,10 +161,12 @@ public sealed record SiteTraitOptions
 /// once per call, on whether the modified form was seen, from the sites with at least
 /// <see cref="MinMeasuredRunsForScatter"/> measured runs (their mean and SD of log odds as each cell's latent).
 /// A site needs at least <see cref="MinRunsOffExtremes"/> runs that are not 0 of N or N of N (else the trait could
-/// separate them and its estimate run to infinity). With the replicate term, one with fewer than
-/// <see cref="MinMeasuredRunsForScatter"/> measured runs, or with no replicate measured in two runs, borrows the call's
-/// median run-to-run variance (over Fitted sites with their own only): without a replicate measured twice, the measured
-/// runs say nothing of that variance, and its own estimate would run to the edge of the search (ptmQtl D87). Without the
+/// separate them and its estimate run to infinity). With the replicate term, one measured in fewer than
+/// <see cref="MinMeasuredReplicatesForScatter"/> replicates, or with no replicate measured in two runs, borrows the call's
+/// median run-to-run variance (over Fitted sites with their own only). Without a replicate measured twice, the measured
+/// runs say nothing of that variance, and its own estimate would run to the edge of the search (ptmQtl D87); with few
+/// replicates measured, the trait can explain all that differs between them, and a run-to-run variance from as few as two
+/// runs is then all the scatter there is (ptmQtl D95). Without the
 /// replicate term, the one variance is moderated and held (ptmQtl D94): estimated from its own runs, a site's variance
 /// falls toward 0 when a few measured runs fit nearly exactly, and any trait passes; borrowed whole, it is too small for
 /// the many sites that vary more than the typical one. A site whose trait effect
@@ -178,10 +180,16 @@ public static class SiteTraitEffects
     public const int MinRunsOffExtremes = 3;
 
     /// <summary>
-    /// With <see cref="BoundCellModel.Sampling"/>: the fewest measured runs for a site's own run-to-run variance in a fit
-    /// with the replicate term (which also needs a replicate measured in two of them), and for it to inform the link.
+    /// With <see cref="BoundCellModel.Sampling"/>: the fewest measured runs for a site to inform the link, and, when it has
+    /// no counted run, the median run-to-run variance that other sites borrow.
     /// </summary>
     public const int MinMeasuredRunsForScatter = 3;
+
+    /// <summary>
+    /// With <see cref="BoundCellModel.Sampling"/>, in a fit with the replicate term: the fewest replicates a site with
+    /// counted runs must be measured in, one of them in two runs, for a run-to-run variance of its own (ptmQtl D87, D95).
+    /// </summary>
+    public const int MinMeasuredReplicatesForScatter = 4;
 
     /// <summary>
     /// With <see cref="BoundCellModel.Sampling"/>, in a fit without the replicate term: the fewest sites whose measured runs
@@ -402,12 +410,12 @@ public static class SiteTraitEffects
 
     /// <summary>
     /// With Sampling and the replicate term, whether a site's measured runs, given by their replicates, can estimate its own
-    /// run-to-run variance: at least <see cref="MinMeasuredRunsForScatter"/> of them, and a replicate measured in two (D87).
+    /// run-to-run variance: in at least <see cref="MinMeasuredReplicatesForScatter"/> replicates, one of them twice (D87, D95).
     /// </summary>
     private static bool HasOwnScatter(IEnumerable<string> measuredReplicates)
     {
         var perReplicate = measuredReplicates.GroupBy(r => r, StringComparer.Ordinal).Select(g => g.Count()).ToList();
-        return perReplicate.Sum() >= MinMeasuredRunsForScatter && perReplicate.Any(n => n >= 2);
+        return perReplicate.Count >= MinMeasuredReplicatesForScatter && perReplicate.Any(n => n >= 2);
     }
 
     /// <summary>

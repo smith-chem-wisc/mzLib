@@ -1126,6 +1126,38 @@ public class PtmQtlTests
         Assert.That(double.IsFinite(borrowed.Effect) && double.IsFinite(borrowed.PValue), Is.True);
     }
 
+    [Test]
+    public void ASiteMeasuredInFewReplicatesBorrowsTheScatter()
+    {
+        // ptmQtl D95: two replicates measured, one at each end of the trait, so the trait explains all that differs between
+        // them and the replicate variance falls to nothing. Two nearly equal injections of each are then the only scatter,
+        // and on that the trait passes. The typical site's injections differ more, and on theirs it does not.
+        var (_, trait, rep) = TraitDesign();
+        var runs = trait.Keys.OrderBy(r => r, StringComparer.Ordinal).ToList();
+        ModificationSite Site(string protein) => new(protein, 20, 'N', DeamN.Modification);
+        int Modified(string run) => trait[run] < 1 ? 1 : trait[run] < 2 ? 2 : 3; // of 10, near the line that the measured runs are on
+        List<SiteRunOccupancy> MeasuredIn(string protein, params string[] replicates) => runs.Select((run, i) => replicates.Contains(rep[run])
+            ? WithCounts(Cell(run, Expit(-2 + 0.6 * trait[run] + 0.05 * (i % 2)), site: Site(protein)), Modified(run), 10)
+            : WithCounts(Cell(run, double.NaN, OccupancyState.Floor, site: Site(protein)), Modified(run), 10)).ToList();
+        var two = MeasuredIn("TWO", "R0", "R5");
+        var occ = new[] { 0.8, 0.9, 1.0 }.SelectMany((apart, t) => runs.Select((run, i) => Cell(run, Expit(-1 + 0.2 * (i / 2 % 3) + apart * (i % 2)), site: Site($"TYPICAL{t}")))).Concat(two)
+            .Concat(MeasuredIn("THREE", "R0", "R2", "R5")).Concat(MeasuredIn("FOUR", "R0", "R2", "R3", "R5")).ToList();
+        var link = new DetectionLink(0, 1);
+        var results = SiteTraitEffects.Fit(occ, trait, rep, options: new SiteTraitOptions { BoundCells = BoundCellModel.Sampling, DetectionLink = link })
+            .ToDictionary(r => r.Site);
+        Assert.That(new[] { "TWO", "THREE", "FOUR" }.Select(p => results[Site(p)].ResidualVarianceBorrowed), Is.EqualTo(new[] { true, true, false }));
+        Assert.That(results[Site("FOUR")].ResidualVariance, Is.LessThan(1e-3), "measured in four replicates, it keeps its own");
+
+        var (y, design, _) = MeasuredLogOdds(two, trait);
+        var counts = new BinomialCount?[1, runs.Count];
+        for (int i = 0; i < runs.Count; i++) if (double.IsNaN(y[0, i])) counts[0, i] = new BinomialCount(Modified(runs[i]), 10);
+        var alone = LogitNormalMixedModel.Fit(y, counts, design, runs.Select(r => rep[r]).ToArray(), link, coefficientNames: ["intercept", "trait"], testedCoefficients: ["trait"]);
+        Assert.That(alone.GroupVariance[0], Is.LessThan(1e-4));
+        Assert.That(alone.PValue(0, 1), Is.LessThan(0.02), "on its own variance the trait passes");
+        Assert.That(results[Site("TWO")].Status, Is.EqualTo("Fitted"));
+        Assert.That(results[Site("TWO")].PValue, Is.GreaterThan(0.05));
+    }
+
     /// <summary>The measured log odds of TraitDesign's runs, in run order, as the fit reads them; and its design.</summary>
     private static (double[,] y, double[,] design, List<string> runs) MeasuredLogOdds(List<SiteRunOccupancy> occ, Dictionary<string, double> trait)
     {
