@@ -33,7 +33,8 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
     /// <exception cref="ArgumentNullException"><paramref name="weightsPath"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="latentFactors"/> is less than 1.</exception>
     public ChronologerSteepnessPredictor(string weightsPath, int latentFactors, ChronologerUserSlots? userSlots = null,
-        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull)
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull,
+        IReadOnlySet<(string LabelClass, string PeptidoformClass)>? appliesTo = null)
     {
         ArgumentNullException.ThrowIfNull(weightsPath);
         if (latentFactors < 1)

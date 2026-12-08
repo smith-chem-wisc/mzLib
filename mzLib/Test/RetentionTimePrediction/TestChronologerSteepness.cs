@@ -103,12 +103,12 @@ public class TestChronologerSteepness
         Assert.Throws<ObjectDisposedException>(() => predictor.PredictCovariates(peptides));
     }
     /// <summary>
-    /// The shipped steepness model (D22 step 2, round 1) goes with ChronologerPtm: the same encoder and slots, so it
-    /// gives covariates wherever ChronologerPtm predicts, the label and modifications the published weights refuse included.
+    /// The shipped steepness model goes with ChronologerPtm: the same encoder and slots, so it gives covariates wherever
+    /// ChronologerPtm predicts and the model applies, the label and modifications the published weights refuse included.
     /// </summary>
     [TestCase("PEPTIDEK", "PEPTIDEK")]
     [TestCase("[Multiplex Label:TMT18 on X]PEPTIDEK[Multiplex Label:TMT18 on K]", "PEPTIDEK")]
-    [TestCase("PEPTIDER[Common Biological:Citrullination on R]K", "PEPTIDERK")]
+    [TestCase("[Common Artifact:Carbamyl on X]PEPTIDEK", "PEPTIDEK")]
     public void TheShippedModelGivesCovariatesWhereChronologerPtmPredicts(string fullSequence, string baseSequence)
     {
         using var steepness = ChronologerSteepnessPredictor.CreatePtm();
@@ -136,5 +136,43 @@ public class TestChronologerSteepness
         Assert.That(results[0].Covariates![1], Is.Not.EqualTo(results[1].Covariates![1]));
         Assert.That(results[0].Covariates![2], Is.Not.EqualTo(results[1].Covariates![2]));
         Assert.That(results[2].Covariates, Is.Null, "what ChronologerPtm refuses");
+    }
+    /// <summary>
+    /// A per-class switch (the iRT project's D25): unmodified peptides always have covariates; a modification class has
+    /// them only when switched on, and one switched off has none and says why, so a consumer calibrates it plainly.
+    /// </summary>
+    [Test]
+    public void AClassSwitchedOffHasNoCovariatesAndSaysWhy()
+    {
+        string weights = TrainedWeights(out _);
+        var appliesTo = new HashSet<(string, string)> { (PeptidoformClasses.Unlabelled, "Oxidation") };
+        using var predictor = new ChronologerSteepnessPredictor(weights, latentFactors: 2, appliesTo: appliesTo);
+
+        var results = predictor.PredictCovariates([
+            new SequenceOnly("PEPTIDEK", "PEPTIDEK"),
+            new SequenceOnly("PEPM[Common Variable:Oxidation on M]TIDEK", "PEPMTIDEK"),
+            new SequenceOnly("PEPS[Common Biological:Phosphorylation on S]IDEK", "PEPSIDEK")]);
+
+        Assert.That(results[0].Covariates, Is.Not.Null, "unmodified: always");
+        Assert.That(results[1].Covariates, Is.Not.Null, "switched on");
+        Assert.That(results[2].Covariates, Is.Null, "switched off");
+        Assert.That(results[2].FailureReason, Is.EqualTo(RetentionTimeFailureReason.NotApplicable));
+    }
+
+    /// <summary>
+    /// The shipped switch: the classes the steepness covariates widened on the iRT project's test split keep the plain
+    /// calibration (citrullination and phosphorylation unlabelled, phosphorylation with TMTpro among them).
+    /// </summary>
+    [TestCase("PEPTIDER[Common Biological:Citrullination on R]K", "PEPTIDERK")]
+    [TestCase("PEPS[Common Biological:Phosphorylation on S]IDEK", "PEPSIDEK")]
+    [TestCase("[Multiplex Label:TMT18 on X]PEPS[Common Biological:Phosphorylation on S]IDEK[Multiplex Label:TMT18 on K]", "PEPSIDEK")]
+    public void TheShippedModelKeepsThePlainCalibrationWhereItsTestSplitSaidSo(string fullSequence, string baseSequence)
+    {
+        using var steepness = ChronologerSteepnessPredictor.CreatePtm();
+
+        var result = steepness.PredictCovariates([new SequenceOnly(fullSequence, baseSequence)]).Single();
+
+        Assert.That(result.Covariates, Is.Null);
+        Assert.That(result.FailureReason, Is.EqualTo(RetentionTimeFailureReason.NotApplicable));
     }
 }
