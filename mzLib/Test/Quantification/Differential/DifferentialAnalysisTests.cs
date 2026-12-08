@@ -277,6 +277,20 @@ public class DifferentialAnalysisTests
         };
     }
 
+    /// <summary>A protein's match-between-runs values are its peptides', though it is tested on one value a sample.</summary>
+    [Test]
+    public void TheMatchBetweenRunsValuesAreCountedBeforeTheSummary()
+    {
+        var rng = new Random(2);
+        var runs = Ids.Select(s => new ObservationRun(s, s)).ToList();
+        var peptides = Enumerable.Range(0, 3).Select(k => Peptide(rng, $"PEP{k}", "P", k, Ids)).Select((p, k) => new PeptideRunValues(p.FullSequence, p.BaseSequence, p.ProteinGroups,
+            p.ByRun.ToDictionary(v => v.Key, v => k == 0 && v.Key is "s1" or "s9" ? v.Value with { State = ObservationState.MbrTransferred } : v.Value)));
+        var row = DifferentialAnalysis.Run(Request() with { Table = ObservationTable.Build(runs, Ids, peptides, new[] { new ProteinGroupInfo("P", 0, false, false) }, QuantBasis.MbrKept) }, 1)
+            .Rows.First();
+
+        Assert.That((row.NMbrValues, row.NObservations, row.NPeptides), Is.EqualTo(((int?)2, (int?)9, (int?)3)), "PEP0 in s1 and s9");
+    }
+
     private static DifferentialRequest Individuals(Func<string, string> individual, Func<string, string>? group = null) => Request() with
     {
         Samples = Ids.Select(s => new AnalysisSample(s) { Individual = individual(s), Factors = new Dictionary<string, string> { ["group"] = (group ?? GroupOf)(s) } }).ToList(),
@@ -322,8 +336,8 @@ public class DifferentialAnalysisTests
 
     /// <summary>
     /// Ruling 20: an individual in several groups is information. Each individual (s1, s4 and s7, and so on) is in all three groups, so
-    /// it is a random term and no variance is shared between proteins: each estimate's df is its own. When two individuals are each in
-    /// one group at two times, nothing says how much individuals differ, so the groups cannot be compared and the times can.
+    /// it is a random term and no variance is shared between proteins: each estimate's df is its own. With two individuals of two ages,
+    /// each in both tissues, nothing says how much individuals differ, so the tissues can be compared and the ages cannot.
     /// </summary>
     [Test]
     public void AnIndividualInSeveralGroupsIsARandomTermAndNothingIsModerated()
@@ -339,14 +353,19 @@ public class DifferentialAnalysisTests
         Assert.That(paired.Decisions.Count(d => d.Rule == DifferentialDecisionRules.NotModerated), Is.EqualTo(1));
         Assert.That(paired.Decisions.Select(d => d.Rule), Has.None.EqualTo(DifferentialDecisionRules.NoPrior));
 
-        var request = Individuals(s => s is "s1" or "s2" or "s3" or "s7" ? "x" : "y", s => s is "s1" or "s2" or "s3" or "s7" ? "A" : "B") with
+        var ages = Request() with
         {
-            Contrasts = new[] { DifferentialContrastRequest.Between("group", "B", "A"), DifferentialContrastRequest.Between("time", "t2", "t1") },
-            Spec = new DesignSpec { Factors = new[] { new FactorSpec("group", "A"), new FactorSpec("time", "t1") } },
+            Samples = Ids.Select((s, i) => new AnalysisSample(s)
+            {
+                Individual = i < 4 ? "young" : "old", Covariates = new Dictionary<string, double> { ["age"] = i < 4 ? 20 : 70 },
+                Factors = new Dictionary<string, string> { ["tissue"] = i % 2 == 0 ? "t1" : "t2" },
+            }).ToList(),
+            Spec = new DesignSpec { Factors = new[] { new FactorSpec("tissue", "t1") }, Covariates = new[] { new CovariateSpec("age", "years") } },
+            Contrasts = new[] { DifferentialContrastRequest.Between("tissue", "t2", "t1"), DifferentialContrastRequest.Slope("age") },
         };
-        request = request with { Samples = request.Samples.Select(s => s with
-            { Factors = new Dictionary<string, string>(s.Factors) { ["time"] = Array.IndexOf(Ids, s.SampleId) % 2 == 0 ? "t1" : "t2" } }).ToList() };
-        Assert.That(Row(DifferentialAnalysis.Run(request, maxThreads: 1), "P1", "c1").PValue, Is.Null, "one individual a group");
+        var result = DifferentialAnalysis.Run(ages, maxThreads: 1);
+        Assert.That(Row(result, "P1", "c1").Status, Is.EqualTo(DifferentialStatus.Fitted), "within individuals");
+        Assert.That(Row(result, "P1", "c2").Status, Is.EqualTo(AnalysisDesign.NotEstimableConfounded), "between them");
     }
 
     /// <summary>

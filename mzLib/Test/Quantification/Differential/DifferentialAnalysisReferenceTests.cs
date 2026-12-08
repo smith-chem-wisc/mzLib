@@ -153,6 +153,8 @@ public class DifferentialAnalysisReferenceTests
 
         string[] headers = built.Figures.Where(f => f.Name.EndsWith("mean_variance.tsv")).Select(f => System.Text.Encoding.UTF8.GetString(f.Bytes).Split((char)10)[0].Split((char)9)[1]).Distinct().ToArray();
         Assert.That(headers, Is.EquivalentTo(new[] { "log2_peptide_values", "average_log2" }), "the summary's trended prior, and the one-peptide proteins' constant one");
+        var trended = result.Diagnostics.Fits.First(f => f.Log2PeptideValues is not null);
+        Assert.That(DiagnosticFigures.MeanVariancePoints(trended).Select(p => p.X), Is.EqualTo(trended.Log2PeptideValues));
     }
 
     /// <summary>

@@ -262,8 +262,8 @@ public static class StatisticalReportWriter
         var references = new List<string>();
         string Cite(string reference)
         {
-            if (!references.Contains(reference)) references.Add(reference);
-            return $"[{Int(references.IndexOf(reference) + 1)}]";
+            references.Add(reference);
+            return $"[{Int(references.Count)}]";
         }
 
         md.Append($"### The {name} method\n\n")
