@@ -129,6 +129,33 @@ public class DifferentialAnalysisReferenceTests
     }
 
     /// <summary>
+    /// The report names MSstats and DEqMS at its top and gives the method's steps, its differences from MSstats and its references, for
+    /// label-free data and for DIA. The mean-variance figure of a trended prior is drawn against what the prior follows.
+    /// </summary>
+    [Test]
+    public void TheReportGivesTheMSstatsMethodItsDifferencesAndItsReferences()
+    {
+        var result = Run();
+        var built = StatisticalReportWriter.Build(result.Metadata, result.Rows, result.Diagnostics, result.Decisions);
+
+        Assert.That(built.Markdown.IndexOf("estimated by the **MSstats method** (Choi et al., 2014), with variances shared between proteins as in **DEqMS**", StringComparison.Ordinal),
+            Is.InRange(0, built.Markdown.IndexOf("## 1. Methods", StringComparison.Ordinal)), "before everything else");
+        string method = DifferentialAnalysisTmtTests.Method(built.Markdown);
+        Assert.That(method, Does.Contain("1. **One value per peptide and sample.** Fractions were summed").And.Contain("3. **Normalization.** None.").And.Contain("5. **Repeats.**"));
+        Assert.That(method, Does.Contain("The 68 protein groups with two or more usable peptides, and the 10 with one (`moderated_t`), were moderated separately (counted once per stratum)."));
+        Assert.That(method, Does.Contain("| normalization | the runs' median intensities made equal | none |").And.Contain("| variances | not moderated | moderated, by peptide count |").And.Not.Contain("plex"));
+        Assert.That(DifferentialAnalysisTmtTests.References(method), Is.EqualTo(new[] { "Choi", "Tukey", "Smyth", "Zhu", "Benjamini" }));
+
+        string dia = DifferentialAnalysisTmtTests.Method(StatisticalReportWriter.Build(result.Metadata, result.Rows.Select(r => r with
+            { QuantStyle = DifferentialConstants.DiaStyle, QuantBasis = null }).ToList(), result.Diagnostics).Markdown);
+        Assert.That(dia, Does.Contain("1. **One value per precursor and sample.** Technical replicates were averaged.").And.Contain("2. **Precursors used.** Those of peptides unique to one protein group")
+            .And.Not.Contain("plex"));
+
+        string[] headers = built.Figures.Where(f => f.Name.EndsWith("mean_variance.tsv")).Select(f => System.Text.Encoding.UTF8.GetString(f.Bytes).Split((char)10)[0].Split((char)9)[1]).Distinct().ToArray();
+        Assert.That(headers, Is.EquivalentTo(new[] { "log2_peptide_values", "average_log2" }), "the summary's trended prior, and the one-peptide proteins' constant one");
+    }
+
+    /// <summary>
     /// The report's sample-correlation values: per stratum, every sample's log2 value (normalization is off here) on every
     /// peptide unique to a group in the row set, so not the shared peptide, nor the decoy's, the entrapment group's or the
     /// undescribed group's.
