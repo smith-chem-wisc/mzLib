@@ -24,8 +24,9 @@ namespace Quantification.Differential;
 /// both together returns one. So each connected part is polished alone, and is a nuisance level of its own.
 /// </para>
 /// <para>
-/// <b>Repeats.</b> A plex's injections are polished together, so a sample has one value. Samples of one individual with the same
-/// design then become one value, their mean: they say how well the individual was measured, not how individuals differ.
+/// <b>Repeats.</b> Samples of one individual with the same design (isobaric: in one plex) are averaged, peptide by peptide, before the
+/// polish, as technical replicates are: they say how well the individual was measured, not how individuals differ. A plex's
+/// injections are polished together, so a sample has one value.
 /// </para>
 /// <para>
 /// <b>Evening the proteins.</b> <see cref="IsobaricNormalization"/> evens each channel's median ion, so proteins with many ions
@@ -37,7 +38,7 @@ namespace Quantification.Differential;
 internal sealed class ProteinSummary
 {
     private ProteinSummary(IReadOnlyDictionary<string, FeatureObservations> features, RandomStructure structure,
-        IReadOnlyDictionary<string, double> shifts, int referenceSetSize, IReadOnlyList<string> warnings, IReadOnlyList<string> inParts,
+        IReadOnlyDictionary<string, double> shifts, int referenceSetSize, IReadOnlyList<string> warnings, IReadOnlyCollection<string> inParts,
         IReadOnlyCollection<string> averaged)
     {
         InParts = inParts;
@@ -49,13 +50,13 @@ internal sealed class ProteinSummary
         Warnings = warnings;
     }
 
-    /// <summary>Each group's values, one per sample (and plex run); the part (of a plex run) is the nuisance level.</summary>
+    /// <summary>Each group's values, one per sample, or per individual with repeats; the plex, or the part of it, is the nuisance level.</summary>
     public IReadOnlyDictionary<string, FeatureObservations> Features { get; }
 
-    /// <summary>The stratum's random term: the individual, when one has several values of a protein (in both groups, say); else none.</summary>
+    /// <summary>The stratum's random term: the individual, when one has several designs (in both groups, say) or plexes; else none.</summary>
     public RandomStructure Structure { get; }
 
-    /// <summary>What was subtracted from each sample's proteins.</summary>
+    /// <summary>What was subtracted from the proteins of each sample (individual with repeats: of its first).</summary>
     public IReadOnlyDictionary<string, double> Shifts { get; }
 
     /// <summary>The fewest proteins a plex was evened on; 0 when none was.</summary>
@@ -65,7 +66,7 @@ internal sealed class ProteinSummary
     public IReadOnlyList<string> Warnings { get; }
 
     /// <summary>The groups summarized in more than one part (of a plex).</summary>
-    public IReadOnlyList<string> InParts { get; }
+    public IReadOnlyCollection<string> InParts { get; }
 
     /// <summary>The individuals with samples that were averaged.</summary>
     public IReadOnlyCollection<string> Averaged { get; }
@@ -80,64 +81,60 @@ internal sealed class ProteinSummary
         IReadOnlyCollection<string> rowSet, IReadOnlyDictionary<string, string> design, int floor, bool even)
     {
         var groups = rowSet.Where(ions.ContainsKey).Order(StringComparer.Ordinal).Select(g => ions[g]).ToList();
-        // run -> group -> sample -> its value and its part's name ("" for the only run of a label-free table)
-        var runs = new SortedDictionary<string, Dictionary<string, Dictionary<string, (double Value, string Part)>>>(StringComparer.Ordinal);
-        var inParts = new List<string>();
+
+        // A unit is one individual with one design in one plex, named by the first of its samples.
+        var units = groups.SelectMany(g => g.Values).Select(v => (v.SampleId, Individual: v.Individual ?? v.SampleId, v.Plex)).Distinct()
+            .GroupBy(s => (s.Individual, Design: design[s.SampleId], s.Plex), s => s.SampleId).ToList();
+        var unitOf = units.SelectMany(u => u.Select(s => (Sample: s, Unit: (Name: u.Min(StringComparer.Ordinal)!, u.Key.Individual))))
+            .ToDictionary(u => u.Sample, u => u.Unit, StringComparer.Ordinal);
+
+        // plex -> group -> unit -> its value and its part's name ("" for the plex of a label-free table)
+        var plexes = new SortedDictionary<string, Dictionary<string, Dictionary<string, (double Value, string Part)>>>(StringComparer.Ordinal);
+        var inParts = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var group in groups)
-            foreach (var run in group.Values.GroupBy(v => v.Run ?? "", StringComparer.Ordinal))
+            foreach (var plex in group.Values.GroupBy(v => v.Plex ?? "", StringComparer.Ordinal))
             {
-                if (!runs.TryGetValue(run.Key, out var proteins))
-                    runs[run.Key] = proteins = new Dictionary<string, Dictionary<string, (double, string)>>(StringComparer.Ordinal);
-                var parts = Parts(run.ToList());
+                if (!plexes.TryGetValue(plex.Key, out var proteins))
+                    plexes[plex.Key] = proteins = new Dictionary<string, Dictionary<string, (double, string)>>(StringComparer.Ordinal);
+                var parts = Parts(plex.GroupBy(v => (unitOf[v.SampleId].Name, v.Nuisance))
+                    .Select(v => v.First() with { SampleId = v.Key.Name, Log2 = v.Average(x => x.Log2) }).ToList());
                 if (parts.Count > 1) inParts.Add(group.Group);
-                proteins[group.Group] = parts.SelectMany((part, i) => Polish(part).Select(s => (s.Key, s.Value,
-                        Part: parts.Count == 1 ? run.Key : string.Create(CultureInfo.InvariantCulture, $"{run.Key}.part{i + 1}"))))
-                    .ToDictionary(s => s.Key, s => (s.Value, s.Part), StringComparer.Ordinal);
+                proteins[group.Group] = parts.SelectMany((part, i) => Polish(part).Select(u => (u.Key, u.Value,
+                        Part: parts.Count == 1 ? plex.Key : string.Create(CultureInfo.InvariantCulture, $"{plex.Key}.part{i + 1}"))))
+                    .ToDictionary(u => u.Key, u => (u.Value, u.Part), StringComparer.Ordinal);
             }
 
         var shifts = new Dictionary<string, double>(StringComparer.Ordinal);
         var warnings = new List<string>();
         int smallest = 0;
         if (even)
-            foreach (var (run, proteins) in runs)
+            foreach (var (plex, proteins) in plexes)
             {
-                var samples = proteins.Values.SelectMany(p => p.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-                var complete = proteins.Values.Where(p => p.Count == samples.Count && p.Values.All(v => v.Part == run)).ToList();
+                var names = proteins.Values.SelectMany(p => p.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                var complete = proteins.Values.Where(p => p.Count == names.Count && p.Values.All(v => v.Part == plex)).ToList();
                 if (complete.Count < floor)
                 {
                     warnings.Add(string.Create(CultureInfo.InvariantCulture,
-                        $"{run}: {complete.Count} protein(s) have a value in every sample, fewer than {floor}, so its samples' proteins were not evened"));
+                        $"{plex}: {complete.Count} protein(s) have a value in every sample, fewer than {floor}, so its samples' proteins were not evened"));
                     continue;
                 }
                 smallest = smallest == 0 ? complete.Count : Math.Min(smallest, complete.Count);
                 var means = complete.Select(p => p.Values.Average(v => v.Value)).ToArray();
-                foreach (string sample in samples)
-                    shifts[sample] = complete.Select((p, i) => p[sample].Value - means[i]).Median();
+                foreach (string unit in names)
+                    shifts[unit] = complete.Select((p, i) => p[unit].Value - means[i]).Median();
             }
 
-        var averaged = new SortedSet<string>(StringComparer.Ordinal);
-        var features = groups.ToDictionary(g => g.Group, g =>
-        {
-            var info = g.Values.DistinctBy(v => v.SampleId).ToDictionary(v => v.SampleId, v => v.RandomIndividual, StringComparer.Ordinal);
-            var values = runs.Where(r => r.Value.ContainsKey(g.Group)).SelectMany(r => r.Value[g.Group]
-                .OrderBy(s => s.Key, StringComparer.Ordinal)
-                .Select(s => new FeatureValue(s.Value.Value - shifts.GetValueOrDefault(s.Key), s.Value.Part, g.Group, s.Key, s.Key,
-                    info[s.Key] ?? s.Key, false, r.Key)))
-                .GroupBy(v => (v.RandomIndividual, Design: design[v.SampleId], v.Nuisance))
-                .Select(repeats =>
-                {
-                    if (repeats.Skip(1).Any()) averaged.Add(repeats.Key.RandomIndividual!);
-                    return repeats.First() with { Log2 = repeats.Average(v => v.Log2) };
-                }).ToArray();
-            return new FeatureObservations(g.Group, values, g.UniqueLevels, g.UsableLevels, g.PeptideCount, g.MbrCount, g.Values.Count, g.SampleIds);
-        }, StringComparer.Ordinal);
-        bool several = features.Values.Any(f => f.Individuals < f.Values.Count);
-        return new ProteinSummary(features, several ? RandomStructure.Individual : RandomStructure.None, shifts, smallest, warnings,
-            inParts.Distinct(StringComparer.Ordinal).ToList(), averaged);
+        var features = groups.ToDictionary(g => g.Group, g => new FeatureObservations(g.Group, plexes.Where(p => p.Value.ContainsKey(g.Group))
+                .SelectMany(p => p.Value[g.Group].OrderBy(u => u.Key, StringComparer.Ordinal).Select(u => new FeatureValue(
+                    u.Value.Value - shifts.GetValueOrDefault(u.Key), u.Value.Part, g.Group, u.Key, unitOf[u.Key].Individual, false, p.Key))).ToArray(),
+            g.UniqueLevels, g.UsableLevels, g.PeptideCount, g.MbrCount, g.Values.Count, g.SampleIds), StringComparer.Ordinal);
+        return new ProteinSummary(features,
+            units.GroupBy(u => u.Key.Individual, StringComparer.Ordinal).Any(i => i.Skip(1).Any()) ? RandomStructure.Individual : RandomStructure.None,
+            shifts, smallest, warnings, inParts, new SortedSet<string>(units.Where(u => u.Skip(1).Any()).Select(u => u.Key.Individual), StringComparer.Ordinal));
     }
 
     /// <summary>
-    /// One protein's values (in one plex run) by connected part: two samples are in one part when a chain of shared peptides
+    /// One protein's values (in one plex) by connected part: two samples are in one part when a chain of shared peptides
     /// links them. In the order of each part's first sample.
     /// </summary>
     private static List<List<FeatureValue>> Parts(IReadOnlyList<FeatureValue> values)

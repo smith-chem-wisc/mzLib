@@ -283,30 +283,32 @@ public class DifferentialAnalysisTests
     };
 
     /// <summary>
-    /// Ruling 20: two samples of one individual in one group are repeats. Their protein values are averaged, so a one-peptide protein
-    /// gives what it gives with the two samples' log2 values averaged beforehand, and the support rule counts individuals: with one
-    /// in each group, no row has a number.
+    /// Ruling 20: two samples of one individual in one group are repeats, averaged peptide by peptide, so every protein gives what it
+    /// gives with the two samples' log2 values averaged beforehand. The support rule counts individuals: with one in each group, no
+    /// row has a number.
     /// </summary>
     [Test]
     public void SeveralSamplesOfOneIndividualInAGroupAreOneValue()
     {
         // s1 and s2 are one individual of A; every other sample is its own.
-        var request = Individuals(s => s == "s2" ? "s1" : s);
+        // ODD's peptides never meet in one of their two samples, and still they are one value.
+        var rng = new Random(3);
+        var request = With(Individuals(s => s == "s2" ? "s1" : s), new[] { "ODD" }, new[]
+            { Peptide(rng, "ODDX", "ODD", 0, new[] { "s1", "s3", "s4", "s5", "s7" }), Peptide(rng, "ODDY", "ODD", 2, new[] { "s2", "s6", "s8", "s9" }) });
         var result = DifferentialAnalysis.Run(request, maxThreads: 1);
-        int s1 = 0, s2 = 1;
         var averaged = Ids.Where(s => s != "s2").ToList();
         var table = ObservationTable.Build(averaged.Select(s => new ObservationRun(s, s)).ToList(), averaged, request.Table!.Peptides.Select((pep, p) =>
-            new PeptideRunValues(pep.FullSequence, pep.BaseSequence, pep.ProteinGroups, averaged.Select(s => (s, v: s == "s1"
-                    ? (request.Table.Log2Intensity(p, s1) + request.Table.Log2Intensity(p, s2)) / 2 : request.Table.Log2Intensity(p, Array.IndexOf(Ids, s))))
+            new PeptideRunValues(pep.FullSequence, pep.BaseSequence, pep.ProteinGroups, averaged.Select(s => (s, v: (s == "s1" ? new[] { 0, 1 } : new[] { Array.IndexOf(Ids, s) })
+                    .Select(i => request.Table.Log2Intensity(p, i)).Where(v => !double.IsNaN(v)).DefaultIfEmpty(double.NaN).Average()))
                 .Where(t => !double.IsNaN(t.v)).ToDictionary(t => t.s, t => new RunValue(Math.Pow(2, t.v), ObservationState.Quantified)))),
             request.Table.ProteinGroups.Values, QuantBasis.MsmsOnly);
         var before = DifferentialAnalysis.Run(request with { Table = table, Samples = request.Samples.Where(s => s.SampleId != "s2").ToList() }, maxThreads: 1);
 
         foreach (string contrast in new[] { "c1", "c2", "c3" })
         {
-            var (row, expected) = (Row(result, "P4", contrast), Row(before, "P4", contrast));
-            Assert.That(row.Log2Effect, Is.EqualTo(expected.Log2Effect!.Value).Within(1e-9), contrast);
-            Assert.That(row.PValue, Is.EqualTo(expected.PValue!.Value).Within(1e-6).Percent, contrast);
+            foreach (string protein in new[] { "P1", "P4", "ODD" })
+                Assert.That(Row(result, protein, contrast).Log2Effect, Is.EqualTo(Row(before, protein, contrast).Log2Effect!.Value).Within(1e-9), contrast);
+            Assert.That(Row(result, "P4", contrast).PValue, Is.EqualTo(Row(before, "P4", contrast).PValue!.Value).Within(1e-6).Percent, contrast);
         }
         Assert.That((Row(result, "P4", "c1").NSamplesDenominator, Row(result, "P4", "c1").NObservations), Is.EqualTo(((int?)3, (int?)8)), "three samples, two values of A");
         Assert.That(result.Decisions.Single(d => d.Rule == DifferentialDecisionRules.RepeatsAveraged).Facts, Does.EndWith(": s1"));

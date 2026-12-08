@@ -461,8 +461,8 @@ public sealed record DifferentialSettings
     public double CiLevel { get; init; } = 0.95;
     /// <summary><c>moderated</c> or <c>bayesian</c>.</summary>
     public string Method { get; init; } = "moderated";
-    /// <summary>Whether outlying values were down-weighted.</summary>
-    public bool Robust { get; init; } = true;
+    /// <summary>Not used by the runner, which down-weights nothing since <c>diff-1.2</c>.</summary>
+    public bool Robust { get; init; }
     /// <summary>
     /// The normalization setting (<c>DEF-DIFF-NORM</c>): <c>shared_peptide_median</c> (the default; an isobaric table's own
     /// default, <c>global_channel_median</c>, runs in its place), <c>none</c>, <c>background_set:&lt;name&gt;</c> (label-free

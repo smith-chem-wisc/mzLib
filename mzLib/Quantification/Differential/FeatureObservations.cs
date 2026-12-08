@@ -14,12 +14,11 @@ namespace Quantification.Differential;
 /// <param name="Nuisance">The nuisance level: the peptide's full sequence (label-free), <c>{full sequence}/{charge}</c> (precursor row), or ion and plex run (isobaric).</param>
 /// <param name="Peptide">The full sequence of the level's peptide, which <c>n_peptides</c> counts (M5b ruling 13); the group's name in a protein summary.</param>
 /// <param name="SampleId">The <see cref="AnalysisSample.SampleId"/> whose design row the value is fitted on.</param>
-/// <param name="RandomSample">The inner random intercept's level.</param>
-/// <param name="RandomIndividual">The outer random intercept's level; null when the model has only one.</param>
+/// <param name="Individual">The individual the sample is from, when the samples name them; always set in a protein summary (the sample, when none is named).</param>
 /// <param name="IsMbr">The value includes a match-between-runs peak.</param>
-/// <param name="Run">The plex (isobaric); null otherwise.</param>
-internal readonly record struct FeatureValue(double Log2, string Nuisance, string Peptide, string SampleId, string RandomSample,
-    string? RandomIndividual, bool IsMbr, string? Run = null);
+/// <param name="Plex">The plex (isobaric); null otherwise.</param>
+internal readonly record struct FeatureValue(double Log2, string Nuisance, string Peptide, string SampleId, string? Individual,
+    bool IsMbr, string? Plex = null);
 
 /// <summary>
 /// One protein group's values in one stratum (STAT1 M5b rulings 6, 13): only its usable nuisance levels (a peptide or ion
@@ -39,7 +38,6 @@ internal sealed class FeatureObservations
     internal FeatureObservations(string group, IReadOnlyList<FeatureValue> values, int uniqueLevels, int? usableLevels = null,
         int? peptideCount = null, int? mbrCount = null, int? measured = null, IReadOnlyList<string>? sampleIds = null)
     {
-        Individuals = values.Select(v => v.RandomIndividual ?? v.SampleId).Distinct(StringComparer.Ordinal).Count();
         MbrCount = mbrCount ?? values.Count(v => v.IsMbr);
         Log2PeptideValues = Math.Log2((double)(measured ?? values.Count) / values.Count);
         Group = group;
@@ -69,9 +67,6 @@ internal sealed class FeatureObservations
     /// <summary>The usable match-between-runs values: <c>n_mbr_values</c>.</summary>
     public int MbrCount { get; }
 
-    /// <summary>How many individuals (samples, when none is named) have a value.</summary>
-    public int Individuals { get; }
-
     /// <summary>log2 of how many peptide or ion values stand, on average, behind each value: what the prior variance follows.</summary>
     public double Log2PeptideValues { get; }
 
@@ -83,7 +78,7 @@ internal sealed class FeatureObservations
 
     /// <summary>How many individuals (samples, when none is named) have a value in <paramref name="sampleIds"/>.</summary>
     public int IndividualsWithValue(IReadOnlyCollection<string> sampleIds) => Values.Where(v => sampleIds.Contains(v.SampleId))
-        .Select(v => v.RandomIndividual ?? v.SampleId).Distinct(StringComparer.Ordinal).Count();
+        .Select(v => v.Individual ?? v.SampleId).Distinct(StringComparer.Ordinal).Count();
 
     /// <summary>How many of <paramref name="sampleIds"/> have at least one usable value.</summary>
     public int SamplesWithValue(IEnumerable<string> sampleIds)
@@ -112,8 +107,7 @@ internal static class FeatureObservationBuilder
 
     /// <summary>
     /// Label-free: each peptide unique to a group, valued in at least <paramref name="minimumSamples"/> of
-    /// <paramref name="samples"/>, gives one value per sample with a value. The random intercepts are the sample, within
-    /// the individual when the samples carry one (GR-6). A precursor row (one with a charge) is a level of its own,
+    /// <paramref name="samples"/>, gives one value per sample with a value. A precursor row (one with a charge) is a level of its own,
     /// <c>{full sequence}/{charge}</c>, as a TMT ion is (QuantProject dia 073).
     /// </summary>
     /// <param name="table">The stratum's normalized table.</param>
@@ -140,7 +134,7 @@ internal static class FeatureObservationBuilder
             foreach (int s in valued)
             {
                 string id = table.Samples[s];
-                list.Add(new FeatureValue(table.Log2Intensity(p, s), level, peptide.FullSequence, id, id, samples[id].Individual,
+                list.Add(new FeatureValue(table.Log2Intensity(p, s), level, peptide.FullSequence, id, samples[id].Individual,
                     table.State(p, s) == ObservationState.MbrTransferred));
             }
         }
@@ -171,7 +165,7 @@ internal static class FeatureObservationBuilder
             foreach (int s in valued)
             {
                 string id = table.Samples[s];
-                list.Add(new FeatureValue(table.Log2Intensity(r, s), level, row.Peptide.FullSequence, id, id, samples[id].Individual, false, plex));
+                list.Add(new FeatureValue(table.Log2Intensity(r, s), level, row.Peptide.FullSequence, id, samples[id].Individual, false, plex));
             }
         }
         return Collect(values, unique);
@@ -184,8 +178,7 @@ internal static class FeatureObservationBuilder
         foreach (var (group, count) in unique)
         {
             var list = values.TryGetValue(group, out var v) ? v : new List<FeatureValue>();
-            var ordered = list.OrderBy(x => x.Nuisance, StringComparer.Ordinal).ThenBy(x => x.SampleId, StringComparer.Ordinal)
-                .ThenBy(x => x.RandomSample, StringComparer.Ordinal).ToArray();
+            var ordered = list.OrderBy(x => x.Nuisance, StringComparer.Ordinal).ThenBy(x => x.SampleId, StringComparer.Ordinal).ToArray();
             result[group] = new FeatureObservations(group, ordered, count);
         }
         return result;
