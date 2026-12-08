@@ -34,8 +34,10 @@ namespace Readers
         /// <remarks>
         /// <para>A count section is written once, as the protein-group table writes its count cell: for an isobaric run
         /// that is the file (every channel of it carries the same count occupancy), otherwise the sample group.
-        /// <see cref="SiteOccupancyFromTsv.Sample"/> is its label. <see cref="SiteOccupancyFromTsv.Run"/> is the file's
-        /// stem when the section is one file, and empty when it pools several.</para>
+        /// <see cref="SiteOccupancyFromTsv.Sample"/> is the name that cell's column has in a protein-group table of the same
+        /// <paramref name="groups"/> (<see cref="BioPolymerGroupTsvSchema.CountSectionLabels"/>), so pass the groups that
+        /// table is written from. <see cref="SiteOccupancyFromTsv.Run"/> is the file's stem when the section is one file,
+        /// and empty when it pools several.</para>
         /// <para>The state follows the two cells: a count numerator of 0 is <c>covered_zero</c>; else no intensity entry
         /// (no covering intensity) is <c>count_only</c>; else a modified intensity of 0 is <c>floor</c>; else
         /// <c>quantified</c>. Only a quantified row has an occupancy and a modified quantity.</para>
@@ -44,25 +46,25 @@ namespace Readers
         /// </remarks>
         public static SiteOccupancyFile FromSampleGroups(IEnumerable<BioPolymerGroup> groups)
         {
+            var inFile = groups.ToList();
+            var sampleByIdentity = BioPolymerGroupTsvSchema.CountSectionLabels(inFile); // and populates the results
             var rows = new List<SiteOccupancyFromTsv>();
-            foreach (var group in groups.Where(g => g.GroupType == BioPolymerGroupType.Parent))
+            foreach (var group in inFile.Where(g => g.GroupType == BioPolymerGroupType.Parent))
             {
-                if (group.SampleGroupResults is null)
-                    group.PopulateSampleGroupResults();
-
                 foreach (var result in group.SampleGroupResults!.GroupBy(r => r.CountIdentity ?? r.Identity).Select(s => s.First()))
                 {
                     var files = result.FilesInGroup.Values.Select(f => f.FullFilePathWithExtension).Distinct().ToList();
                     if (files.Count == 0 && result.LabelSourcePath is not null)
                         files.Add(result.LabelSourcePath); // no design: the sample group is the file
                     string run = files.Count == 1 ? Path.GetFileNameWithoutExtension(files[0]) : "";
+                    string sample = sampleByIdentity[result.CountIdentity ?? result.Identity];
 
                     foreach (var member in group.ListOfBioPolymersOrderedByAccession)
                     {
                         if (!result.ParentOccupancy.TryGetValue(member.Accession, out var positions))
                             continue;
                         foreach (var site in positions.OrderBy(p => p.Key).SelectMany(p => p.Value))
-                            rows.Add(DdaRow(group.BioPolymerGroupName, member, site, result.CountLabel ?? result.Label, run));
+                            rows.Add(DdaRow(group.BioPolymerGroupName, member, site, sample, run));
                     }
                 }
             }
@@ -155,8 +157,9 @@ namespace Readers
                 (dia ? state is not (SiteOccupancyState.Floor or SiteOccupancyState.CountOnly or SiteOccupancyState.CoveredZero)
                      : state is not (SiteOccupancyState.BelowFloor or SiteOccupancyState.IdentifiedOnly or SiteOccupancyState.NotDetected),
                     $"State {state} is not a state of {r.EvidenceUnit} evidence"),
-                (new[] { r.ProteinGroup, r.ProteinAccession, r.Modification, r.Sample }.All(text => !string.IsNullOrEmpty(text)),
-                    "Protein Group, Protein Accession, Modification and Sample must not be blank"),
+                (new[] { r.ProteinAccession, r.Modification, r.Sample }.All(text => !string.IsNullOrEmpty(text)),
+                    "Protein Accession, Modification and Sample must not be blank"),
+                (dia || !string.IsNullOrEmpty(r.ProteinGroup), "Protein Group may be blank on DIA rows only"),
                 (r.Position >= 0 && (r.Position > 0 || r.Residue is null), "Position must be 0 or more, with no Residue at 0"),
                 ((r.Grouping == SiteOccupancyGrouping.Run) == !string.IsNullOrEmpty(r.Run), "Run is given exactly when Grouping is run"),
                 (r.CoveringEvidence >= 1 && r.ModifiedEvidence >= 0 && r.ModifiedEvidence <= r.CoveringEvidence,
@@ -172,12 +175,23 @@ namespace Readers
                 (belowFloor || !r.ModifiedFloor.HasValue && !r.OccupancyBound.HasValue,
                     "Modified Floor and Occupancy Bound are given on below_floor rows only"),
                 (r.ModifiedFloor.HasValue == r.OccupancyBound.HasValue, "Occupancy Bound is given exactly when Modified Floor is"),
-                (!r.OccupancyBound.HasValue || r.OccupancyBound > 0 && r.OccupancyBound <= 1, "Occupancy Bound must be in (0, 1]"),
                 (new[] { r.ModifiedQuantity, r.CoveringQuantity, r.ModifiedFloor }.All(q => q is null || double.IsFinite(q.Value) && q > 0),
                     "a quantity or floor, when given, is finite and above 0: a blank, never 0, is no value"),
+                // From here the numbers a row needs are there and above 0; these ask whether they agree.
+                (!quantified || r.ModifiedQuantity <= r.CoveringQuantity || Agree(r.ModifiedQuantity, r.CoveringQuantity),
+                    "Modified Quantity must not exceed Covering Quantity"),
+                (!quantified || Agree(r.Occupancy, r.ModifiedQuantity / r.CoveringQuantity),
+                    "Occupancy must be Modified Quantity / Covering Quantity"),
+                (!quantified || (r.Ceiling == true ? Agree(r.ModifiedQuantity, r.CoveringQuantity) : r.ModifiedQuantity < r.CoveringQuantity),
+                    "Ceiling must say whether Modified Quantity is all of Covering Quantity"),
+                (!r.OccupancyBound.HasValue || Agree(r.OccupancyBound, r.ModifiedFloor / (r.ModifiedFloor + r.CoveringQuantity)),
+                    "Occupancy Bound must be Modified Floor / (Modified Floor + Covering Quantity)"),
                 (dia == r.IsomerReported.HasValue, "Isomer Reported is given exactly on DIA rows"),
             ];
             return rules.FirstOrDefault(rule => !rule.Holds).Otherwise;
         }
+
+        /// <summary>Equal but for rounding: a writer may add the same forms up in another order.</summary>
+        private static bool Agree(double? a, double? b) => Math.Abs((a - b) ?? double.NaN) <= 1e-9 * b;
     }
 }

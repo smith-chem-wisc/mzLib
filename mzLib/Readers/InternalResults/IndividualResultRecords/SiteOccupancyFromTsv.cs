@@ -55,7 +55,7 @@ namespace Readers
     }
 
     /// <summary>
-    /// One row of the site-occupancy table: one modification at one position of one member of a protein group, in one
+    /// One row of the site-occupancy table: one modification at one position of one protein of a protein group, in one
     /// sample. DDA and DIA share the format (QuantProject's OCCTABLE, <c>DEF-OCC-DIA</c>); columns one of them does not
     /// fill are blank on its rows. A blank is "no value" and is never written as 0. Numbers are written to round trip.
     /// Columns are read by name; the writer writes them in the order declared here. <see cref="SiteOccupancyFile"/>
@@ -71,11 +71,13 @@ namespace Readers
             Delimiter = "\t",
         };
 
-        /// <summary>The protein group, named as the search's protein-group table names it.</summary>
+        /// <summary>The protein group, named as the search's protein-group table names it; empty on the rows of a DIA search
+        /// that inferred none. Such a site has a row on every protein it may be on, so those rows are not a count of sites
+        /// (<c>DEF-OCC-DIA</c>).</summary>
         [Name(SiteOccupancyTsvHeader.ProteinGroup)]
         public string ProteinGroup { get; set; } = "";
 
-        /// <summary>The member of the group the site is on.</summary>
+        /// <summary>The protein the site is on, a member of <see cref="ProteinGroup"/> where there is one.</summary>
         [Name(SiteOccupancyTsvHeader.ProteinAccession)]
         public string ProteinAccession { get; set; } = "";
 

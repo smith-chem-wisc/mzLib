@@ -73,6 +73,35 @@ public static class BioPolymerGroupTsvSchema
     }
 
     /// <summary>
+    /// The name of each count section in a file holding <paramref name="groups"/>, by count identity
+    /// (<see cref="SampleGroupResult.CountIdentity"/>, or <see cref="SampleGroupResult.Identity"/> where that is null):
+    /// what follows <c>SpectralCount_</c> and <c>CountOccupancy_</c> in its column names. A name depends on every group in
+    /// the file, so another table that names the same sections must pass the same groups.
+    /// </summary>
+    /// <param name="groups">All groups destined for the file. Their sample group results are populated if they have not
+    /// been already.</param>
+    public static Dictionary<string, string> CountSectionLabels(IEnumerable<BioPolymerGroup> groups)
+    {
+        var identities = new List<string>();
+        var labels = new Dictionary<string, (string Label, string? LabelSourcePath)>();
+
+        foreach (var group in groups)
+        {
+            if (group.SampleGroupResults is null)
+                group.PopulateSampleGroupResults();
+
+            foreach (var result in group.SampleGroupResults!)
+            {
+                string identity = result.CountIdentity ?? result.Identity;
+                if (labels.TryAdd(identity, (result.CountLabel ?? result.Label, result.LabelSourcePath)))
+                    identities.Add(identity);
+            }
+        }
+
+        return SampleGroupLabels.Disambiguate(identities, labels);
+    }
+
+    /// <summary>
     /// The quantification block, emitted as two declared lists rather than one.
     ///
     /// A spectral count and its count-based occupancy describe an acquired FILE; an intensity and
@@ -105,7 +134,6 @@ public static class BioPolymerGroupTsvSchema
         // different directories collide), and position is not stable across records because a record
         // only has sample groups for the files it appears in.
         var countIdentities = new List<string>();
-        var countLabelByIdentity = new Dictionary<string, (string Label, string? LabelSourcePath)>();
         var samplesInCountSection = new Dictionary<string, List<string>>();
 
         var identities = new List<string>();
@@ -121,12 +149,8 @@ public static class BioPolymerGroupTsvSchema
                 // absent case reads the same way LabelSourcePath's does.
                 string countIdentity = result.CountIdentity ?? result.Identity;
 
-                if (!countLabelByIdentity.ContainsKey(countIdentity))
-                {
+                if (samplesInCountSection.TryAdd(countIdentity, []))
                     countIdentities.Add(countIdentity);
-                    countLabelByIdentity[countIdentity] = (result.CountLabel ?? result.Label, result.LabelSourcePath);
-                    samplesInCountSection[countIdentity] = [];
-                }
 
                 if (seen.Add(result.Identity))
                 {
@@ -149,7 +173,7 @@ public static class BioPolymerGroupTsvSchema
         // Disambiguated independently, because a count section and a sample group are different
         // things with different names: two files called sample.raw in different directories collide
         // as count sections even though their channel labels already separate them as samples.
-        var countDisplayLabels = SampleGroupLabels.Disambiguate(countIdentities, countLabelByIdentity);
+        var countDisplayLabels = CountSectionLabels(groups);
         var displayLabels = SampleGroupLabels.Disambiguate(identities, labelByIdentity);
 
         var index = new SampleGroupIndex();
@@ -173,14 +197,14 @@ public static class BioPolymerGroupTsvSchema
                 }
 
             columns.Add(new TsvColumn<BioPolymerGroup>($"CountOccupancy_{countDisplay}",
-                g => Truncate(index.ResultForCountSection(g, thisCountIdentity)?.FormatOccupancy(OccupancyKeys(g), IsParentLevel(g), intensityBased: false))));
+                g => TruncateOccupancy(index.ResultForCountSection(g, thisCountIdentity)?.FormatOccupancy(OccupancyKeys(g), IsParentLevel(g), intensityBased: false))));
 
             if (quantified)
                 foreach (var identity in samples)
                 {
                     string thisIdentity = identity;
                     columns.Add(new TsvColumn<BioPolymerGroup>($"IntensityOccupancy_{displayLabels[thisIdentity]}",
-                        g => Truncate(index.ResultFor(g, thisIdentity)?.FormatOccupancy(OccupancyKeys(g), IsParentLevel(g), intensityBased: true))));
+                        g => TruncateOccupancy(index.ResultFor(g, thisIdentity)?.FormatOccupancy(OccupancyKeys(g), IsParentLevel(g), intensityBased: true))));
                 }
         }
 
@@ -317,5 +341,16 @@ public static class BioPolymerGroupTsvSchema
             return input;
 
         return input.Substring(0, MaxStringLength);
+    }
+
+    /// <summary>
+    /// Truncates an occupancy cell, so that it always ends inside a site. A cut just after a separator, or just after a
+    /// site's closing bracket, would read as a whole cell that has fewer sites or an extra member without any; backing off
+    /// leaves an unfinished site, which <see cref="ModificationOccupancyCell"/> reads as a cut.
+    /// </summary>
+    private static string TruncateOccupancy(string? input)
+    {
+        string kept = Truncate(input);
+        return kept.Length == (input?.Length ?? 0) ? kept : kept.TrimEnd(';', '|', ']');
     }
 }

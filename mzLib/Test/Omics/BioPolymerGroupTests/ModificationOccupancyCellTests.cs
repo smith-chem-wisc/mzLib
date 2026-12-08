@@ -195,6 +195,30 @@ namespace Test.Omics.BioPolymerGroupTests
             Assert.That(ModificationOccupancyCell.Parse("pos12[Phospho").IsTruncated, "a cut inside the first site");
         }
 
+        /// <summary>An older mzLib could cut a cell just after a ";". The sites before it are kept, and the cell says it was
+        /// cut.</summary>
+        [TestCase("A;", new[] { 1 })]
+        [TestCase("A|A;A;", new[] { 1, 2 })]
+        public void ACutAfterASemicolonKeepsTheSitesBeforeIt(string shape, int[] sitesPerEntity)
+        {
+            var cell = ModificationOccupancyCell.Parse(shape.Replace("A", "pos3[Phosphorylation on D,info:fraction=0.50(1/2)]"));
+            Assert.That(cell.IsTruncated);
+            Assert.That(cell.Entities.Select(e => e.Count), Is.EqualTo(sitesPerEntity));
+        }
+
+        /// <summary>The cell is the same in a culture that writes a decimal comma, so it can be read back.</summary>
+        [Test]
+        [SetCulture("de-DE")]
+        public void TheCellIsTheSameInAnyCulture()
+        {
+            var site = new SiteSpecificModificationOccupancy(4, "Phosphorylation on D")
+            { ModifiedCount = 1, TotalCount = 3, ModifiedIntensity = 123456.7, TotalIntensity = 123757 };
+            string count = site.ToModInfoString(), intensity = site.ToModInfoString(intensityBased: true);
+            Assert.That(count, Is.EqualTo("pos3[Phosphorylation on D,info:fraction=0.33(1/3)]"));
+            Assert.That(intensity, Is.EqualTo("pos3[Phosphorylation on D,info:fraction=0.9976(123456.7/123757)]"));
+            Assert.That(ModificationOccupancyCell.Parse(intensity).Sites.Single().Fraction, Is.EqualTo(0.9976));
+        }
+
         [TestCase("not an occupancy cell")]
         [TestCase("pos3[Oxidation on M,info:occupancy=0.50(1/2)]")]
         [TestCase("pos1[A on K,info:fraction=1.00(1/1)];pos3[Oxidation on M,info:occupancy=0.50(1/2)]")]

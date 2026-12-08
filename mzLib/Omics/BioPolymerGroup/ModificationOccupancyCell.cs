@@ -90,7 +90,8 @@ public sealed class ModificationOccupancyCell
     /// The cell was cut short: either replaced wholesale by <see cref="ExcelTruncationText"/>, or cut
     /// mid-site (mzLib's writer cuts at <see cref="BioPolymerGroupTsvSchema.MaxStringLength"/>, whatever
     /// it was set to when the file was written). Complete sites before the cut are kept. A truncated
-    /// cell is not an empty one.
+    /// cell is not an empty one. An older mzLib could also cut just after a site or a <c>|</c>, which
+    /// cannot be told from a whole cell.
     /// </summary>
     public bool IsTruncated { get; }
 
@@ -146,6 +147,12 @@ public sealed class ModificationOccupancyCell
                 current = [];
             }
             at = m.Index + m.Length;
+        }
+        // A ";" with no site after it is a cut there, which an older mzLib could write.
+        if (current.Count > 0)
+        {
+            entities.Add(current);
+            return new(entities, true);
         }
         // A trailing "|" leaves the last segment empty.
         if (cell[^1] == '|')

@@ -209,6 +209,47 @@ namespace Test.FileReadingTests.InternalFileReading
             Assert.That(File.ReadAllText(path), Does.Contain("\t123456.7\t"));
         }
 
+        /// <summary>One protein with one phosphorylated PSM in each of <paramref name="files"/>, and no design yet.</summary>
+        private static BioPolymerGroup OneProteinGroup(params string[] files)
+        {
+            var protein = new MockBioPolymer("ACDEFGHIK", "P00001");
+            var form = new MockBioPolymerWithSetMods("ACDEF", "ACD[Phosphorylation]EF", protein, 1, 5,
+                new() { [4] = Mod("Phosphorylation", "D", "Anywhere.") });
+            var forms = new HashSet<IBioPolymerWithSetMods> { form };
+            return new BioPolymerGroup(new HashSet<IBioPolymer> { protein }, forms, forms)
+            {
+                AllPsmsBelowOnePercentFDR = [.. files.Select((f, i) => (ISpectralMatch)new MockSpectralMatch(f, form.FullSequence, "ACDEF", 10, i, [form]))],
+            };
+        }
+
+        /// <summary>
+        /// Sample is the CountOccupancy_ column's suffix also when two files share a name, where the column's is widened by
+        /// the folder: in the names of the whole table, though here each group was seen in one of the files only.
+        /// </summary>
+        [TestCase("no design")]
+        [TestCase("label-free")]
+        [TestCase("isobaric")]
+        public void SampleIsTheCountColumnsSuffixWhenFilesShareAName(string design)
+        {
+            string[] files = ["/data/Rep1/sample.raw", "/data/Rep2/sample.raw"];
+            var groups = files.Select(f => OneProteinGroup(f)).ToArray();
+            foreach (var group in groups)
+                group.SamplesForQuantification = design switch
+                {
+                    "label-free" => [.. files.Select((f, i) => (ISampleInfo)new SpectraFileInfo(f, "", i, 0, 0))],
+                    "isobaric" => [.. files.SelectMany(f => new[] { ("126", 126.127), ("127N", 127.124) }.Select(c =>
+                        (ISampleInfo)new IsobaricQuantSampleInfo(f, "Control", 1, 1, 0, 1, c.Item1, c.Item2, false)))],
+                    _ => null,
+                };
+
+            var rows = SiteOccupancyFile.FromSampleGroups(groups).Results;
+            var suffixes = GroupTsv.Header(groups).Split('\t').Where(h => h.StartsWith("CountOccupancy_"))
+                .Select(h => h["CountOccupancy_".Length..]).ToList();
+            Assert.That(suffixes, Is.EqualTo(new[] { "Rep1_sample", "Rep2_sample" }));
+            Assert.That(rows.Select(r => r.Sample), Is.EqualTo(suffixes));
+            Assert.That(rows.Select(r => r.Run), Is.All.EqualTo("sample"));
+        }
+
         /// <summary>
         /// A sample group that pools runs (two fractions) has no Run, and says so in Grouping; one whose single file is
         /// its run names it. An isobaric file's channels share one count occupancy, so it is one row set per file,
@@ -217,18 +258,6 @@ namespace Test.FileReadingTests.InternalFileReading
         [Test]
         public void RunAndSampleFollowWhatACountCellCovers()
         {
-            BioPolymerGroup OneProteinGroup(params string[] files)
-            {
-                var protein = new MockBioPolymer("ACDEFGHIK", "P00001");
-                var form = new MockBioPolymerWithSetMods("ACDEF", "ACD[Phosphorylation]EF", protein, 1, 5,
-                    new() { [4] = Mod("Phosphorylation", "D", "Anywhere.") });
-                var forms = new HashSet<IBioPolymerWithSetMods> { form };
-                return new BioPolymerGroup(new HashSet<IBioPolymer> { protein }, forms, forms)
-                {
-                    AllPsmsBelowOnePercentFDR = [.. files.Select((f, i) => (ISpectralMatch)new MockSpectralMatch(f, form.FullSequence, "ACDEF", 10, i, [form]))],
-                };
-            }
-
             var fractions = OneProteinGroup("f1.raw", "f2.raw", "single.raw");
             fractions.SamplesForQuantification =
             [
@@ -255,7 +284,7 @@ namespace Test.FileReadingTests.InternalFileReading
         }
 
         /// <summary>DIA rows, which dia's MetaMorpheus PR computes, as v3.43 defines them: one of each state, a below-floor
-        /// row whose floor is unknown, a ceiling and an isomer.</summary>
+        /// row whose floor is unknown, a ceiling, an isomer, and a row of a search that inferred no protein groups.</summary>
         private static List<SiteOccupancyFromTsv> DiaRows()
         {
             SiteOccupancyFromTsv Row(string run, int position, char? residue, string modification, SiteOccupancyState state,
@@ -277,6 +306,8 @@ namespace Test.FileReadingTests.InternalFileReading
                 Row("dia_run2", 22, 'T', "Phosphorylation on T", SiteOccupancyState.BelowFloor, 1, 3, 600000),
                 Row("dia_run2", 31, 'K', "N6-acetyllysine on K", SiteOccupancyState.IdentifiedOnly, 1, 2, 50000),
                 Row("dia_run3", 0, null, "Acetylation on X", SiteOccupancyState.NotDetected, 0, 2, 900000),
+                Row("dia_run3", 15, 'S', "Phosphorylation on S", SiteOccupancyState.Quantified, 1, 2, 500000)
+                    with { ProteinGroup = "", Occupancy = 0.25, ModifiedQuantity = 125000, Ceiling = false },
             ];
         }
 
@@ -286,14 +317,15 @@ namespace Test.FileReadingTests.InternalFileReading
         /// <summary>
         /// Write, then read: the same rows, typed values included. A blank stays blank and a 0 stays 0, and the committed
         /// example is exactly what the writer writes. It holds every DDA state and v3.43's four DIA states, a below-floor
-        /// row with a blank bound, a ceiling and an isomer.
+        /// row with a blank bound, a ceiling, an isomer and a DIA row with no protein group. A path without the file type's
+        /// ending gets it.
         /// </summary>
         [Test]
         public void EveryRowRoundTripsAndTheExampleIsWhatTheWriterWrites()
         {
             var rows = ExampleRows();
             string path = Path.Combine(Folder, "AllSiteOccupancy.tsv");
-            new SiteOccupancyFile(path, rows).WriteResults(path);
+            new SiteOccupancyFile(path, rows).WriteResults(Path.Combine(Folder, "All"));
 
             var read = new SiteOccupancyFile(path);
             read.LoadResults();
@@ -307,6 +339,7 @@ namespace Test.FileReadingTests.InternalFileReading
             Assert.That(read.Results.Select(r => r.State).Distinct().Count(), Is.EqualTo(Enum.GetValues<SiteOccupancyState>().Length));
             Assert.That(read.Results.Any(r => r.State == SiteOccupancyState.BelowFloor && r.OccupancyBound is null));
             Assert.That(read.Results.Any(r => r.Ceiling == true) && read.Results.Any(r => r.IsomerReported == true));
+            Assert.That(read.Results.Count(r => r.ProteinGroup == ""), Is.EqualTo(1));
         }
 
         [TestCase("AllSiteOccupancy.tsv")]
@@ -318,28 +351,46 @@ namespace Test.FileReadingTests.InternalFileReading
         }
 
         /// <summary>
-        /// A row whose state does not fit its numbers is refused, never read: each case changes one cell of a valid
-        /// example row. covered_zero's occupancy is a bound, left blank (v3.44); not_detected's is never 0.
+        /// A row whose state does not fit its numbers is refused, never read, and by the rule it breaks: each case changes
+        /// one cell of a valid example row. covered_zero's occupancy is a bound, left blank (v3.44); not_detected's is never 0.
         /// </summary>
-        [TestCase("quantified", "psm", "Occupancy", "")]
-        [TestCase("quantified", "psm", "Modified Quantity", "0")]
-        [TestCase("quantified", "psm", "Covering Quantity", "NaN")]
-        [TestCase("quantified", "psm", "Ceiling", "")]
-        [TestCase("quantified", "psm", "Occupancy", "1.5")]
-        [TestCase("covered_zero", "psm", "Occupancy", "0")]
-        [TestCase("covered_zero", "psm", "Evidence Unit", "peptidoform")]
-        [TestCase("floor", "psm", "Modified Evidence", "0")]
-        [TestCase("floor", "psm", "Covering Quantity", "")]
-        [TestCase("count_only", "psm", "Covering Quantity", "5")]
-        [TestCase("count_only", "psm", "Isomer Reported", "false")]
-        [TestCase("count_only", "psm", "Run", "")]
-        [TestCase("count_only", "psm", "Position", "0")]
-        [TestCase("not_detected", "peptidoform", "Occupancy", "0")]
-        [TestCase("not_detected", "peptidoform", "Modified Evidence", "1")]
-        [TestCase("identified_only", "peptidoform", "Isomer Reported", "")]
-        [TestCase("below_floor", "peptidoform", "Modified Floor", "")]
-        [TestCase("below_floor", "peptidoform", "State", "7")]
-        public void ARowWhoseStateDoesNotFitItsNumbersIsRefused(string state, string unit, string column, string value)
+        [TestCase("below_floor", "peptidoform", "State", "7", "is not one this format names")]
+        [TestCase("covered_zero", "psm", "Evidence Unit", "peptidoform", "is not a state of Peptidoform evidence")]
+        [TestCase("not_detected", "peptidoform", "Evidence Unit", "psm", "is not a state of Psm evidence")]
+        [TestCase("quantified", "psm", "Protein Accession", "", "Sample must not be blank")]
+        [TestCase("quantified", "psm", "Modification", "", "Sample must not be blank")]
+        [TestCase("quantified", "peptidoform", "Sample", "", "Sample must not be blank")]
+        [TestCase("quantified", "psm", "Protein Group", "", "Protein Group may be blank on DIA rows only")]
+        [TestCase("count_only", "psm", "Position", "0", "with no Residue at 0")]
+        [TestCase("covered_zero", "psm", "Position", "-1", "Position must be 0 or more")]
+        [TestCase("count_only", "psm", "Run", "", "Run is given exactly when Grouping is run")]
+        [TestCase("quantified", "psm", "Covering Evidence", "0", "must be from 0 to Covering Evidence")]
+        [TestCase("quantified", "psm", "Modified Evidence", "9", "must be from 0 to Covering Evidence")]
+        [TestCase("covered_zero", "psm", "Modified Evidence", "-1", "must be from 0 to Covering Evidence")]
+        [TestCase("floor", "psm", "Modified Evidence", "0", "Modified Evidence is 0 exactly")]
+        [TestCase("not_detected", "peptidoform", "Modified Evidence", "1", "Modified Evidence is 0 exactly")]
+        [TestCase("quantified", "psm", "Occupancy", "", "Occupancy is given exactly on quantified rows")]
+        [TestCase("covered_zero", "psm", "Occupancy", "0", "Occupancy is given exactly on quantified rows")]
+        [TestCase("not_detected", "peptidoform", "Occupancy", "0", "Occupancy is given exactly on quantified rows")]
+        [TestCase("quantified", "psm", "Occupancy", "1.5", "Occupancy must be in (0, 1]")]
+        [TestCase("quantified", "psm", "Modified Quantity", "", "Modified Quantity is given exactly on quantified rows")]
+        [TestCase("floor", "psm", "Modified Quantity", "5", "Modified Quantity is given exactly on quantified rows")]
+        [TestCase("quantified", "psm", "Ceiling", "", "Ceiling is given exactly on quantified rows")]
+        [TestCase("floor", "psm", "Covering Quantity", "", "needs a Covering Quantity")]
+        [TestCase("count_only", "psm", "Covering Quantity", "5", "a count_only row has no Covering Quantity")]
+        [TestCase("identified_only", "peptidoform", "Modified Floor", "5", "are given on below_floor rows only")]
+        [TestCase("identified_only", "peptidoform", "Occupancy Bound", "0.5", "are given on below_floor rows only")]
+        [TestCase("below_floor", "peptidoform", "Modified Floor", "", "Occupancy Bound is given exactly when Modified Floor is")]
+        [TestCase("quantified", "psm", "Modified Quantity", "0", "is finite and above 0")]
+        [TestCase("quantified", "psm", "Covering Quantity", "NaN", "is finite and above 0")]
+        [TestCase("quantified", "peptidoform", "Modified Quantity", "1000000.5", "Modified Quantity must not exceed Covering Quantity")]
+        [TestCase("quantified", "peptidoform", "Occupancy", "0.3", "Occupancy must be Modified Quantity / Covering Quantity")]
+        [TestCase("quantified", "peptidoform", "Ceiling", "true", "Ceiling must say whether")]
+        [TestCase("quantified", "peptidoform", "Ceiling", "false", "Ceiling must say whether")]
+        [TestCase("below_floor", "peptidoform", "Occupancy Bound", "0.5", "Occupancy Bound must be Modified Floor /")]
+        [TestCase("count_only", "psm", "Isomer Reported", "false", "Isomer Reported is given exactly on DIA rows")]
+        [TestCase("identified_only", "peptidoform", "Isomer Reported", "", "Isomer Reported is given exactly on DIA rows")]
+        public void ARowWhoseStateDoesNotFitItsNumbersIsRefused(string state, string unit, string column, string value, string why)
         {
             var lines = File.ReadAllLines(ExamplePath);
             var header = lines[0].Split('\t');
@@ -353,7 +404,50 @@ namespace Test.FileReadingTests.InternalFileReading
 
             string path = Path.Combine(Folder, "AllSiteOccupancy.tsv");
             File.WriteAllLines(path, [lines[0], string.Join('\t', fields)]);
-            Assert.Throws<MzLibException>(() => new SiteOccupancyFile(path).LoadResults());
+            Assert.That(() => new SiteOccupancyFile(path).LoadResults(), Throws.TypeOf<MzLibException>().With.Message.Contains(why));
+        }
+
+        /// <summary>Two sums of the same forms may differ by rounding, which is not a contradiction.</summary>
+        [Test]
+        public void SumsThatDifferByRoundingAgree()
+        {
+            var ceiling = DiaRows().First(r => r.Ceiling == true);
+            Assert.That(SiteOccupancyFile.Inconsistency(ceiling with { ModifiedQuantity = Math.BitIncrement(420000.0) }), Is.Null);
+            Assert.That(SiteOccupancyFile.Inconsistency(ceiling with { ModifiedQuantity = Math.BitDecrement(420000.0) }), Is.Null);
+        }
+
+        /// <summary>
+        /// An occupancy cell cut at any length ends inside a site, so it reads as cut. It keeps only sites the whole cell
+        /// has, and is never longer than the limit. The cell has several sites in a member, a member with none, and a last
+        /// member.
+        /// </summary>
+        [Test]
+        public void AnOccupancyCellCutAtAnyLengthReadsAsCut()
+        {
+            var group = MultiStateGroup();
+            var column = BioPolymerGroupTsvSchema.For([group]).Single(c => c.Header == "CountOccupancy_A-calib");
+            string whole = column.GetValue(group);
+            var sites = ModificationOccupancyCell.Parse(whole).Sites.ToList();
+            Assert.That(whole, Does.Contain(";").And.Contain("||"));
+
+            int original = BioPolymerGroupTsvSchema.MaxStringLength;
+            try
+            {
+                for (int limit = 1; limit < whole.Length; limit++)
+                {
+                    BioPolymerGroupTsvSchema.MaxStringLength = limit;
+                    string text = column.GetValue(group);
+                    var cut = ModificationOccupancyCell.Parse(text);
+                    Assert.That(cut.IsTruncated, $"cut at {limit}: {text}");
+                    Assert.That(text, Does.Not.Match(@"[;|\]]$"), "ends inside a site");
+                    Assert.That(cut.Sites, Is.EqualTo(sites.Take(cut.Sites.Count())), text);
+                    Assert.That(text.Length, Is.LessThanOrEqualTo(limit));
+                }
+            }
+            finally
+            {
+                BioPolymerGroupTsvSchema.MaxStringLength = original;
+            }
         }
 
         /// <summary>The writer refuses such a row too, before writing anything, and a file missing a column is refused.</summary>
@@ -362,12 +456,14 @@ namespace Test.FileReadingTests.InternalFileReading
         {
             var row = DiaRows()[0] with { Occupancy = null };
             string path = Path.Combine(Folder, "AllDiaSiteOccupancy.tsv");
-            Assert.Throws<MzLibException>(() => new SiteOccupancyFile(path, [row]).WriteResults(path));
+            Assert.That(() => new SiteOccupancyFile(path, [row]).WriteResults(path),
+                Throws.TypeOf<MzLibException>().With.Message.Contains("Occupancy is given exactly on quantified rows"));
             Assert.That(File.Exists(path), Is.False);
 
             var lines = File.ReadAllLines(ExamplePath).Select(l => string.Join('\t', l.Split('\t').SkipLast(1)));
             File.WriteAllLines(path, lines);
-            Assert.Throws<MzLibException>(() => new SiteOccupancyFile(path).LoadResults());
+            Assert.That(() => new SiteOccupancyFile(path).LoadResults(),
+                Throws.TypeOf<MzLibException>().With.Message.Contains("is not a site-occupancy table"));
         }
     }
 }

@@ -7,10 +7,11 @@ namespace Readers
     /// </summary>
     public static class SiteOccupancyTsvHeader
     {
-        /// <summary>The protein group, named as the search's protein-group table names it.</summary>
+        /// <summary>The protein group, named as the search's protein-group table names it; blank on the rows of a DIA search
+        /// that inferred none.</summary>
         public const string ProteinGroup = "Protein Group";
 
-        /// <summary>The member of the group the site is on.</summary>
+        /// <summary>The protein the site is on: a member of the group, where there is one.</summary>
         public const string ProteinAccession = "Protein Accession";
 
         /// <summary>The site's position as an occupancy cell writes it (<c>pos{p}</c>): 0 is the protein N-terminus,
