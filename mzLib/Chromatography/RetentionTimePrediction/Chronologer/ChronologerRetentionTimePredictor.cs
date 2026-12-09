@@ -54,6 +54,7 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     internal const string PtmWeightsFile = "Chronologer_PTM_20261204_TorchSharp.dat";
     internal const string PtmSlotsFile = "Chronologer_PTM_20261204.slots.tsv";
     internal const string PtmIrtMapFile = "Chronologer_PTM_20261204.irt_map.tsv";
+    internal const string PtmBiognosysIrtMapFile = "Chronologer_PTM_20261204.biognosys_irt_map.tsv";
 
     /// <summary>
     /// Chronologer fine-tuned for modified peptides: the published weights trained further on about 740,000 peptidoforms
@@ -76,6 +77,10 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// <see cref="CreatePtm"/> on Prosit 2025's iRT scale: its % acetonitrile read through the monotone map shipped with
     /// these weights (fitted against Prosit 2025 40PTM on unmodified peptides), so a spectral library built with it stays
     /// on the iRT scale the rest of the library and the search assume. A retrained model needs its own map.
+    /// <para>
+    /// Prosit 2025's scale is not the one the Biognosys iRT kit defines: the kit's zero peptide lands near 23 on it and
+    /// its 100 near 137. For iRT as the kit defines it, use <see cref="CreatePtmOnBiognosysIrtScale"/>.
+    /// </para>
     /// </summary>
     /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>
     public static MappedRetentionTimePredictor CreatePtmOnIrtScale(
@@ -86,10 +91,24 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
             $"weights: {PtmWeightsFile}; map: {PtmIrtMapFile}. {provenance}", ownsInner: true);
     }
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// <see cref="CreatePtm"/> on the iRT scale the Biognosys iRT kit defines: its % acetonitrile through the straight line
+    /// shipped with these weights. As a run is put on iRT, the line is fitted on the kit's eleven peptides; on the other
+    /// iRT-C18 standards Skyline lists (CiRT, Pierce, RePLiCal and others, 226 peptides the line never saw) it lands within
+    /// 2.5 iRT of their values (median), with no systematic offset. A retrained model needs its own line.
+    /// <para>
+    /// Not <see cref="CreatePtmOnIrtScale"/>: that one is on Prosit 2025's scale, for libraries that mix its times with
+    /// Prosit's, and Prosit's scale sits above the kit's (its zero near 23, its 100 near 137).
+    /// </para>
+    /// </summary>
+    /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>
     public static MappedRetentionTimePredictor CreatePtmOnBiognosysIrtScale(
-        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
-        throw new NotImplementedException();
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements)
+    {
+        var map = MappedRetentionTimePredictor.ParseMapTable(Chronologer.ReadEmbeddedText(PtmBiognosysIrtMapFile), out string provenance);
+        return new MappedRetentionTimePredictor(CreatePtm(sequenceHandlingMode), map, "ChronologerPtm (iRT, on the Biognosys kit's scale)",
+            $"weights: {PtmWeightsFile}; map: {PtmBiognosysIrtMapFile}. {provenance}", ownsInner: true);
+    }
 
     /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
     private readonly ChronologerSequenceSerializer? _slotSerializer;

@@ -1,0 +1,9 @@
+# A map from this Chronologer's % acetonitrile onto the iRT scale the Biognosys iRT kit defines: a straight line,
+# through the two rows below and continued beyond them. As a run is put on iRT, it is the line through the kit's
+# eleven peptides (Escher et al. 2012, as Skyline lists them): this model's % acetonitrile regressed on their
+# defined iRT, %ACN = 0.13691 x iRT + 6.2937, and inverted.
+# checked on the other iRT-C18 standards Skyline lists (CiRT, Pierce, RePLiCal, SCIEX, Sigma, APOA1, RTBEADS):
+# 226 anchored on the kit: |error| 2.49 (90% 5.97), bias +0.82, line 0.997 x iRT +0.99; kit leave-one-out |error| median 1.54, max 3.52
+percent_acn	irt
+0.00	-45.9686
+30.00	173.1493

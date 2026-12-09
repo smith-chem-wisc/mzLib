@@ -44,11 +44,15 @@ public enum PredictorType
 
     /// <summary>
     /// <see cref="ChronologerPtm"/> on Prosit 2025's iRT scale, through the map shipped with its weights (see
-    /// <see cref="ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>), for spectral libraries.
+    /// <see cref="ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>), for spectral libraries that mix its times
+    /// with Prosit's. Prosit 2025's scale sits above the Biognosys kit's (see <see cref="ChronologerPtmBiognosysIrt"/>).
     /// </summary>
     ChronologerPtmIrt,
 
-    /// <summary>Stub for the red commit.</summary>
+    /// <summary>
+    /// <see cref="ChronologerPtm"/> on the iRT scale the Biognosys iRT kit defines, through the straight line shipped with
+    /// its weights (see <see cref="ChronologerRetentionTimePredictor.CreatePtmOnBiognosysIrtScale"/>).
+    /// </summary>
     ChronologerPtmBiognosysIrt
 }
 
