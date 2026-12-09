@@ -41,11 +41,6 @@ namespace Readers
     }
 
     /// <summary>
-    /// Reads "-" or a blank cell as null, and writes null as a blank cell. Unlike
-    /// <see cref="DashToNullOrDoubleConverter"/>, a blank never becomes 0 and unparseable text throws,
-    /// for columns where 0 is a meaningful value (a score or a q-value) and blank means "not applicable".
-    /// </summary>
-    /// <summary>
     /// Reads a blank cell as <see cref="double.NaN"/>, "not reported", and writes NaN as a blank cell,
     /// for a non-nullable double column where 0 is a real value. Other text reads as a double, or throws.
     /// </summary>
@@ -58,6 +53,11 @@ namespace Readers
             double.IsNaN((double)value) ? "" : base.ConvertToString(value, row, memberMapData);
     }
 
+    /// <summary>
+    /// Reads "-" or a blank cell as null, and writes null as a blank cell. Unlike
+    /// <see cref="DashToNullOrDoubleConverter"/>, a blank never becomes 0 and unparseable text throws,
+    /// for columns where 0 is a meaningful value (a score or a q-value) and blank means "not applicable".
+    /// </summary>
     internal class DashOrBlankToNullDoubleConverter : DefaultTypeConverter
     {
         public override object ConvertFromString(string text, IReaderRow row, MemberMapData memberMapData)
