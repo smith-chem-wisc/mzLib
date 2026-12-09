@@ -470,6 +470,18 @@ namespace Test.RetentionTimePrediction
         }
 
         [Test]
+        public void Factory_Create_ChronologerPtmBiognosysIrt_ReturnsFunctionalPredictor()
+        {
+            using var predictor = RetentionTimePredictorFactory.Create(PredictorType.ChronologerPtmBiognosysIrt);
+            var peptides = new[] { new PeptideWithSetModifications("PEPTIDE", new Dictionary<string, Modification>()) };
+
+            var results = predictor.PredictRetentionTimeEquivalents(peptides);
+
+            Assert.That(results.Count, Is.EqualTo(1));
+            Assert.That(results[0].PredictedValue.HasValue, Is.True);
+        }
+
+        [Test]
         public void Factory_Create_CZE_ReturnsFunctionalPredictor()
         {
             using var predictor = RetentionTimePredictorFactory.Create(PredictorType.CZE);

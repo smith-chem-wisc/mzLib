@@ -86,6 +86,11 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
             $"weights: {PtmWeightsFile}; map: {PtmIrtMapFile}. {provenance}", ownsInner: true);
     }
 
+    /// <summary>Stub for the red commit.</summary>
+    public static MappedRetentionTimePredictor CreatePtmOnBiognosysIrtScale(
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
+        throw new NotImplementedException();
+
     /// <summary>The slot-aware serializer of a fine-tuned model; null for the published weights.</summary>
     private readonly ChronologerSequenceSerializer? _slotSerializer;
 
