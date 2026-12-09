@@ -103,22 +103,10 @@ namespace MassSpectrometry
             if (model == null) throw new ArgumentNullException(nameof(model));
 
             // ── Averagine lookup ──────────────────────────────────────────────
-            int avgIdx = model.GetMostIntenseMassIndex(envelope.MonoisotopicMass);
-
-            double[] rawMasses = model.GetAllTheoreticalMasses(avgIdx);
-            double[] rawIntens = model.GetAllTheoreticalIntensities(avgIdx);
-
-            // Arrays from AverageResidue are sorted intensity-descending (index 0 = apex).
-            // Re-sort to mass-ascending so index 0 = monoisotopic.
-            var sorted = rawMasses.Zip(rawIntens)
-                .OrderBy(pair => pair.First)
-                .ToArray();
-            double[] avgMassAsc = sorted.Select(p => p.First).ToArray();
-            double[] avgIntAsc = sorted.Select(p => p.Second).ToArray();
+            // Mass-ascending.
+            var (avgMassAsc, avgIntAsc) = model.GetTheoreticalEnvelope(envelope.MonoisotopicMass);
             int nIso = avgMassAsc.Length;
 
-            // apexDaFromMono: distance in Da from monoisotopic to apex
-            double apexDaFromMono = model.GetDiffToMonoisotopic(avgIdx);
             int absCharge = Math.Abs(envelope.Charge);
 
             // Guard: charge of 0 is physically invalid — no isotope spacing can be computed.
@@ -511,16 +499,7 @@ namespace MassSpectrometry
             if (absCharge == 0) return 0.0;
 
             // Mirror the alignment performed by ComputeFeatures(envelope, model).
-            int avgIdx = model.GetMostIntenseMassIndex(envelope.MonoisotopicMass);
-            double[] rawMasses = model.GetAllTheoreticalMasses(avgIdx);
-            double[] rawIntens = model.GetAllTheoreticalIntensities(avgIdx);
-
-            int nIsoLen = rawMasses.Length;
-            double[] avgMassAsc = new double[nIsoLen];
-            double[] avgIntAsc = new double[nIsoLen];
-            Array.Copy(rawMasses, avgMassAsc, nIsoLen);
-            Array.Copy(rawIntens, avgIntAsc, nIsoLen);
-            Array.Sort(avgMassAsc, avgIntAsc);
+            var (_, avgIntAsc) = model.GetTheoreticalEnvelope(envelope.MonoisotopicMass);
 
             double maxTheoInt = 0.0;
             for (int i = 0; i < avgIntAsc.Length; i++)
