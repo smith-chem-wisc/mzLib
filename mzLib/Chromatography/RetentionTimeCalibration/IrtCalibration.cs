@@ -105,27 +105,37 @@ public static class IrtCalibration
             return Fit(plain, options);
         if (anchors.Count < MinimumCovariateAnchors)
             return Fit(plain, options) with { Coefficients = new double[count], DriftCoefficients = drift ? new double[count] : Array.Empty<double>() };
+        // Fit validates the anchors (finite times among them) before the drift block reads their times
+        IrtCalibrationModel model = Fit(plain, options);
 
-        // With drift, each covariate is fitted twice: as given, and times the anchor's position along the run
+        // With drift, each covariate is fitted twice: as given, and times the anchor's position along the run. The position
+        // itself joins the design too, as a time-only column the curve absorbs, as it absorbs the intercept: a covariate x
+        // with a mean m that is not zero (a length factor is always positive) makes x times the position carry m times the
+        // position, which depends on time alone, and without that column the drift coefficients and the curve share it
+        // between them, and the drift comes out biased. The shift uses the covariates' coefficients only.
         double middle = 0, halfWidth = 1;
         if (drift)
         {
-            var times = anchors.Select(a => a.Rt.Value).Where(double.IsFinite).Order().ToArray();
+            var times = anchors.Select(a => a.Rt.Value).Order().ToArray();
             double first = times[(int)(0.01 * (times.Length - 1))], last = times[(int)(0.99 * (times.Length - 1))];
             middle = (first + last) / 2;
             halfWidth = Math.Max((last - first) / 2, 1e-9);
         }
         var fitted = drift
-            ? anchors.Select(a => (a.Rt, a.Irt, (IReadOnlyList<double>)a.Covariates.Concat(a.Covariates.Select(c => c * IrtCalibrationModel.Position(a.Rt.Value, middle, halfWidth))).ToArray())).ToList()
+            ? anchors.Select(a =>
+            {
+                double position = IrtCalibrationModel.Position(a.Rt.Value, middle, halfWidth);
+                return (a.Rt, a.Irt, (IReadOnlyList<double>)a.Covariates.Concat(a.Covariates.Select(c => c * position)).Append(position).ToArray());
+            }).ToList()
             : anchors;
         int width = drift ? 2 * count : count;
+        int design = drift ? width + 1 : width;
 
         var coefficients = new double[width];
-        IrtCalibrationModel model = Fit(plain, options);
         for (int round = 0; round < CovariateRounds; round++)
         {
             var current = model;
-            coefficients = CovariateCoefficients(fitted, a => current.ToIrt(a.Rt).Value - a.Irt.Value, width);
+            coefficients = CovariateCoefficients(fitted, a => current.ToIrt(a.Rt).Value - a.Irt.Value, design)[..width];
             var shifted = coefficients;
             model = Fit(fitted.Select(a => (a.Rt, new Irt(a.Irt.Value + Shift(shifted, a.Covariates)))).ToList(), options);
         }
@@ -466,7 +476,12 @@ public sealed record IrtCalibrationModel
 
     public IrtCalibrationKind Kind { get; }
 
-    /// <summary>Robust residual SD of the anchors about the fit, in iRT units (wrong identifications set aside).</summary>
+    /// <summary>
+    /// Robust residual SD of the anchors about the fit, in iRT units (wrong identifications set aside). After
+    /// <see cref="IrtCalibration.FitWithCovariates"/> it is the spread about the expected iRT (the predicted iRT plus the
+    /// covariates' shift, at the anchor's time when the coefficients drift), not about the predicted iRT itself: a window
+    /// set from it belongs around that expectation.
+    /// </summary>
     public double ResidualSd { get; init; }
 
     /// <summary>
