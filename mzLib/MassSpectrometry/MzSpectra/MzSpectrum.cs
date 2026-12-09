@@ -29,12 +29,6 @@ namespace MassSpectrometry
 {
     public class MzSpectrum : IEquatable<MzSpectrum>
     {
-        private const int numAveraginesToGenerate = 1500;
-        private static readonly double[][] allMasses = new double[numAveraginesToGenerate][];
-        private static readonly double[][] allIntensities = new double[numAveraginesToGenerate][];
-        private static readonly double[] mostIntenseMasses = new double[numAveraginesToGenerate];
-        private static readonly double[] diffToMonoisotopic = new double[numAveraginesToGenerate];
-
         private MzPeak[] peakList;
         private int? indexOfpeakWithHighestY;
         private double? sumOfAllY;
@@ -43,46 +37,6 @@ namespace MassSpectrometry
         public double[] YArray { get; private set; }
 
         public bool XcorrProcessed { get; private set; }
-
-        static MzSpectrum()
-        {
-            // AVERAGINE
-            const double averageC = 4.9384;
-            const double averageH = 7.7583;
-            const double averageO = 1.4773;
-            const double averageN = 1.3577;
-            const double averageS = 0.0417;
-
-            const double fineRes = 0.125;
-            const double minRes = 1e-8;
-
-            for (int i = 0; i < numAveraginesToGenerate; i++)
-            {
-                double averagineMultiplier = (i + 1) / 2.0;
-                //Console.Write("numAveragines = " + numAveragines);
-                ChemicalFormula chemicalFormula = new ChemicalFormula();
-                chemicalFormula.Add("C", Convert.ToInt32(averageC * averagineMultiplier));
-                chemicalFormula.Add("H", Convert.ToInt32(averageH * averagineMultiplier));
-                chemicalFormula.Add("O", Convert.ToInt32(averageO * averagineMultiplier));
-                chemicalFormula.Add("N", Convert.ToInt32(averageN * averagineMultiplier));
-                chemicalFormula.Add("S", Convert.ToInt32(averageS * averagineMultiplier));
-
-                {
-                    var chemicalFormulaReg = chemicalFormula;
-                    IsotopicDistribution ye = IsotopicDistribution.GetDistribution(chemicalFormulaReg, fineRes, minRes);
-                    var masses = ye.Masses.ToArray();
-                    var intensities = ye.Intensities.ToArray();
-                    Array.Sort(intensities, masses);
-                    Array.Reverse(intensities);
-                    Array.Reverse(masses);
-
-                    mostIntenseMasses[i] = masses[0];
-                    diffToMonoisotopic[i] = masses[0] - chemicalFormulaReg.MonoisotopicMass;
-                    allMasses[i] = masses;
-                    allIntensities[i] = intensities;
-                }
-            }
-        }
 
         public MzSpectrum(double[,] mzintensities)
         {
@@ -294,7 +248,7 @@ namespace MassSpectrometry
                         double testMostIntenseMass = candidateForMostIntensePeakMz.ToMass(chargeState);
 
                         //get the index of the theoretical isotopic envelope for an averagine model that's close in mass
-                        int massIndex = mostIntenseMasses.GetClosestIndex(testMostIntenseMass);
+                        int massIndex = Averagine.MostIntenseMasses.GetClosestIndex(testMostIntenseMass);
 
                         //create a list for each isotopic peak from this envelope. This is used to fine tune the monoisotopic mass and is populated in "FindIsotopicEnvelope"
                         List<double> monoisotopicMassPredictions = new List<double>();
@@ -343,8 +297,8 @@ namespace MassSpectrometry
         [Obsolete("Deconvolution Has been moved to the Deconvoluter Object")]
         public IsotopicEnvelope FindIsotopicEnvelope(int massIndex, double candidateForMostIntensePeakMz, double candidateForMostIntensePeakIntensity, double testMostIntenseMass, int chargeState, double deconvolutionTolerancePpm, double intensityRatioLimit, List<double> monoisotopicMassPredictions)
         {
-            double[] theoreticalMasses = allMasses[massIndex];
-            double[] theoreticalIntensities = allIntensities[massIndex];
+            double[] theoreticalMasses = Averagine.AllMasses[massIndex];
+            double[] theoreticalIntensities = Averagine.AllIntensities[massIndex];
             //add "most intense peak"
             var listOfObservedPeaks = new List<(double, double)> { (candidateForMostIntensePeakMz, candidateForMostIntensePeakIntensity) };
             var listOfRatios = new List<double> { theoreticalIntensities[0] / candidateForMostIntensePeakIntensity }; // theoreticalIntensities and theoreticalMasses are sorted by intensity, so first is most intense
@@ -352,7 +306,7 @@ namespace MassSpectrometry
             // Try to find the rest of the isotopes!
             double differenceBetweenTheorAndActualMass = testMostIntenseMass - theoreticalMasses[0]; //mass difference actual-theoretical for the tallest peak (not necessarily the monoisotopic)
             double totalIntensity = candidateForMostIntensePeakIntensity;
-            double monoisotopicMass = testMostIntenseMass - diffToMonoisotopic[massIndex]; //get the  monoisotopic by taking the most intense mass minus the expected mass difference between most intense and monoisotopic
+            double monoisotopicMass = testMostIntenseMass - Averagine.DiffToMonoisotopic[massIndex]; //get the  monoisotopic by taking the most intense mass minus the expected mass difference between most intense and monoisotopic
             monoisotopicMassPredictions.Add(monoisotopicMass);
             for (int indexToLookAt = 1; indexToLookAt < theoreticalIntensities.Length; indexToLookAt++) //cycle through all theoretical peaks in this envelope from most intense to least intense
             {
