@@ -884,6 +884,11 @@ namespace Readers.SpectralLibrary
             // Split the line into columns: [0] = m/z, [1] = intensity, [2] = annotation
             string[] split = fragmentIonLine.Split(fragmentSplit, StringSplitOptions.RemoveEmptyEntries);
 
+            if (split.Length < 3)
+            {
+                throw new MzLibException($"Invalid fragment ion line format: '{fragmentIonLine}'");
+            }
+
             // Column 0: observed fragment m/z
             var experMz = double.Parse(split[0], CultureInfo.InvariantCulture);
 
@@ -941,6 +946,14 @@ namespace Readers.SpectralLibrary
 
             // ── Terminal ion path (unchanged from original) ───────────────────────────
             Match regexMatchResult = IonParserRegex.Match(annotation);
+            if (!regexMatchResult.Success ||
+                string.IsNullOrEmpty(regexMatchResult.Groups[1].Value) ||
+                string.IsNullOrEmpty(regexMatchResult.Groups[2].Value))
+            {
+                throw new MzLibException(
+                    $"Unable to parse fragment ion annotation '{annotation}' from line: '{fragmentIonLine}'. " +
+                    $"Expected format like 'b3^1/0ppm' or 'bIb[2-5]^1/0ppm'");
+            }
 
             // Group 1: ion type letters (e.g. "b", "y", "zDot")
             string fragmentType = regexMatchResult.Groups[1].Value;
