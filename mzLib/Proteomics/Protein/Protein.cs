@@ -1051,6 +1051,14 @@ namespace Proteomics
             return newProtein;
         }
 
+        public IBioPolymer CloneWithNewAccession(string newAccession)
+        {
+            ArgumentNullException.ThrowIfNull(newAccession);
+            // A consensus entry stays its own consensus; a variant keeps pointing at its consensus.
+            return new Protein(this, accession: newAccession,
+                nonVariantProtein: ReferenceEquals(NonVariantProtein, this) ? null : NonVariantProtein);
+        }
+
         public int CompareTo(Protein other)
         {
             //permits sorting of proteins

@@ -101,7 +101,44 @@ namespace Transcriptomics
             FullName = fullName ?? name;
         }
 
+        /// <summary>
+        /// Copies every field of <paramref name="original"/> except the accession.
+        /// Collections are shared with the original, not deep-copied.
+        /// </summary>
+        protected NucleicAcid(NucleicAcid original, string accession)
+        {
+            ArgumentNullException.ThrowIfNull(accession);
+            _nucleicAcids = (Nucleotide[])original._nucleicAcids.Clone();
+            _sequence = original._sequence;
+            _5PrimeTerminus = original._5PrimeTerminus;
+            _3PrimeTerminus = original._3PrimeTerminus;
+            MonoisotopicMass = original.MonoisotopicMass;
+            // A consensus entry stays its own consensus; a variant keeps pointing at its consensus.
+            ConsensusVariant = ReferenceEquals(original.ConsensusVariant, original) ? this : original.ConsensusVariant;
+
+            Accession = accession;
+            Name = original.Name;
+            FullName = original.FullName;
+            Organism = original.Organism;
+            DatabaseFilePath = original.DatabaseFilePath;
+            IsDecoy = original.IsDecoy;
+            IsContaminant = original.IsContaminant;
+            IsEntrapment = original.IsEntrapment;
+            GeneNames = original.GeneNames;
+            AdditionalDatabaseFields = original.AdditionalDatabaseFields;
+
+            OneBasedPossibleLocalizedModifications = original.OneBasedPossibleLocalizedModifications;
+            OneBasedFixedModifications = original.OneBasedFixedModifications;
+            OriginalNonVariantModifications = original.OriginalNonVariantModifications;
+            TruncationProducts = original.TruncationProducts;
+            SequenceVariations = original.SequenceVariations;
+            AppliedSequenceVariations = original.AppliedSequenceVariations;
+            SampleNameForVariants = original.SampleNameForVariants;
+        }
+
         public abstract IBioPolymer CloneWithNewSequenceAndMods(string newBaseSequence, IDictionary<int, List<Modification>>? newMods = null);
+
+        public abstract IBioPolymer CloneWithNewAccession(string newAccession);
 
         #endregion
 
