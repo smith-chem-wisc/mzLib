@@ -48,6 +48,10 @@ public class KoinaModelDiscoveryTests
         }
     }
 
+    /// <summary>The models Koina serves: a local model (PredictionClients.LocalModels) never calls Koina, so it has no endpoint.</summary>
+    private static IEnumerable<Type> KoinaServedModelTypes() =>
+        ConcreteKoinaModelTypes().Where(type => type.Namespace != "PredictionClients.LocalModels");
+
     private static object InstantiateWithDefaults(Type modelType)
     {
         var ctor = modelType.GetConstructors()
@@ -176,7 +180,7 @@ public class KoinaModelDiscoveryTests
     [Test]
     [Category("ExternalService")]
     [Category("Koina")]
-    [TestCaseSource(nameof(ConcreteKoinaModelTypes))]
+    [TestCaseSource(nameof(KoinaServedModelTypes))]
     public static Task EveryConcreteModel_ModelNameResolvesToRegisteredKoinaEndpoint(Type modelType) =>
         ExternalServiceTestHelper.RunAsync("Koina", async () =>
     {

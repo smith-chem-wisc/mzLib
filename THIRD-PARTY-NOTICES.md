@@ -188,6 +188,49 @@ Fetch procedures for the two vocabularies added alongside this file are in
 
 ---
 
+# Ported models
+
+## Prosit 2025 40PTM — `PredictionClients/LocalModels/` (`Prosit2026MetaMorpheusPTM`, `PrositNetwork`)
+
+- **Publishers:** Wilhelm Lab, Technical University of Munich.
+  - DLOmix: https://github.com/wilhelm-lab/dlomix.
+  - The Prosit 2025 40PTM model: W. Gabriel, https://doi.org/10.5281/zenodo.17641485 (v1, `model.savedmodel.zip`, md5
+    `d2ed71dc2396692ff6f526e88edc7f66`).
+- **Code:** `PrositNetwork.cs` reproduces Prosit 2025 40PTM's network, as DLOmix defines it, from the published model's named
+  weights. It is not copied from DLOmix, and it gives Koina's predictions to within 0.0001 on every ion. DLOmix's licence:
+
+  > MIT License
+  >
+  > Copyright (c) 2021 Wilhelm-lab
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
+  > (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify,
+  > merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+  > furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  > MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+  > FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+  > CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+- **Weights:** not embedded in mzLib and not redistributed by it.
+  - **What they are:** `Prosit2026MetaMorpheusPTM` loads weights adapted from Prosit 2025 40PTM's (CC BY 4.0,
+    https://creativecommons.org/licenses/by/4.0/).
+  - **What was changed:** the Smith Lab fine-tuned them on public spectra (unlabelled, TMT and TMTpro; HCD and CID) and extended them
+    from 30 to 50 residues.
+  - **Where they are:** published under CC BY 4.0 at https://doi.org/10.5281/zenodo.25064622.
+  - The Prosit authors have not reviewed or endorsed this adaptation.
+- **Citation:**
+  - Gessulat, S. et al. Prosit: proteome-wide prediction of peptide tandem mass spectra by deep learning. *Nat Methods* 16, 509–518
+    (2019), https://doi.org/10.1038/s41592-019-0426-7.
+  - Gabriel, W. et al. Learning the Unseen: Data-Augmented Deep Learning for PTM Discovery with Prosit-PTM. *bioRxiv* (2025),
+    https://doi.org/10.1101/2025.11.07.687302.
+- **Note:** consumers exposing these predictions should surface the citation, as MetaMorpheus does for IsoDec.
+
+---
+
 # Redistributed keys
 
 ## EMBL-EBI public Aspera key — `aspera_tokenauth_id_rsa`
