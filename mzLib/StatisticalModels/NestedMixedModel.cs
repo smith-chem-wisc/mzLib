@@ -372,7 +372,7 @@ namespace StatisticalModels
     /// <summary>
     /// One mixed-model fit, the contrasts tested on it and the condition terms that give its features' variance df, as a
     /// part of a pooled moderation
-    /// (<see cref="NestedMixedModel.ModerateContrasts(IReadOnlyList{MixedModelModerationPart}, double)"/>).
+    /// (<see cref="NestedMixedModel.ModerateContrasts(IReadOnlyList{MixedModelModerationPart}, double, bool)"/>).
     /// </summary>
     /// <param name="Fit">Output of <see cref="NestedMixedModel.Fit"/>.</param>
     /// <param name="Contrasts">Weights on this fit's common columns; names unique within the part; may be empty.</param>

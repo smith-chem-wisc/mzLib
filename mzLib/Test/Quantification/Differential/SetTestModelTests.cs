@@ -12,23 +12,15 @@ namespace Test.Quantification.Differential;
 
 /// <summary>
 /// SETTEST1 S2 (QuantProject <c>DEF-DIFF-SET-CONTRAST</c>, <c>-MEMBER</c>, <c>-MODEL</c>, <c>-VERDICT</c>): contexts to a
-/// stratum and a design; the set model against lmerTest (<c>ReferenceData/make_settest_model_fixtures.R</c>, R never run
-/// here), plain and (S2b, GR-8) under msqrob2-style robust weights run to convergence, or one round when they never settle
-/// (GR-22 amended 2026-11-03); the member states read from STAT1's
-/// rows; every prediction's p, 90% interval, <c>contradicted</c> rule and smallest margin against values from R's
+/// stratum and a design; the set model against R (<c>ReferenceData/make_settest_model_fixtures.R</c>, never run here); the
+/// member states read from STAT1's rows; every prediction's p, 90% interval, <c>contradicted</c> rule and smallest margin against values from R's
 /// <c>pt</c>/<c>qt</c>; the guards; and the order of the verdict words.
 /// </summary>
 [TestFixture]
 [ExcludeFromCodeCoverage]
 public class SetTestModelTests
 {
-    private const double Fit = 1e-6;
-
-    /// <summary>
-    /// Satterthwaite df: lmerTest differentiates numerically, so df are compared as <c>ReferenceComparisonNestedLmmTests</c>
-    /// compares them (#1471), relative to max(1, |expected|).
-    /// </summary>
-    private const double Df = 1e-4;
+    private const double Fit = 1e-9;
 
     private static void Close(double actual, string expectedText, double tolerance, string what)
     {
@@ -85,34 +77,32 @@ public class SetTestModelTests
         string contexts = name == "context" ? "treatment=a|b" : "";
         var contrast = Freeze(groups.Select((g, i) => Row(g, contexts: contextsOfRow?.Invoke(i) ?? contexts)).ToArray())
             .Parts.Single().Contrasts.Single();
-        return (SetContrastSetup.Build(contrast, samples, AgeSpec), table, groups, Tsv($"settest_model_{name}_result.tsv").Single());
+        return (SetContrastSetup.Build(contrast, samples, AgeSpec), table, groups, Tsv("settest_model_results.tsv").Single(c => c[0] == name));
     }
 
-    // ── the set model against lmerTest ───────────────────────────────────────
+    // ── the set model against R ──────────────────────────────────────────────
 
+    /// <summary>"missing" has a member with no value in one sample, where least squares and the plain average part by 0.1 or more.</summary>
     [TestCase("balanced")]
     [TestCase("missing")]
     [TestCase("context")]
-    public void TheSetModel_MatchesLmerTest(string name)
+    public void TheSetModel_MatchesR(string name)
     {
         var (setup, table, groups, r) = Scenario(name);
         Assert.That(setup.NotRun, Is.Null);
 
-        var estimate = SetModel.FitSet(setup, groups, table, out string? notRun, robust: false);
+        var estimate = SetModel.FitSet(setup, groups, table, out string? notRun);
 
         Assert.That(notRun, Is.Null);
-        Close(estimate!.Log2Effect, r[0], Fit, name + " estimate");
-        Close(estimate.StandardError, r[1], Fit, name + " se");
-        Close(estimate.Df, r[2], Df, name + " Satterthwaite df");
-        Close(estimate.ResidualVariance, r[3], Fit, name + " sigma^2");
-        Close(estimate.SampleVariance, r[4], Fit, name + " var (1|sample)");
-        Close(estimate.SampleMemberVariance, r[5], Fit, name + " var (1|sample:member)");
-        Assert.That(estimate.Terms, Is.EqualTo(int.Parse(r[7])));
-        Assert.That(estimate.Peptides, Is.EqualTo(int.Parse(r[8])));
-        Assert.That(estimate.Observations, Is.EqualTo(int.Parse(r[9])));
-        Assert.That(estimate.RandomTerms, Is.EqualTo("sample;sample:member"));
-        Assert.That(estimate.DfMethod, Is.EqualTo("satterthwaite"));
-        Assert.That(estimate.ModelUsed, Is.EqualTo(SetModel.SetMixedModel));
+        var expected = Tsv("settest_model_set_values.tsv").Where(c => c[0] == name).ToList();
+        Assert.That(estimate!.SampleValues.Keys, Is.EqualTo(expected.Select(c => c[1])));
+        foreach (var c in expected) Close(estimate.SampleValues[c[1]], c[2], Fit, $"{name} set value {c[1]}");
+        Close(estimate.Log2Effect, r[1], Fit, name + " estimate");
+        Close(estimate.StandardError, r[2], Fit, name + " se");
+        Assert.That(estimate.Df, Is.EqualTo(D(r[3])));
+        Close(estimate.ResidualVariance, r[4], Fit, name + " sigma^2");
+        Assert.That((estimate.Terms, estimate.Peptides, estimate.Observations), Is.EqualTo((int.Parse(r[5]), int.Parse(r[6]), int.Parse(r[7]))));
+        Assert.That((estimate.DfMethod, estimate.ModelUsed), Is.EqualTo(("residual", "set_summary")));
     }
 
     [Test]
@@ -132,16 +122,12 @@ public class SetTestModelTests
         var (setup, table, groups, r) = Scenario("context", i => i == 0 ? "treatment=b|a" : "treatment=a|b");
         Assert.That(setup.Design!.ColumnNames, Is.EqualTo(new[] { "intercept", "age group=old", "treatment=a" }));
 
-        var estimate = SetModel.FitSet(setup, groups, table, out string? notRun, robust: false);
+        var estimate = SetModel.FitSet(setup, groups, table, out string? notRun);
 
-        // Recoding a nuisance factor spans the same columns, so lmerTest's fit with reference a still holds.
+        // Recoding a nuisance factor spans the same columns, so R's fit with reference a still holds.
         Assert.That(notRun, Is.Null);
-        Close(estimate!.Log2Effect, r[0], Fit, "reference b estimate");
-        Close(estimate.StandardError, r[1], Fit, "reference b se");
-        Close(estimate.Df, r[2], Df, "reference b Satterthwaite df");
-        Close(estimate.ResidualVariance, r[3], Fit, "reference b sigma^2");
-        Close(estimate.SampleVariance, r[4], Fit, "reference b var (1|sample)");
-        Close(estimate.SampleMemberVariance, r[5], Fit, "reference b var (1|sample:member)");
+        Close(estimate!.Log2Effect, r[1], Fit, "reference b estimate");
+        Close(estimate.StandardError, r[2], Fit, "reference b se");
     }
 
     [Test]
@@ -150,57 +136,6 @@ public class SetTestModelTests
         var (setup, table, groups, _) = Scenario("balanced");
         Assert.That(() => SetModel.FitSet(setup, groups.Append(groups[0]).ToList(), table, out _),
             Throws.ArgumentException.With.Message.Contains("at most once"));
-    }
-
-    // ── the set model under robust weighting (S2b, GR-8) ─────────────────────
-
-    [TestCase("balanced")]
-    [TestCase("missing")]
-    [TestCase("context", Explicit = true, Reason = "6 s (25 rounds on 174 values); balanced and missing run the same code in CI")]
-    public void TheRobustSetModel_MatchesMsqrob2StyleWeightsAndLmerTest(string name)
-    {
-        var (setup, table, groups, _) = Scenario(name);
-        var r = Tsv($"settest_model_{name}_robust_result.tsv").Single();
-        var expected = Tsv($"settest_model_{name}_robust_weights.tsv").ToDictionary(c => (c[0], c[1], c[2]), c => D(c[3]));
-
-        var estimate = SetModel.FitSet(setup, groups, table, out string? notRun, robust: true);
-
-        Assert.That(notRun, Is.Null);
-        Assert.That(estimate!.Robust, Is.True);
-        Assert.That(bool.Parse(r[8]), Is.True, "R settles");
-        Assert.That(estimate.RobustFellBack, Is.False, "settled, so no fallback");
-        Assert.That(estimate.Weights.Select(v => (v.ProteinGroup, v.Peptide, v.Sample)), Is.EquivalentTo(expected.Keys));
-        double worst = estimate.Weights.Max(v => Math.Abs(v.Weight - expected[(v.ProteinGroup, v.Peptide, v.Sample)]));
-        TestContext.Out.WriteLine($"{name} weights: largest |diff| {worst:E2}");
-        foreach (var v in estimate.Weights)
-            Assert.That(v.Weight, Is.EqualTo(expected[(v.ProteinGroup, v.Peptide, v.Sample)]).Within(Fit),
-                $"{name} weight {v.Peptide} {v.Sample}");
-        Assert.That(estimate.Weights.Count(v => v.Weight < 1), Is.EqualTo(int.Parse(r[9])), "values down-weighted, as R");
-        Close(estimate.Log2Effect, r[0], Fit, name + " robust estimate");
-        Close(estimate.StandardError, r[1], Fit, name + " robust se");
-        Close(estimate.Df, r[2], Df, name + " robust Satterthwaite df");
-        Close(estimate.ResidualVariance, r[3], Fit, name + " robust sigma^2");
-        Close(estimate.SampleVariance, r[4], Fit, name + " robust var (1|sample)");
-        Close(estimate.SampleMemberVariance, r[5], Fit, name + " robust var (1|sample:member)");
-        Assert.That(estimate.Observations, Is.EqualTo(int.Parse(r[12])));
-    }
-
-    [Test]
-    public void TheSetFit_IsRobustByDefault_AsStat1Is()
-    {
-        var (setup, table, groups) = SmallSet();
-
-        var byDefault = SetModel.FitSet(setup, groups, table, out _);
-        var plain = SetModel.FitSet(setup, groups, table, out _, robust: false);
-
-        Assert.That(byDefault!.Robust, Is.True);
-        Assert.That(byDefault.RobustFellBack, Is.False);
-        Assert.That(byDefault.Weights.Count(v => v.Weight < 1), Is.GreaterThan(0));
-        Assert.That(plain!.Robust, Is.False);
-        Assert.That(plain.RobustFellBack, Is.Null, "no reweighting, so nothing to fall back from");
-        Assert.That(plain.Weights, Has.Count.EqualTo(plain.Observations));
-        Assert.That(plain.Weights.Select(v => v.Weight), Is.All.EqualTo(1.0));
-        Assert.That(byDefault.Log2Effect, Is.Not.EqualTo(plain.Log2Effect));
     }
 
     [Test]
@@ -219,6 +154,118 @@ public class SetTestModelTests
         var table = Table(three, three.Select((s, i) => ("G1", "G1PEPA", s, All4[i])));
         Assert.That(() => SetModel.FitSet(setup, new[] { "G1" }, table, out _),
             Throws.ArgumentException.With.Message.Contains("no sample 'y2'"));
+    }
+
+    private static SetEstimate? FitFour(out string? notRun, params (string Group, double[] Values)[] groups)
+    {
+        var setup = SetContrastSetup.Build(Freeze(Row("G1")).Parts.Single().Contrasts.Single(), FourSamples, AgeSpec);
+        return SetModel.FitSet(setup, groups.Select(g => g.Group).ToList(), Members(groups).Table, out notRun);
+    }
+
+    /// <summary>With nothing missing, what a reader would work out: each member's change, averaged; and its spread over the samples.</summary>
+    [Test]
+    public void TheEffect_IsTheAverageOfTheMembersChanges_WhateverTheirOrder()
+    {
+        var groups = new[] { ("G1", Shifted(1.0)), ("G2", Shifted(1.3)), ("G3", Shifted(0.8)) };
+        var estimate = FitFour(out _, groups)!;
+
+        // Every member is 20 + d, 21 + d (old) and 20.5, 20.7 (young), and its second peptide 0.4 and a little jitter above
+        // the first, so its change is d - 0.1 and the jitter's share; d averages 31/30.
+        Assert.That(estimate.Log2Effect, Is.EqualTo(31 / 30.0 - 0.1).Within(0.05));
+        Assert.That((estimate.Df, estimate.Observations), Is.EqualTo((2, 12)));
+        var members = groups.Select(g => FitFour(out _, g)!.Log2Effect).ToList();
+        Assert.That(estimate.Log2Effect, Is.EqualTo(members.Average()).Within(1e-12));
+
+        var reversed = FitFour(out _, groups.Reverse().ToArray())!;
+        Assert.That(reversed.Log2Effect, Is.EqualTo(estimate.Log2Effect).Within(1e-12));
+        Assert.That(reversed.StandardError, Is.EqualTo(estimate.StandardError).Within(1e-12));
+    }
+
+    [Test]
+    public void MembersWithOnePeptideEach_AreFitted()
+    {
+        var setup = SetContrastSetup.Build(Freeze(Row("G1")).Parts.Single().Contrasts.Single(), FourSamples, AgeSpec);
+        var groups = new[] { ("G1", Shifted(1.0)), ("G2", Shifted(1.3)), ("G3", Shifted(0.8)) };
+        var table = Table(Four, groups.SelectMany(g => Four.Select((s, i) => (g.Item1, g.Item1 + "PEPA", s, g.Item2[i]))));
+
+        var estimate = SetModel.FitSet(setup, new[] { "G1", "G2", "G3" }, table, out _)!;
+
+        // The set values are 20 + 31/30, 21 + 31/30, 20.5 and 20.7: s^2 = (0.5 + 0.02) / 2, and se = sqrt(s^2 (1/2 + 1/2)).
+        Assert.That(estimate.SampleValues.Values, Is.EqualTo(new[] { 20 + 31 / 30.0, 21 + 31 / 30.0, 20.5, 20.7 }).Within(1e-12));
+        Assert.That(estimate.Log2Effect, Is.EqualTo(31 / 30.0 - 0.1).Within(1e-12));
+        Assert.That(estimate.StandardError, Is.EqualTo(Math.Sqrt(0.26)).Within(1e-12));
+    }
+
+    private const double No = double.NaN;
+
+    [Test]
+    public void ASampleWithNoMember_IsLeftOut()
+    {
+        var estimate = FitFour(out _, ("G1", new[] { 21, No, 20.5, 20.7 }), ("G2", new[] { 22, No, 20.4, 20.8 }))!;
+        Assert.That(estimate.SampleValues.Keys, Is.EqualTo(new[] { "o1", "y1", "y2" }));
+        Assert.That(estimate.Df, Is.EqualTo(1));
+    }
+
+    /// <summary>The treated samples have no member, so their term is left out: the fit of the untreated alone.</summary>
+    [Test]
+    public void ADesignTermThatNoSampleLeftNeeds_IsLeftOut()
+    {
+        var (setup, _, groups, _) = Scenario("context");
+        var samples = Tsv("settest_model_context_samples.tsv").ToDictionary(c => c[0], c => c[2]);
+        var untreated = Table(samples.Keys, Tsv("settest_model_context_values.tsv").Where(c => samples[c[2]] == "a").Select(c => (c[0], c[1], c[2], D(c[3]))));
+        var alone = SetContrastSetup.Build(Freeze(Row("G1", contexts: "treatment=a")).Parts.Single().Contrasts.Single(), setup.Samples, AgeSpec);
+
+        var estimate = SetModel.FitSet(setup, groups, untreated, out _)!;
+        var expected = SetModel.FitSet(alone, groups, untreated, out _)!;
+
+        Assert.That((estimate.Df, expected.Df), Is.EqualTo((4, 4)));
+        Assert.That(estimate.Log2Effect, Is.EqualTo(expected.Log2Effect).Within(1e-12));
+        Assert.That(estimate.StandardError, Is.EqualTo(expected.StandardError).Within(1e-12));
+    }
+
+    /// <summary>G1's two peptides share no sample, so nothing says how its value in o1 and y1 compares with that in o2 and y2.</summary>
+    [TestCase(0)]
+    [TestCase(5)]
+    public void AMemberInParts_HasALevelPerPart(double apart)
+    {
+        var setup = SetContrastSetup.Build(Freeze(Row("G1")).Parts.Single().Contrasts.Single(), FourSamples, AgeSpec);
+        var table = Table(Four, new[] { ("G1", "PEPA", "o1", 20.0), ("G1", "PEPA", "y1", 20.5), ("G1", "PEPB", "o2", 21 + apart), ("G1", "PEPB", "y2", 20.7 + apart) }
+            .Concat(new[] { "G2", "G3" }.SelectMany(g => Four.Select((s, i) => (g, g + "PEP", s, All4[i])))));
+
+        // Every part agrees with G2 and G3 (All4) within itself, so each sample's value is G2's and G3's whatever G1's parts are.
+        var values = SetModel.FitSet(setup, new[] { "G1", "G2", "G3" }, table, out _)!.SampleValues;
+        Assert.That(new[] { "o1", "o2", "y1", "y2" }.Select(s => values[s] - values["y2"]), Is.EqualTo(new[] { -0.7, 0.3, -0.2, 0 }).Within(1e-12));
+    }
+
+    /// <summary>The members link o1 with y1 and o2 with y2, but nothing links those two pairs: each has a free level of its own.</summary>
+    [Test]
+    public void SamplesThatNoMemberLinks_AreNotCompared()
+    {
+        Assert.That(FitFour(out string? notRun, ("G1", new[] { 20, No, 20.5, No }), ("G2", new[] { No, 21, No, 20.7 })), Is.Null);
+        Assert.That(notRun, Is.EqualTo("not_linked"));
+    }
+
+    [Test]
+    public void ASideWithNoMember_IsNotEstimable()
+    {
+        Assert.That(FitFour(out string? notRun, ("G1", new[] { 20, 21, No, No }), ("G2", new[] { 20, 20.4, No, No })), Is.Null);
+        Assert.That(notRun, Does.StartWith("not_estimable:"));
+    }
+
+    [Test]
+    public void OneSampleASide_SaysNothingOfHowSamplesVary()
+    {
+        Assert.That(FitFour(out string? notRun, ("G1", new[] { 20, No, 20.5, No }), ("G2", new[] { 21, No, 20.7, No })), Is.Null);
+        Assert.That(notRun, Is.EqualTo("no_spread"));
+    }
+
+    [TestCase("G2", TestName = "a group whose peptides are each seen in one sample")]
+    [TestCase("G9", TestName = "a group with no peptide of its own")]
+    public void AGroupWithNoProteinValue_IsRefused(string group)
+    {
+        var setup = SetContrastSetup.Build(Freeze(Row("G1")).Parts.Single().Contrasts.Single(), FourSamples, AgeSpec);
+        var table = Members(("G1", All4), ("G2", new[] { 20, No, No, No })).Table;
+        Assert.That(() => SetModel.FitSet(setup, new[] { "G1", group }, table, out _), Throws.ArgumentException.With.Message.Contains($"'{group}' has no peptide"));
     }
 
     [TestCase("not_converged", null, null, null)]
@@ -345,7 +392,7 @@ public class SetTestModelTests
 
     /// <summary>
     /// A member per group with two unique peptides: the given values in o1, o2, y1, y2 (NaN = none), and a second peptide
-    /// 0.4 higher with a small fixed jitter, so <c>(1|sample:member)</c> is separable from the residual.
+    /// 0.4 higher with a small fixed jitter.
     /// </summary>
     private static (ObservationTable Table, IReadOnlyList<SetMemberAssignment> Resolved) Members(params (string Group, double[] Values)[] groups)
     {
@@ -422,7 +469,7 @@ public class SetTestModelTests
     private const double PtMinus5 = 0.00026866680137822624; // pt(-5, 10)
 
     private static SetEstimate Est(double b, double se, double df = 10) =>
-        new() { Log2Effect = b, StandardError = se, Df = df, DfMethod = "satterthwaite", ModelUsed = SetModel.SetMixedModel };
+        new() { Log2Effect = b, StandardError = se, Df = df, DfMethod = SetModel.DfResidual, ModelUsed = SetModel.SetSummary };
 
     [Test]
     public void Up_IsOneSidedAgainstZero_AndContradictedWhenTheIntervalIsBelowIt()
@@ -560,7 +607,7 @@ public class SetTestModelTests
     // ── a part on a contrast: singles, the minimum, the guards, the verdict words ──
 
     private static (SetHypothesisPart Part, SetContrastOutcome Outcome) RunPart(string prediction, string kind,
-        (string Group, double[] Values, string Status)[] groups, string mrna = "", double? stat1Effect = null, bool? robust = null)
+        (string Group, double[] Values, string Status)[] groups, string mrna = "", double? stat1Effect = null)
     {
         var freeze = Freeze(groups.Select(g => Row(g.Group, prediction, kind, mrna: mrna)).ToArray());
         var part = freeze.Parts.Single();
@@ -568,41 +615,10 @@ public class SetTestModelTests
         var setup = SetContrastSetup.Build(contrast, FourSamples, AgeSpec);
         var (table, resolved) = Members(groups.Select(g => (g.Group, g.Values)).ToArray());
         var rows = groups.ToDictionary(g => g.Group, g => Stat1(g.Group, g.Status, stat1Effect, stat1Effect is null ? null : 0.1, stat1Effect is null ? null : 12));
-        return (part, robust is null
-            ? SetTest.Run(part, contrast, setup, resolved, table, rows)
-            : SetTest.Run(part, contrast, setup, resolved, table, rows, robust.Value));
+        return (part, SetTest.Run(part, contrast, setup, resolved, table, rows));
     }
 
     private static double[] Shifted(double d) => new[] { 20 + d, 21 + d, 20.5, 20.7 };
-
-    /// <summary>Three members of two peptides each over o1, o2, y1, y2: a set the model fits in a moment.</summary>
-    private static (SetContrastSetup Setup, ObservationTable Table, List<string> Groups) SmallSet()
-    {
-        var setup = SetContrastSetup.Build(Freeze(Row("G1"), Row("G2"), Row("G3")).Parts.Single().Contrasts.Single(), FourSamples, AgeSpec);
-        var (table, _) = Members(("G1", Shifted(1.0)), ("G2", Shifted(1.3)), ("G3", Shifted(0.8)));
-        return (setup, table, new List<string> { "G1", "G2", "G3" });
-    }
-
-    [TestCase(null, true)]
-    [TestCase(false, false)]
-    public void ASet_IsFittedWithTheRobustSettingItIsGiven(bool? robust, bool expected)
-    {
-        var (_, outcome) = RunPart("up", "set",
-            new[] { ("G1", Shifted(1.0), "fitted"), ("G2", Shifted(1.3), "fitted"), ("G3", Shifted(0.8), "fitted") }, robust: robust);
-        var estimate = outcome.Test!.Estimate;
-        Assert.That(estimate.Robust, Is.EqualTo(expected));
-        Assert.That(estimate.Weights.Any(v => v.Weight < 1), Is.EqualTo(expected));
-    }
-
-    [TestCase(true)]
-    [TestCase(false)]
-    public void ASingle_CarriesItsStat1RowsRobustSetting(bool robust)
-    {
-        var estimate = SetModel.FromStat1Row(Stat1("G1", "fitted", 0.4, 0.1, 12) with { Robust = robust });
-        Assert.That(estimate.Robust, Is.EqualTo(robust));
-        Assert.That(estimate.RobustFellBack, Is.Null, "a STAT1 row does not carry the flag until M5b");
-        Assert.That(estimate.Weights, Is.Empty);
-    }
 
     [Test]
     public void ASingle_TakesItsStat1Row()
@@ -692,39 +708,6 @@ public class SetTestModelTests
         Assert.That(outcome.Members.Single(m => m.Assignment.Member == "G3").State, Is.EqualTo(SetMemberStateFromRow.Incomplete));
         Assert.That(outcome.Test!.Estimate.Terms, Is.EqualTo(3));
         Assert.That(outcome.BlockedBy, Is.EqualTo(new[] { "G3" }));
-    }
-
-    [Test]
-    public void ARobustSetWhoseReweightingNeverSettles_FallsBackToOneRound_AsR()
-    {
-        // GR-22 amended 2026-11-03 (was: not_run, not_converged). Two peptides per member and nearly no noise between them:
-        // (1|sample:member) can take one peptide's values exactly, so reweighting drives the other peptide's weights toward
-        // 0 and never settles; R's loop on the same 22 values cycles for its 100 rounds. The set falls back to msqrob2's one
-        // round, is fitted and tested on it, and says so. R's one-round fit, with those weights in the lmer call
-        // (make_settest_model_fixtures.R, "incomplete"), matches.
-        var r = Tsv("settest_model_incomplete_robust_result.tsv").Single();
-        var expected = Tsv("settest_model_incomplete_robust_weights.tsv").ToDictionary(c => (c[0], c[1], c[2]), c => D(c[3]));
-        Assert.That(bool.Parse(r[8]), Is.False, "R never settles");
-
-        var (_, outcome) = RunPart("unchanged", "set", IncompleteG3);
-
-        Assert.That(outcome.Untested, Is.Null, "tested, not not_run");
-        var estimate = outcome.Test!.Estimate;
-        Assert.That(estimate.Robust, Is.True);
-        Assert.That(estimate.RobustFellBack, Is.True);
-        Assert.That(estimate.Weights.Select(v => (v.ProteinGroup, v.Peptide, v.Sample)), Is.EquivalentTo(expected.Keys));
-        foreach (var v in estimate.Weights)
-            Assert.That(v.Weight, Is.EqualTo(expected[(v.ProteinGroup, v.Peptide, v.Sample)]).Within(Fit),
-                $"one-round weight {v.Peptide} {v.Sample}");
-        Assert.That(estimate.Weights.Count(v => v.Weight < 1), Is.EqualTo(int.Parse(r[9])), "values down-weighted, as R");
-        Close(estimate.Log2Effect, r[0], Fit, "one-round estimate");
-        Close(estimate.StandardError, r[1], Fit, "one-round se");
-        Close(estimate.Df, r[2], Df, "one-round Satterthwaite df");
-        Close(estimate.ResidualVariance, r[3], Fit, "one-round sigma^2");
-        Close(estimate.SampleVariance, r[4], Fit, "one-round var (1|sample)");
-        Close(estimate.SampleMemberVariance, r[5], Fit, "one-round var (1|sample:member)");
-        Assert.That(estimate.Observations, Is.EqualTo(int.Parse(r[12])));
-        Assert.That(outcome.Verdict(null).Item1, Is.Not.EqualTo(SetVerdictName.NotRun), "a fallback set gets a verdict");
     }
 
     [Test]
@@ -859,20 +842,9 @@ public class SetTestModelTests
     [Test]
     public void ASetModelThatCannotBeFormed_IsNotRunNamingWhy()
     {
-        // Three one-peptide groups on four samples: (1|sample:member) has one level per value, so it cannot be told from
-        // the residual (too_few_groups, as lme4 refuses it), and the contrast is not run.
-        var part = Freeze(Row("G1"), Row("G2"), Row("G3")).Parts.Single();
-        var contrast = part.Contrasts.Single();
-        var setup = SetContrastSetup.Build(contrast, FourSamples, AgeSpec);
-        var groups = new[] { (Group: "G1", Values: Shifted(1.0)), (Group: "G2", Values: Shifted(1.3)), (Group: "G3", Values: Shifted(0.8)) };
-        var table = Table(Four, groups.SelectMany(g => Four.Select((s, i) => (g.Group, g.Group + "PEPA", s, g.Values[i]))));
-        var resolved = groups.Select(g => new SetMemberAssignment { Member = g.Group, ProteinGroup = g.Group }).ToList();
-        var rows = groups.ToDictionary(g => g.Group, g => Stat1(g.Group, "fitted"));
-
-        Assert.That(SetModel.FitSet(setup, groups.Select(g => g.Group).ToList(), table, out string? notRun), Is.Null);
-        Assert.That(notRun, Is.EqualTo("not_converged:too_few_groups"));
-        Assert.That(SetTest.Run(part, contrast, setup, resolved, table, rows).Verdict(null),
-            Is.EqualTo((SetVerdictName.NotRun, "not_converged:too_few_groups")));
+        var one = new[] { 20, No, 20.5, No };
+        var (_, outcome) = RunPart("up", "set", new[] { ("G1", one, "fitted"), ("G2", one, "fitted"), ("G3", one, "fitted") });
+        Assert.That(outcome.Verdict(null), Is.EqualTo((SetVerdictName.NotRun, "no_spread")));
     }
 
     [Test]
