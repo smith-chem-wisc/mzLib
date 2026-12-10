@@ -20,11 +20,11 @@ namespace Test.LocalModelTests;
 /// </summary>
 [TestFixture]
 [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
-public class LocalPrositTests
+public class Prosit2026MetaMorpheusPTMTests
 {
     private const string ThirtyFive = "PEPTIDEKPEPTIDEKPEPTIDEKPEPTIDEKPEK"; // residues
     private const string Phospho = "PES[Unimod:Phospho on S]TIDEK";
-    private static readonly string Weights = Path.Combine(TestContext.CurrentContext.WorkDirectory, "LocalProsit.dat");
+    private static readonly string Weights = Path.Combine(TestContext.CurrentContext.WorkDirectory, "Prosit2026MetaMorpheusPTM.dat");
 
     [OneTimeSetUp]
     public void WriteWeights()
@@ -42,7 +42,7 @@ public class LocalPrositTests
     private static FragmentIntensityPredictionInput Input(string sequence, int charge = 2, int energy = 30, string fragmentation = "HCD") =>
         new(sequence, charge, energy, null, fragmentation);
 
-    private static List<PeptideFragmentIntensityPrediction> Predict(params FragmentIntensityPredictionInput[] inputs) => new LocalProsit(Weights).Predict(inputs.ToList());
+    private static List<PeptideFragmentIntensityPrediction> Predict(params FragmentIntensityPredictionInput[] inputs) => new Prosit2026MetaMorpheusPTM(Weights).Predict(inputs.ToList());
 
     [TestCase("PEPTIDEK", 2, 30, "HCD", new[] { "y1+1", "y1+2", "b1+1", "b1+2", "y2+1" }, new[] { 0.25058, 0.83585, 0, 0.80103, 0.20542 })]
     [TestCase(Phospho, 3, 27, "CID", new[] { "y1+1", "y1+2", "y1+3", "b1+1", "b1+2" }, new[] { 0.25472, 0.83181, 0, 0, 0.80443 })]
@@ -81,7 +81,7 @@ public class LocalPrositTests
     [Test]
     public void Predict_KeepsTheOrderAndSaysWhatItRefuses()
     {
-        var model = new LocalProsit(Weights);
+        var model = new Prosit2026MetaMorpheusPTM(Weights);
         var predictions = model.Predict([Input(new string('A', 51)), Input("PEPTIDEK"), Input("PEPE[UNIMOD:954]TIDEK"), Input("ELVISK")]);
         Assert.That(predictions.Select(p => p.FragmentIntensities?.Count), Is.EqualTo(new int?[] { null, 28, null, 20 }));
         Assert.That(predictions.Select(p => p.Warning is null), Is.EqualTo(new[] { false, true, false, true }));
@@ -91,7 +91,7 @@ public class LocalPrositTests
     public void Predict_APeptideAtSeveralCharges_IsAsIfEachWereAlone()
     {
         FragmentIntensityPredictionInput[] inputs = [Input("PEPTIDEK"), Input("ELVISK"), Input("PEPTIDEK", 3), Input(ThirtyFive), Input("PEPTIDEK", 2, 20), Input("PEPTIDEK", 2, 30, "CID")];
-        var model = new LocalProsit(Weights);
+        var model = new Prosit2026MetaMorpheusPTM(Weights);
         var together = model.Predict(inputs.ToList());
         Assert.That(together.Select(p => p.FullSequence), Is.EqualTo(inputs.Select(i => i.FullSequence)));
         for (int i = 0; i < inputs.Length; i++)
@@ -111,12 +111,12 @@ public class LocalPrositTests
 
     [Test]
     public void Predict_WithoutTheWeights_SaysWhichFile() =>
-        Assert.That(() => new LocalProsit("nowhere.dat").Predict([Input("PEPTIDEK")]), Throws.TypeOf<FileNotFoundException>().With.Message.Contains("nowhere.dat"));
+        Assert.That(() => new Prosit2026MetaMorpheusPTM("nowhere.dat").Predict([Input("PEPTIDEK")]), Throws.TypeOf<FileNotFoundException>().With.Message.Contains("nowhere.dat"));
 
     [Test]
     public void GenerateLibrarySpectra_TakesALongPeptide()
     {
-        var model = new LocalProsit(Weights);
+        var model = new Prosit2026MetaMorpheusPTM(Weights);
         model.Predict([Input(ThirtyFive, 3), Input(Phospho)]);
         var spectra = model.GenerateLibrarySpectraFromPredictions([1.0, 2.0], out _);
         Assert.That(spectra.Select(s => s.Sequence), Is.EqualTo(new[] { ThirtyFive, Phospho }));

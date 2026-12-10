@@ -9,10 +9,24 @@ using static TorchSharp.torch;
 namespace PredictionClients.LocalModels;
 
 /// <summary>
-/// Prosit 2025 40PTM on this computer, with no call to Koina: tuned weights, and peptides up to 50 residues. It is used as
-/// <see cref="Prosit2025Intensity40PTM"/> is, but a prediction's FragmentMZs are null: library spectra have their own.
+/// Prosit 2025 40PTM, fine-tuned for modified and labelled peptides, on this computer with no call to Koina, and for peptides up to 50
+/// residues. It is used as <see cref="Prosit2025Intensity40PTM"/> is, but a prediction's FragmentMZs are null: library spectra have
+/// their own.
 /// </summary>
-public class LocalProsit : Prosit2025Intensity40PTM
+/// <remarks>
+/// <para>
+/// The network is Prosit 2025 40PTM's, ported from DLOmix (https://github.com/wilhelm-lab/dlomix, MIT, Copyright (c) 2021 Wilhelm-lab).
+/// Its weights are adapted from Prosit 2025 40PTM's (W. Gabriel, https://doi.org/10.5281/zenodo.17641485, CC BY 4.0). They were
+/// fine-tuned on public spectra by the Smith lab, are published separately under CC BY 4.0, and are not part of mzLib.
+/// The Prosit authors have not reviewed or endorsed this adaptation. See THIRD-PARTY-NOTICES.md.
+/// </para>
+/// <para>
+/// Work that uses it should cite Prosit: Gessulat, S. et al. Prosit: proteome-wide prediction of peptide tandem mass spectra by deep
+/// learning. Nat Methods 16, 509–518 (2019), https://doi.org/10.1038/s41592-019-0426-7; and Gabriel, W. et al. Learning the Unseen:
+/// Data-Augmented Deep Learning for PTM Discovery with Prosit-PTM. bioRxiv (2025), https://doi.org/10.1101/2025.11.07.687302.
+/// </para>
+/// </remarks>
+public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
 {
     private const int BatchSize = 64;
     private const string Residues = "ACDEFGHIKLMNPQRSTVWY"; // tokens 1 to 20
@@ -21,7 +35,7 @@ public class LocalProsit : Prosit2025Intensity40PTM
     private readonly Lazy<PrositNetwork> _network;
 
     /// <param name="weightsPath">The network's weights, which mzLib does not include. They are read on the first prediction.</param>
-    public LocalProsit(string weightsPath = "Prosit_TorchSharp.dat") => _network = new(() =>
+    public Prosit2026MetaMorpheusPTM(string weightsPath = "Prosit2026MetaMorpheusPTM.dat") => _network = new(() =>
     {
         var network = new PrositNetwork();
         network.load(weightsPath);
@@ -29,6 +43,7 @@ public class LocalProsit : Prosit2025Intensity40PTM
         return network;
     });
 
+    public override string ModelName => "Prosit2026MetaMorpheusPTM";
     public override int MaxPeptideLength => PrositNetwork.MaxLength;
     public override int NumberOfPredictedFragmentIons => (MaxPeptideLength - 1) * PrositNetwork.IonsPerFragment;
 
