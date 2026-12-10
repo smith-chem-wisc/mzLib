@@ -1,4 +1,5 @@
 using MzLibUtil;
+using Readers.DeNovoMapping;
 using Readers.ExternalResults.ResultFiles;
 
 namespace Readers
@@ -46,6 +47,7 @@ namespace Readers
         DiaNnReportParquet,
         DiaPrecursorTsv,
         DiaPeptideTsv,
+        DenovoMappingResult,
         SpectronautProteinGroupReport,
         SpectronautPrecursorReport,
         SpectronautTricReport,
@@ -122,6 +124,10 @@ namespace Readers
                 // MetaMorpheus's DIA precursor and peptide tables, recognized by the names MetaMorpheus gives them
                 SupportedFileType.DiaPrecursorTsv => "AllDiaPrecursors.tsv",
                 SupportedFileType.DiaPeptideTsv => "AllDiaPeptides.tsv",
+                // mzLib's de novo mapping summary (Readers.DeNovoMapping). Older MetaCurator/DeNovoMapper
+                // output was named MappingSummary.tsv, which this suffix also matches; a renamed file is
+                // recognized by its header instead.
+                SupportedFileType.DenovoMappingResult => "MappingSummary.tsv",
                 // Spectronaut writes several report grains under the same "_Report.tsv" name (and as tab-text .xls or,
                 // from Spectronaut 10, comma .csv), so like DIA-NN's these are conventional names only: the grain is
                 // recognized by the header, never by the name. The TRIC, PTM site and condition setup names are
@@ -246,6 +252,8 @@ namespace Readers
                         return SupportedFileType.DiaPrecursorTsv;
                     if (filePath.EndsWith(SupportedFileType.DiaPeptideTsv.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.DiaPeptideTsv;
+                    if (filePath.EndsWith(SupportedFileType.DenovoMappingResult.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                        return SupportedFileType.DenovoMappingResult;
                     if (filePath.EndsWith(SupportedFileType.SpectronautConditionSetup.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.SpectronautConditionSetup;
                     if (filePath.EndsWith(SupportedFileType.SpectronautTricReport.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
@@ -279,6 +287,9 @@ namespace Readers
                         && tsvHeaders.Contains("File.Name"))
                         return SupportedFileType.DiaNnReport;
 
+                    // A de novo mapping summary under a name other than *MappingSummary.tsv.
+                    if (DeNovoMappingResultFile.HasMappingSummaryColumns(tsvHeaders))
+                        return SupportedFileType.DenovoMappingResult;
                     // Spectronaut writes several report grains under the one name "<date>_<time>_<analysis>_Report.tsv",
                     // and its schemas are configurable, so the grain is read from the header.
                     if (SpectronautReportType(SpectronautReports.SplitHeader(firstLine, out _)) is { } tsvSpectronaut)
@@ -397,6 +408,7 @@ namespace Readers
                 SupportedFileType.DiaNnReportParquet => typeof(DiaNnParquetReportFile),
                 SupportedFileType.DiaPrecursorTsv => typeof(DiaPrecursorFile),
                 SupportedFileType.DiaPeptideTsv => typeof(DiaPeptideFile),
+                SupportedFileType.DenovoMappingResult => typeof(DeNovoMappingResultFile),
                 SupportedFileType.SpectronautProteinGroupReport => typeof(SpectronautProteinGroupReportFile),
                 SupportedFileType.SpectronautPrecursorReport => typeof(SpectronautPrecursorReportFile),
                 SupportedFileType.SpectronautTricReport => typeof(SpectronautTricReportFile),

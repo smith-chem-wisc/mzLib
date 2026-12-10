@@ -102,3 +102,18 @@ mzLib/Test/DataFiles/PXD*.mzid.gz binary
 # Spectronaut wrote rather than what a checkout normalised it to.
 ###############################################################################
 mzLib/Test/FileReadingTests/ExternalFileTypes/Spectronaut* -text
+
+###############################################################################
+# EBI's public Aspera key for anonymous PRIDE downloads, embedded in
+# UsefulProteomicsDatabases.dll (see that folder's PROVENANCE.md). Kept as the
+# published bytes so the SHA-256 recorded there is the SHA-256 that ships.
+###############################################################################
+mzLib/UsefulProteomicsDatabases/Resources/aspera_tokenauth_id_rsa -text
+
+###############################################################################
+# A cut of a MetaMorpheus 1.1.16 DIA search's AllDiaPrecursors.tsv and
+# AllDiaProteinGroups.tsv (see PROVENANCE_dia_search_cut.txt beside them). Every
+# kept line is the search's bytes, CRLF included, which `* text=auto` would
+# store LF.
+###############################################################################
+mzLib/Test/Quantification/Differential/ReferenceData/PXD050610_cut_*.tsv -text
