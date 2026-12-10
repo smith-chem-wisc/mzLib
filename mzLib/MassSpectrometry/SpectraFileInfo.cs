@@ -58,6 +58,23 @@ namespace MassSpectrometry
         public bool IsReference { get; init; }
 
         /// <summary>
+        /// The file the spectra are read from when this file is quantified: <see cref="FullFilePathWithExtension"/> unless
+        /// set. Set it when the file that was searched is not the one to quantify, such as a file whose MS1 scans were
+        /// averaged to identify more precursors, quantified from the un-averaged spectra it was made from. The two must
+        /// share a retention-time axis, because each identification is looked for in this file at the retention time it
+        /// was made at. It is not part of the file's identity: <see cref="Equals(SpectraFileInfo?)"/>,
+        /// <see cref="GetHashCode"/> and <see cref="CompareTo"/> ignore it, and results, output names and FlashLFQ's
+        /// temporary index files stay keyed by <see cref="FullFilePathWithExtension"/>.
+        /// </summary>
+        public string SpectraDataPath
+        {
+            get => _spectraDataPath ?? FullFilePathWithExtension;
+            init => _spectraDataPath = string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        private readonly string? _spectraDataPath;
+
+        /// <summary>
         /// The hash of every identity component, computed once: they are all read-only, and FlashLFQ looks a file up by
         /// this key in its innermost peak-finding loops, where hashing the full file path each time was a measurable cost.
         /// </summary>
