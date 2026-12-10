@@ -44,6 +44,166 @@ public static class IrtCalibration
     /// <summary>Equal stretches of the anchors' time span over which <see cref="IrtCalibrationOptions.MinimumBinShare"/> is judged.</summary>
     public const int DensityBins = 20;
 
+    /// <summary>
+    /// With fewer anchors, <see cref="FitWithCovariates"/> fits no coefficients (they are zero) and the curve is the plain
+    /// fit: as MetaMorpheus's DIA composition model, which also fits a run's anchors on peptide terms.
+    /// </summary>
+    public const int MinimumCovariateAnchors = 200;
+
+    /// <summary>Rounds of fitting the curve and the coefficients in turn.</summary>
+    private const int CovariateRounds = 3;
+
+    /// <summary>
+    /// Fits a run's calibration together with covariates of each anchor: the curve's iRT at an anchor's time is the
+    /// anchor's iRT plus <see cref="IrtCalibrationModel.Coefficients"/> times its covariates. For a predicted iRT whose error
+    /// depends, run by run, on properties of the peptide: a model trained on long gradients misses a steeper one by an
+    /// amount that grows with the peptide's sensitivity to steepness, which differs from peptide to peptide.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The curve and the coefficients are fitted in turn (backfitting): the curve onto iRT plus the current shift
+    /// (<see cref="Fit"/>, robust as ever), then the coefficients by least squares of the curve's residuals on the
+    /// covariates, with an intercept the curve absorbs, refitted without anchors beyond 3 robust SDs, twice. Fitting them
+    /// together matters: fitted only on the residuals of a plain fit, the curve has already bent to take part of the
+    /// covariates' effect.
+    /// </para>
+    /// <para>
+    /// With <paramref name="drift"/>, each coefficient may also change linearly along the run
+    /// (<see cref="IrtCalibrationModel.DriftCoefficients"/>): the shift is (coefficient + drift coefficient x position)
+    /// times the covariate, the position running from -1 at the anchors' 1st percentile of time to +1 at their 99th
+    /// (held there beyond). A predictor trained on one gradient can miss another by an amount that grows or shrinks
+    /// along it; on the iRT project's test runs this mattered most on gradients of 150 minutes and more.
+    /// </para>
+    /// <para>
+    /// Without covariates (all of length 0) this is <see cref="Fit"/>. With fewer than <see cref="MinimumCovariateAnchors"/>
+    /// anchors the coefficients (and drift coefficients) are zero.
+    /// </para>
+    /// </remarks>
+    /// <param name="anchors">Each anchor's observed time, predicted iRT and covariates.</param>
+    /// <param name="options">The curve's options, as for <see cref="Fit"/>.</param>
+    /// <param name="drift">Whether each coefficient may change linearly along the run.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="anchors"/>, or an anchor's covariates, is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// Covariates of differing lengths or not finite, or anything <see cref="Fit"/> refuses.
+    /// </exception>
+    public static IrtCalibrationModel FitWithCovariates(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
+        IrtCalibrationOptions? options = null, bool drift = false)
+    {
+        ArgumentNullException.ThrowIfNull(anchors);
+        int count = anchors.Count == 0 ? 0 : anchors[0].Covariates?.Count ?? throw new ArgumentNullException(nameof(anchors), "An anchor's covariates are null.");
+        foreach (var anchor in anchors)
+        {
+            if (anchor.Covariates is null)
+                throw new ArgumentNullException(nameof(anchors), "An anchor's covariates are null.");
+            if (anchor.Covariates.Count != count)
+                throw new ArgumentException($"Every anchor needs {count} covariates; one has {anchor.Covariates.Count}.", nameof(anchors));
+            if (anchor.Covariates.Any(c => !double.IsFinite(c)))
+                throw new ArgumentException("Every covariate must be finite.", nameof(anchors));
+        }
+        var plain = anchors.Select(a => (a.Rt, a.Irt)).ToList();
+        if (count == 0)
+            return Fit(plain, options);
+        if (anchors.Count < MinimumCovariateAnchors)
+            return Fit(plain, options) with { Coefficients = new double[count], DriftCoefficients = drift ? new double[count] : Array.Empty<double>() };
+        // Fit validates the anchors (finite times among them) before the drift block reads their times
+        IrtCalibrationModel model = Fit(plain, options);
+
+        // With drift, each covariate is fitted twice: as given, and times the anchor's position along the run. The position
+        // itself joins the design too, as a time-only column the curve absorbs, as it absorbs the intercept: a covariate x
+        // with a mean m that is not zero (a length factor is always positive) makes x times the position carry m times the
+        // position, which depends on time alone, and without that column the drift coefficients and the curve share it
+        // between them, and the drift comes out biased. The shift uses the covariates' coefficients only.
+        double middle = 0, halfWidth = 1;
+        if (drift)
+        {
+            var times = anchors.Select(a => a.Rt.Value).Order().ToArray();
+            double first = times[(int)(0.01 * (times.Length - 1))], last = times[(int)(0.99 * (times.Length - 1))];
+            middle = (first + last) / 2;
+            halfWidth = Math.Max((last - first) / 2, 1e-9);
+        }
+        var fitted = drift
+            ? anchors.Select(a =>
+            {
+                double position = IrtCalibrationModel.Position(a.Rt.Value, middle, halfWidth);
+                return (a.Rt, a.Irt, (IReadOnlyList<double>)a.Covariates.Concat(a.Covariates.Select(c => c * position)).Append(position).ToArray());
+            }).ToList()
+            : anchors;
+        int width = drift ? 2 * count : count;
+        int design = drift ? width + 1 : width;
+
+        var coefficients = new double[width];
+        for (int round = 0; round < CovariateRounds; round++)
+        {
+            var current = model;
+            coefficients = CovariateCoefficients(fitted, a => current.ToIrt(a.Rt).Value - a.Irt.Value, design)[..width];
+            var shifted = coefficients;
+            model = Fit(fitted.Select(a => (a.Rt, new Irt(a.Irt.Value + Shift(shifted, a.Covariates)))).ToList(), options);
+        }
+        return model with
+        {
+            Coefficients = coefficients[..count],
+            DriftCoefficients = drift ? coefficients[count..] : Array.Empty<double>(),
+            DriftMiddle = middle,
+            DriftHalfWidth = halfWidth,
+        };
+    }
+
+    /// <summary>The coefficients of covariates times shift, by least squares with an intercept, refitted twice without
+    /// anchors beyond 3 robust SDs (1.4826 x the median absolute deviation) of the fit before.</summary>
+    private static double[] CovariateCoefficients(IReadOnlyList<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates)> anchors,
+        Func<(RtMinutes Rt, Irt Irt, IReadOnlyList<double> Covariates), double> residual, int count)
+    {
+        var rows = anchors.Select(a => (X: a.Covariates, Y: residual(a))).Where(r => double.IsFinite(r.Y)).ToList();
+        double[] solution = LeastSquares(rows, count);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var fitted = solution;
+            var left = rows.Select(r => r.Y - fitted[0] - Shift(fitted.Skip(1).ToArray(), r.X)).ToArray();
+            double median = left.Median();
+            double scale = 1.4826 * left.Select(v => Math.Abs(v - median)).Median();
+            if (!(scale > 0))
+                break;
+            var kept = rows.Where((_, i) => Math.Abs(left[i] - median) <= 3 * scale).ToList();
+            if (kept.Count <= count + 1)
+                break;
+            solution = LeastSquares(kept, count);
+        }
+        return solution.Skip(1).ToArray();
+    }
+
+    /// <summary>Intercept then coefficients, by the normal equations (a vanishing ridge keeps a degenerate column solvable).</summary>
+    private static double[] LeastSquares(List<(IReadOnlyList<double> X, double Y)> rows, int count)
+    {
+        int n = count + 1;
+        var xtx = new double[n, n];
+        var xty = new double[n];
+        var x = new double[n];
+        foreach (var (covariates, y) in rows)
+        {
+            x[0] = 1;
+            for (int k = 0; k < count; k++)
+                x[k + 1] = covariates[k];
+            for (int i = 0; i < n; i++)
+            {
+                xty[i] += x[i] * y;
+                for (int j = 0; j < n; j++)
+                    xtx[i, j] += x[i] * x[j];
+            }
+        }
+        for (int i = 0; i < n; i++)
+            xtx[i, i] += 1e-9 * (1 + xtx[i, i]);
+        return MathNet.Numerics.LinearAlgebra.Matrix<double>.Build.DenseOfArray(xtx)
+            .Solve(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.DenseOfArray(xty)).ToArray();
+    }
+
+    private static double Shift(IReadOnlyList<double> coefficients, IReadOnlyList<double> covariates)
+    {
+        double sum = 0;
+        for (int k = 0; k < coefficients.Count; k++)
+            sum += coefficients[k] * covariates[k];
+        return sum;
+    }
+
     /// <exception cref="ArgumentNullException"><paramref name="anchors"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     /// <exception cref="ArgumentException">
@@ -316,7 +476,12 @@ public sealed record IrtCalibrationModel
 
     public IrtCalibrationKind Kind { get; }
 
-    /// <summary>Robust residual SD of the anchors about the fit, in iRT units (wrong identifications set aside).</summary>
+    /// <summary>
+    /// Robust residual SD of the anchors about the fit, in iRT units (wrong identifications set aside). After
+    /// <see cref="IrtCalibration.FitWithCovariates"/> it is the spread about the expected iRT (the predicted iRT plus the
+    /// covariates' shift, at the anchor's time when the coefficients drift), not about the predicted iRT itself: a window
+    /// set from it belongs around that expectation.
+    /// </summary>
     public double ResidualSd { get; init; }
 
     /// <summary>
@@ -325,22 +490,107 @@ public sealed record IrtCalibrationModel
     /// </summary>
     public int AnchorCount { get; init; }
 
+    /// <summary>
+    /// The run's coefficients on the anchors' covariates (<see cref="IrtCalibration.FitWithCovariates"/>): this run's map finds
+    /// an analyte at its iRT plus these times its covariates. Empty for a plain fit.
+    /// </summary>
+    public IReadOnlyList<double> Coefficients { get; init; } = Array.Empty<double>();
+
+    /// <summary>
+    /// How each of <see cref="Coefficients"/> changes along the run, when fitted with drift
+    /// (<see cref="IrtCalibration.FitWithCovariates"/>): per unit of position, which runs from -1 at the anchors' 1st
+    /// percentile of time to +1 at their 99th. Empty for a fit without drift.
+    /// </summary>
+    public IReadOnlyList<double> DriftCoefficients { get; init; } = Array.Empty<double>();
+
+    /// <summary>The middle of the anchors' 1st-to-99th-percentile time, where a drifting coefficient is itself.</summary>
+    internal double DriftMiddle { get; init; }
+
+    /// <summary>Half the anchors' 1st-to-99th-percentile time: a position of 1.</summary>
+    internal double DriftHalfWidth { get; init; } = 1;
+
+    /// <summary>A time's position along the run, -1 to +1, held at the ends. A missing time (NaN) has none.</summary>
+    internal static double Position(double minutes, double middle, double halfWidth) => Math.Clamp((minutes - middle) / halfWidth, -1, 1);
+
+    /// <summary>
+    /// Where this run's map finds an analyte with this iRT and these covariates, eluting at <paramref name="at"/>: for an
+    /// observed analyte, its own time. Without drift the time changes nothing, and this is
+    /// <see cref="Expected(Irt, IReadOnlyList{double})"/>. With drift, a missing time (NaN) has no expectation (NaN).
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="covariates"/> is null.</exception>
+    /// <exception cref="ArgumentException">Not as many covariates as <see cref="Coefficients"/>.</exception>
+    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates, RtMinutes at)
+    {
+        double shift = FixedShift(covariates);
+        if (DriftCoefficients.Count > 0)
+            shift += DriftShift(covariates, at.Value);
+        return new Irt(predicted.Value + shift);
+    }
+
+    /// <summary>
+    /// Where this run's map finds an analyte with this iRT and these covariates: the iRT plus <see cref="Coefficients"/>
+    /// times the covariates. For a plain fit, with no covariates, the iRT itself. With drift, the analyte is taken to
+    /// elute where this map finds it (two rounds settle it), for an analyte not yet seen; an observed one is placed by
+    /// its own time with <see cref="Expected(Irt, IReadOnlyList{double}, RtMinutes)"/>.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="covariates"/> is null.</exception>
+    /// <exception cref="ArgumentException">Not as many covariates as <see cref="Coefficients"/>.</exception>
+    public Irt Expected(Irt predicted, IReadOnlyList<double> covariates)
+    {
+        double shift = FixedShift(covariates);
+        if (DriftCoefficients.Count == 0)
+            return new Irt(predicted.Value + shift);
+        double total = shift;
+        for (int round = 0; round < 2; round++)
+            total = shift + DriftShift(covariates, ToRtMinutes(new Irt(predicted.Value + total)).Value);
+        return new Irt(predicted.Value + total);
+    }
+
+    private double FixedShift(IReadOnlyList<double> covariates)
+    {
+        ArgumentNullException.ThrowIfNull(covariates);
+        if (covariates.Count != Coefficients.Count)
+            throw new ArgumentException($"This calibration has {Coefficients.Count} coefficients; got {covariates.Count} covariates.", nameof(covariates));
+        double shift = 0;
+        for (int k = 0; k < covariates.Count; k++)
+            shift += Coefficients[k] * covariates[k];
+        return shift;
+    }
+
+    private double DriftShift(IReadOnlyList<double> covariates, double minutes)
+    {
+        double position = Position(minutes, DriftMiddle, DriftHalfWidth), shift = 0;
+        for (int k = 0; k < covariates.Count; k++)
+            shift += DriftCoefficients[k] * position * covariates[k];
+        return shift;
+    }
+
     /// <summary>The earliest retention time among the anchors the fit used; the map is fitted from here.</summary>
     public RtMinutes FirstAnchor => new(_knotRt[0]);
 
     /// <summary>The latest retention time among the anchors the fit used; the map is fitted up to here.</summary>
     public RtMinutes LastAnchor => new(_knotRt[^1]);
 
+    /// <summary>Maps a run retention time onto iRT. A missing time (NaN) maps to NaN.</summary>
     public Irt ToIrt(RtMinutes retentionTime) => new(Evaluate(_knotRt, _knotIrt, retentionTime.Value, _slopeBefore, _slopeAfter));
 
+    /// <summary>Maps an iRT back onto this run's minutes. A missing time (NaN) maps to NaN.</summary>
     public RtMinutes ToRtMinutes(Irt indexedRetentionTime) =>
         new(Evaluate(_knotIrt, _knotRt, indexedRetentionTime.Value, 1 / _slopeBefore, 1 / _slopeAfter));
 
-    /// <summary>True outside the anchors' span, where the map is a straight-line continuation rather than fitted.</summary>
-    public bool IsExtrapolated(RtMinutes retentionTime) => retentionTime.Value < _knotRt[0] || retentionTime.Value > _knotRt[^1];
+    /// <summary>
+    /// True outside the anchors' span, where the map is a straight-line continuation rather than fitted.
+    /// A missing time (NaN) is never inside the span, so it is extrapolated.
+    /// </summary>
+    public bool IsExtrapolated(RtMinutes retentionTime) =>
+        double.IsNaN(retentionTime.Value) || retentionTime.Value < _knotRt[0] || retentionTime.Value > _knotRt[^1];
 
     private static double Evaluate(double[] from, double[] to, double value, double slopeBefore, double slopeAfter)
     {
+        // NaN fails every comparison below, and Array.BinarySearch sorts it before every knot,
+        // which indexed from[-1]. A missing time has no image: return NaN.
+        if (double.IsNaN(value))
+            return double.NaN;
         if (value <= from[0])
             return to[0] + slopeBefore * (value - from[0]);
         if (value >= from[^1])

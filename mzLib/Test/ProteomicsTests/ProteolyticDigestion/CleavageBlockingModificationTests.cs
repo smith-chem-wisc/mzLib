@@ -88,7 +88,12 @@ namespace Test.ProteomicsTests.ProteolyticDigestion
             // Methylation retains the charge; it impairs rather than abolishes cleavage, so it is
             // deliberately excluded (it shows up as a missed cleavage, not an impossible peptide).
             Assert.IsFalse(MakeKModification("N6-methyllysine").BlocksCleavage);
-            Assert.IsFalse(MakeKModification("Trimethyl").BlocksCleavage);
+
+            // Trimethylation is the exception: it keeps the charge, but trypsin does not cut after it. The three names
+            // are Unimod's, Mods.txt's and UniProt's.
+            Assert.IsTrue(MakeKModification("Trimethyl").BlocksCleavage);
+            Assert.IsTrue(MakeKModification("Trimethylation").BlocksCleavage);
+            Assert.IsTrue(MakeKModification("N6,N6,N6-trimethyllysine").BlocksCleavage);
 
             // The residue gate: a name that DOES match a blocking acyl stem, but on a non-cleavage
             // residue, must still be false -- so this fails if the classifier ever stopped checking the
@@ -548,7 +553,6 @@ namespace Test.ProteomicsTests.ProteolyticDigestion
             // non-blocking, because the epsilon-amine keeps its charge.
             Assert.IsFalse(MakeKModification("Methyl").BlocksCleavage);
             Assert.IsFalse(MakeKModification("Dimethyl").BlocksCleavage);
-            Assert.IsFalse(MakeKModification("Trimethyl").BlocksCleavage);
         }
 
         /// <summary>
@@ -1086,6 +1090,44 @@ namespace Test.ProteomicsTests.ProteolyticDigestion
             Assert.That(Digested(respect: true).Any(p => p.OneBasedStartResidue == 6 && p.OneBasedEndResidue == 13
                     && p.AllModsOneIsNterminus.ContainsKey(9 - 6 + 2)), Is.EqualTo(maxMissedCleavages > 0),
                 "a blocked site is not a site, so the chain must be emitted as flag-off emits a chain spanning no site");
+        }
+
+        [Test]
+        [TestCase("Unimod", "Carbamyl on K")]
+        [TestCase("UniProt", "N6-carbamoyllysine on K")]
+        [TestCase("MetaMorpheus", "Carbamyl on K")]
+        public static void ShippedLysineCarbamylation_BlocksCleavageAndMayFormAfterDigestion(string source, string idWithMotif)
+        {
+            List<Modification> shipped = source switch
+            {
+                "Unimod" => Mods.UnimodModifications,
+                "UniProt" => Mods.UniprotModifications,
+                _ => Mods.MetaMorpheusProteinModifications,
+            };
+            Modification carbamylation = shipped.Single(m => m.IdWithMotif == idWithMotif);
+
+            Assert.That(carbamylation.BlocksCleavage, Is.True);
+            Assert.That(CleavageBlockingModifications.MayFormAfterDigestion(carbamylation), Is.True);
+        }
+
+        [Test]
+        public static void AModificationWithoutAnId_DoesNotFormAfterDigestion()
+        {
+            Assert.That(CleavageBlockingModifications.MayFormAfterDigestion(new Modification()), Is.False);
+        }
+
+        [Test]
+        public static void Digestion_PeptideEndingInCarbamylatedLysine_IsKeptWhileOtherBlockersAreDropped()
+        {
+            var carbamyl = MakeKModification("Carbamyl", mass: 43.005814);
+            var succinyl = MakeKModification("N6-succinyllysine");
+
+            List<string> modificationsEndingPeptidek = Digest(respectBlockingMods: true, maxMissedCleavages: 2, carbamyl, succinyl)
+                .Where(p => p.BaseSequence == "PEPTIDEK" && EndsInModifiedResidue(p))
+                .Select(p => p.AllModsOneIsNterminus[p.BaseSequence.Length + 1].OriginalId)
+                .ToList();
+
+            Assert.That(modificationsEndingPeptidek, Is.EqualTo(new[] { "Carbamyl" }));
         }
     }
 }
