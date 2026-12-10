@@ -430,4 +430,52 @@ public class DifferentialAnalysisTests
         // Compared as written: records hold lists, which compare by reference.
         Assert.That(Written(4), Is.EqualTo(Written(1)));
     }
+
+    /// <summary>
+    /// aging REQ-QP-18 (DATA-DEFINITIONS v3.39): a slope row gives its covariate's distinct stored values, the smallest and
+    /// the largest, over the samples with a value. P2 has values in s1 to s6 only. s4 and s5 differ in the tenth decimal
+    /// place, so exact equality counts them twice. P7's two samples share one age, so its slope is refused, and the columns
+    /// still say what it held. P5 has only a shared peptide, so no sample has a value: 0 and two empty cells. A
+    /// between-levels row leaves all three empty.
+    /// </summary>
+    [Test]
+    public void ASlopeRowGivesTheDistinctSmallestAndLargestCovariateValuesOfItsSamplesWithAValue()
+    {
+        var age = new Dictionary<string, double>
+        {
+            ["s1"] = 30, ["s2"] = 30, ["s3"] = 41, ["s4"] = 50, ["s5"] = 50.0000000001, ["s6"] = 58, ["s7"] = 63, ["s8"] = 70,
+            ["s9"] = 77.5,
+        };
+        var rng = new Random(20261129);
+        var notC = Ids.Where(s => GroupOf(s) != "C").ToArray();
+        var peptides = new List<PeptideRunValues>();
+        for (int k = 0; k < 3; k++) peptides.Add(Peptide(rng, $"P1PEP{k}", "P1", k * 0.5, Ids));
+        for (int k = 0; k < 3; k++) peptides.Add(Peptide(rng, $"P2PEP{k}", "P2", k * 0.5, notC));
+        for (int k = 0; k < 2; k++) peptides.Add(Peptide(rng, $"P7PEP{k}", "P7", k * 0.5, new[] { "s1", "s2" }));
+        peptides.Add(Peptide(rng, "SHAREDPEP", "P5;P1", 0, Ids));
+        var groups = new[] { "P1", "P2", "P5", "P7" }.Select(g => new ProteinGroupInfo(g, 0, false, false)).ToArray();
+        var runs = Ids.Select(s => new ObservationRun(s, s)).ToList();
+        var request = Request() with
+        {
+            Table = ObservationTable.Build(runs, runs.Select(r => r.FileName), peptides, groups, QuantBasis.MsmsOnly),
+            Samples = Ids.Select(s => new AnalysisSample(s) { Covariates = new Dictionary<string, double> { ["age"] = age[s] } }).ToList(),
+            Spec = new DesignSpec { Covariates = new[] { new CovariateSpec("age", "years", 10, "decade") } },
+            Contrasts = new[] { DifferentialContrastRequest.Slope("age") },
+        };
+        var rows = DifferentialAnalysis.Run(request, maxThreads: 1).Rows.ToDictionary(r => r.FeatureId);
+
+        (int?, double?, double?) Range(string feature) =>
+            (rows[feature].NCovariateValues, rows[feature].CovariateMin, rows[feature].CovariateMax);
+        Assert.That(Range("P1"), Is.EqualTo(((int?)8, (double?)30, (double?)77.5)));
+        Assert.That(rows["P1"].NSamplesWithValue, Is.EqualTo(9));
+        Assert.That(Range("P2"), Is.EqualTo(((int?)5, (double?)30, (double?)58)));
+        Assert.That(rows["P2"].NSamplesWithValue, Is.EqualTo(6));
+        Assert.That(DifferentialStatus.IsFitted(rows["P7"].Status), Is.False, rows["P7"].Status);
+        Assert.That(Range("P7"), Is.EqualTo(((int?)1, (double?)30, (double?)30)));
+        Assert.That(Range("P5"), Is.EqualTo(((int?)0, (double?)null, (double?)null)));
+
+        var between = DifferentialAnalysis.Run(Request(), maxThreads: 1).Rows;
+        Assert.That(between.Select(r => (r.NCovariateValues, r.CovariateMin, r.CovariateMax)),
+            Is.All.EqualTo(((int?)null, (double?)null, (double?)null)));
+    }
 }

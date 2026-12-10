@@ -708,7 +708,8 @@ public static class DifferentialAnalysis
                     numerator is null ? null : values?.SamplesWithValue(numerator) ?? 0,
                     denominator is null ? null : values?.SamplesWithValue(denominator) ?? 0,
                     values?.SamplesWithValue(Union(design, numerator, denominator)) ?? 0,
-                    Union(design, numerator, denominator).Count);
+                    Union(design, numerator, denominator).Count,
+                    CovariateValues(design, c, values, Union(design, numerator, denominator)));
                 string? status = null, detail = null;
                 if (sc.Estimability != AnalysisDesign.Estimable)
                 {
@@ -813,6 +814,21 @@ public static class DifferentialAnalysis
             numerator is null || denominator is null
                 ? design.Samples.Select(s => s.SampleId).ToList()
                 : numerator.Concat(denominator).Distinct(StringComparer.Ordinal).ToList();
+
+        /// <summary>
+        /// For a slope, its covariate's stored values over the contrast's samples with a value (the ones
+        /// <c>n_samples_with_value</c> counts): how many distinct (exact equality), the smallest and the largest. Null for a
+        /// between-levels contrast; filled whatever the row's status, so a refused row says what its data held.
+        /// </summary>
+        private static CovariateRange? CovariateValues(AnalysisDesign design, Contrast c, FeatureObservations? values,
+            List<string> contrastSamples)
+        {
+            if (c.Covariate is null) return null;
+            var withValue = new HashSet<string>(values?.SampleIds ?? Array.Empty<string>(), StringComparer.Ordinal);
+            withValue.IntersectWith(contrastSamples);
+            var stored = design.Samples.Where(s => withValue.Contains(s.SampleId)).Select(s => s.Covariates[c.Covariate]).ToList();
+            return stored.Count == 0 ? new CovariateRange(0, null, null) : new CovariateRange(stored.Distinct().Count(), stored.Min(), stored.Max());
+        }
 
         private void Decide(string rule, string stratum, string? feature, string? contrast, string facts, string effect) =>
             _decisions.Add(new DifferentialDecision(rule, stratum, _basis, feature, contrast, facts, effect));
@@ -1046,6 +1062,9 @@ public static class DifferentialAnalysis
                     NSamplesDenominator = pc.Counts.Denominator,
                     NSamplesWithValue = pc.Counts.WithValue,
                     NSamplesTotal = pc.Counts.Total,
+                    NCovariateValues = pc.Counts.Covariate?.Distinct,
+                    CovariateMin = pc.Counts.Covariate?.Min,
+                    CovariateMax = pc.Counts.Covariate?.Max,
                     NPeptides = values?.PeptideCount ?? 0,
                     NObservations = values?.Values.Count ?? 0,
                     NMbrValues = _basis is null ? null : values?.MbrCount ?? 0,
@@ -1175,7 +1194,10 @@ public static class DifferentialAnalysis
 
     private sealed record StratumContrast(Contrast Contrast, string Estimability);
 
-    private sealed record SideCounts(int? Numerator, int? Denominator, int WithValue, int Total);
+    private sealed record SideCounts(int? Numerator, int? Denominator, int WithValue, int Total, CovariateRange? Covariate);
+
+    /// <summary>A slope's covariate over the samples with a value: distinct stored values, the smallest and the largest.</summary>
+    private sealed record CovariateRange(int Distinct, double? Min, double? Max);
 
     private sealed record PlannedContrast(Contrast Contrast, SideCounts Counts, string? Status, string? Detail);
 

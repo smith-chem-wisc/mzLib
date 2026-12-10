@@ -74,7 +74,7 @@ public static class DifferentialStatus
 public sealed record DifferentialColumn(string MachineName, string HumanName, string Group);
 
 /// <summary>
-/// The one registry of the results table's columns (<c>DEF-DIFF-COLUMNS</c> v1, 56 columns): order, both names, and how each
+/// The one registry of the results table's columns (<c>DEF-DIFF-COLUMNS</c> v1, 60 columns): order, both names, and how each
 /// value is written. Numbers in invariant culture at round-trip precision; a null or non-finite number, and a null string,
 /// as an empty cell; booleans <c>true</c>/<c>false</c>; accessions ordinal-sorted and joined by <c>;</c>, genes in that order.
 /// </summary>
@@ -132,6 +132,9 @@ public static class DifferentialColumns
         E("n_samples_denominator", "Denominator Samples With Value", "Evidence", r => Integer(r.NSamplesDenominator)),
         E("n_samples_with_value", "Samples With Value", "Evidence", r => Integer(r.NSamplesWithValue)),
         E("n_samples_total", "Samples In Contrast", "Evidence", r => Integer(r.NSamplesTotal)),
+        E("n_covariate_values", "Distinct Covariate Values", "Evidence", r => Integer(r.NCovariateValues)),
+        E("covariate_min", "Smallest Covariate Value", "Evidence", r => Number(r.CovariateMin)),
+        E("covariate_max", "Largest Covariate Value", "Evidence", r => Number(r.CovariateMax)),
         E("n_peptides", "Peptides", "Evidence", r => Integer(r.NPeptides)),
         E("n_observations", "Peptide-Sample Values", "Evidence", r => Integer(r.NObservations)),
         E("n_mbr_values", "MBR Values", "Evidence", r => Integer(r.NMbrValues)),
@@ -388,6 +391,9 @@ public static class DifferentialResultWriter
             if (r.RobustFellBack is not null && r.Robust != true)
                 throw new ArgumentException($"{at} sets robust_fell_back, but robust is not true: only a robust fit can fall back.",
                     nameof(rows));
+            if (r.Covariate is null && (r.NCovariateValues is not null || r.CovariateMin is not null || r.CovariateMax is not null))
+                throw new ArgumentException($"{at} sets n_covariate_values, covariate_min or covariate_max, but has no covariate: " +
+                    "they describe a slope's covariate.", nameof(rows));
             if (!keys.Add((r.AnalysisId, r.Stratum, r.FeatureId, r.ContrastId, r.QuantBasis ?? "", r.Method)))
                 throw new ArgumentException($"{at} appears twice for quant basis '{r.QuantBasis}' and method '{r.Method}'.", nameof(rows));
             _ = DifferentialColumns.SortedMembers(r).ToList();
