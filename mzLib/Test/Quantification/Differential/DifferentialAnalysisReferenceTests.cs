@@ -12,7 +12,7 @@ namespace Test.Quantification.Differential;
 /// <summary>
 /// The STAT1 runner end to end against R (<c>ReferenceData/make_runner_fixtures.R</c>, which says what R does and why):
 /// a two-stratum label-free dataset with a protein missing a group, one missing the reference, a peptide seen in one group
-/// only, a protein with one value per sample (least squares, ruling 16), one-peptide proteins, a shared peptide, and decoy,
+/// only, a protein whose samples share no peptide (two parts, ruling 19), one-peptide proteins, a shared peptide, and decoy,
 /// entrapment and undescribed groups. Every row R fits is fitted by the runner with the same effect, means, SE, df, p and
 /// adjusted p, and the runner fits nothing else; the global shifts agree; the groups with no rows have none. R is never
 /// run by these tests.
@@ -22,11 +22,9 @@ namespace Test.Quantification.Differential;
 public class DifferentialAnalysisReferenceTests
 {
     /// <summary>Effects and means, absolute log2.</summary>
-    private const double Effect = 1e-6;
-    /// <summary>SE, p and adjusted p, relative.</summary>
-    private const double Inference = 1e-4;
-    /// <summary>Satterthwaite df, relative (numerical derivatives, as lmerTest's).</summary>
-    private const double Df = 1e-3;
+    private const double Effect = 1e-8;
+    /// <summary>SE, df, p and adjusted p, relative.</summary>
+    private const double Inference = 1e-6;
 
     private static List<Dictionary<string, string>> Read(string file)
     {
@@ -65,7 +63,7 @@ public class DifferentialAnalysisReferenceTests
                 DifferentialContrastRequest.Between("group", "B", "A"), DifferentialContrastRequest.Between("group", "C", "A"),
                 DifferentialContrastRequest.Between("group", "C", "B"),
             },
-            Settings = new DifferentialSettings { Robust = false, Normalization = SharedPeptideNormalization.None },
+            Settings = new DifferentialSettings { Normalization = SharedPeptideNormalization.None },
         }, maxThreads: 1);
     }
 
@@ -88,18 +86,17 @@ public class DifferentialAnalysisReferenceTests
             Close(r.MeanNumerator!.Value, e["mean_num"], Effect, false, at + " mean numerator");
             Close(r.MeanDenominator!.Value, e["mean_den"], Effect, false, at + " mean denominator");
             Close(r.StandardError!.Value, e["se"], Inference, true, at + " se");
-            Close(r.Df!.Value, e["df"], Df, true, at + " df");
+            Close(r.Df!.Value, e["df"], Inference, true, at + " df");
             Close(r.PValue!.Value, e["p"], Inference, true, at + " p");
             Close(r.PAdjusted!.Value, e["p_adj"], Inference, true, at + " adjusted p");
-            if (e["model"] == "lm" && e["status"] == DifferentialStatus.Fitted)
-                Assert.That(r.DfMethod, Is.EqualTo(DifferentialConstants.DfResidual), at + " least squares");
+            Assert.That(r.DfMethod, Is.EqualTo(DifferentialConstants.DfResidual), at + " least squares");
         }
     }
 
     /// <summary>
     /// The report's mean-variance diagnostic against R: one entry per stratum and model family, its proteins those R fits in
-    /// that family, each with R's residual variance (<c>sigma(m)^2</c>), the family's prior (<c>squeezeVar</c>'s
-    /// <c>var.prior</c>; none with fewer than 3 fitted) and the mean of the values it was fitted on.
+    /// that family, each with R's residual variance (<c>sigma(m)^2</c>), its prior (<c>squeezeVar</c>'s <c>var.prior</c>), what a
+    /// trended prior follows, and the mean of the values it was fitted on.
     /// </summary>
     [Test]
     public void TheMeanVarianceDiagnosticHasRsVariancesAndPriors()
@@ -107,8 +104,7 @@ public class DifferentialAnalysisReferenceTests
         var result = Run();
         var models = new Dictionary<string, string>
         {
-            ["mixed"] = DifferentialConstants.MixedModel, ["reduced"] = DifferentialConstants.MixedModelReduced,
-            ["t"] = DifferentialConstants.ModeratedT,
+            ["summary"] = DifferentialConstants.ProteinSummary, ["t"] = DifferentialConstants.ModeratedT,
         };
         var expected = Read("runner_results.tsv").GroupBy(e => (e["stratum"], e["family"], e["protein"])).Select(g => g.First()).ToList();
         Assert.That(result.Diagnostics.Fits.Select(f => (f.Stratum, f.ModelUsed)),
@@ -125,10 +121,40 @@ public class DifferentialAnalysisReferenceTests
                 string at = $"{fit.Stratum} {fit.ModelUsed} {e["protein"]}";
                 Close(fit.ResidualVariance[i], e["s2"], Inference, true, at + " residual variance");
                 Close(fit.AverageLog2[i], e["ave"], 1e-9, false, at + " average log2");
-                if (e["s2_prior"] == "NaN") Assert.That(fit.PriorVariance[i], Is.NaN, at + " no prior");
-                else Close(fit.PriorVariance[i], e["s2_prior"], Inference, true, at + " prior variance");
+                Close(fit.PriorVariance[i], e["s2_prior"], Inference, true, at + " prior variance");
+                if (e["family"] == "t") Assert.That(fit.Log2PeptideValues, Is.Null, at + " one prior variance");
+                else Close(fit.Log2PeptideValues![i], e["count"], 1e-12, false, at + " peptide values");
             }
         }
+    }
+
+    /// <summary>
+    /// The report names MSstats and DEqMS at its top and gives the method's steps, its differences from MSstats and its references, for
+    /// label-free data and for DIA. The mean-variance figure of a trended prior is drawn against what the prior follows.
+    /// </summary>
+    [Test]
+    public void TheReportGivesTheMSstatsMethodItsDifferencesAndItsReferences()
+    {
+        var result = Run();
+        var built = StatisticalReportWriter.Build(result.Metadata, result.Rows, result.Diagnostics, result.Decisions);
+
+        Assert.That(built.Markdown.IndexOf("estimated by the **MSstats method** (Choi et al., 2014), with variances shared between proteins as in **DEqMS**", StringComparison.Ordinal),
+            Is.InRange(0, built.Markdown.IndexOf("## 1. Methods", StringComparison.Ordinal)), "before everything else");
+        string method = DifferentialAnalysisTmtTests.Method(built.Markdown);
+        Assert.That(method, Does.Contain("1. **One value per peptide and sample.** Fractions were summed").And.Contain("3. **Normalization.** None.").And.Contain("5. **Repeats.**"));
+        Assert.That(method, Does.Contain("The 68 protein groups with two or more usable peptides, and the 10 with one (`moderated_t`), were moderated separately (counted once per stratum)."));
+        Assert.That(method, Does.Contain("| normalization | the runs' median intensities made equal | none |").And.Contain("| variances | not moderated | moderated, by peptide count |").And.Not.Contain("plex"));
+        Assert.That(DifferentialAnalysisTmtTests.References(method), Is.EqualTo(new[] { "Choi", "Tukey", "Smyth", "Zhu", "Benjamini" }));
+
+        string dia = DifferentialAnalysisTmtTests.Method(StatisticalReportWriter.Build(result.Metadata, result.Rows.Select(r => r with
+            { QuantStyle = DifferentialConstants.DiaStyle, QuantBasis = null }).ToList(), result.Diagnostics).Markdown);
+        Assert.That(dia, Does.Contain("1. **One value per precursor and sample.** Technical replicates were averaged.").And.Contain("2. **Precursors used.** Those of peptides unique to one protein group")
+            .And.Not.Contain("plex"));
+
+        string[] headers = built.Figures.Where(f => f.Name.EndsWith("mean_variance.tsv")).Select(f => System.Text.Encoding.UTF8.GetString(f.Bytes).Split((char)10)[0].Split((char)9)[1]).Distinct().ToArray();
+        Assert.That(headers, Is.EquivalentTo(new[] { "log2_peptide_values", "average_log2" }), "the summary's trended prior, and the one-peptide proteins' constant one");
+        var trended = result.Diagnostics.Fits.First(f => f.Log2PeptideValues is not null);
+        Assert.That(DiagnosticFigures.MeanVariancePoints(trended).Select(p => p.X), Is.EqualTo(trended.Log2PeptideValues));
     }
 
     /// <summary>
@@ -183,7 +209,7 @@ public class DifferentialAnalysisReferenceTests
             Is.All.EqualTo(DifferentialStatus.AbsentInNumerator));
         Assert.That(result.Rows.Where(r => r.FeatureId == "P32" && r.ContrastId != "c3").Select(r => r.Status),
             Is.All.EqualTo(DifferentialStatus.AbsentInDenominator));
-        Assert.That(result.Decisions.Where(d => d.Rule == DifferentialDecisionRules.RandomTermsDropped).Select(d => d.FeatureId).Distinct(),
+        Assert.That(result.Decisions.Where(d => d.Rule == DifferentialDecisionRules.SeparateParts).Select(d => d.FeatureId).Distinct(),
             Is.EquivalentTo(new[] { "P34" }));
     }
 
@@ -212,7 +238,7 @@ public class DifferentialAnalysisReferenceTests
             Samples = samples,
             Spec = new DesignSpec { Factors = new[] { new FactorSpec("group", "A") }, FitBatch = true },
             Contrasts = new[] { DifferentialContrastRequest.Between("group", "B", "A") },
-            Settings = new DifferentialSettings { Robust = false, Normalization = SharedPeptideNormalization.None },
+            Settings = new DifferentialSettings { Normalization = SharedPeptideNormalization.None },
         }, maxThreads: 1);
     }
 
@@ -233,7 +259,7 @@ public class DifferentialAnalysisReferenceTests
             Close(r.MeanNumerator!.Value, e["mean_num"], Effect, false, at + " mean numerator");
             Close(r.MeanDenominator!.Value, e["mean_den"], Effect, false, at + " mean denominator");
             Close(r.StandardError!.Value, e["se"], Inference, true, at + " se");
-            Close(r.Df!.Value, e["df"], Df, true, at + " df");
+            Close(r.Df!.Value, e["df"], Inference, true, at + " df");
             Close(r.PValue!.Value, e["p"], Inference, true, at + " p");
             Assert.That(r.MeanNumerator!.Value - r.MeanDenominator!.Value, Is.EqualTo(r.Log2Effect!.Value).Within(1e-9),
                 at + " effect = numerator mean - denominator mean");

@@ -136,7 +136,12 @@ namespace Readers
         [TypeConverter(typeof(IntegerBooleanConverter))]
         public bool Proteotypic { get; set; }
 
+        /// <summary>
+        /// The precursor's quantity in this run. A blank cell is "not reported" and reads as NaN, as
+        /// <see cref="DiaNnParquetReportFile"/> reads a quantity DIA-NN does not write; 0 is kept as 0.
+        /// </summary>
         [Name("Precursor.Quantity")]
+        [TypeConverter(typeof(BlankToNaNDoubleConverter))]
         public double PrecursorQuantity { get; set; }
 
         [Name("Precursor.Normalised")]
