@@ -24,8 +24,8 @@ namespace Test.Quantification.Differential;
 public class DifferentialWriterTests
 {
     /// <summary>
-    /// The 57 columns of DEF-DIFF-COLUMNS v1 (DATA-DEFINITIONS v3.7, with v3.21's <c>robust_fell_back</c> after <c>robust</c>),
-    /// machine and readable names, in order.
+    /// The 60 columns of DEF-DIFF-COLUMNS v1 (DATA-DEFINITIONS v3.7, with v3.21's <c>robust_fell_back</c> after <c>robust</c>
+    /// and v3.39's three covariate columns after <c>n_samples_total</c>), machine and readable names, in order.
     /// </summary>
     private static readonly (string Machine, string Human)[] Contract =
     {
@@ -45,7 +45,9 @@ public class DifferentialWriterTests
         ("pep", "Posterior Error Probability"), ("bayesian_fdr", "Bayesian False Discovery Rate"),
         ("bayes_factor", "Bayes Factor"), ("null_width", "Null Hypothesis Width"),
         ("n_samples_numerator", "Numerator Samples With Value"), ("n_samples_denominator", "Denominator Samples With Value"),
-        ("n_samples_with_value", "Samples With Value"), ("n_samples_total", "Samples In Contrast"), ("n_peptides", "Peptides"),
+        ("n_samples_with_value", "Samples With Value"), ("n_samples_total", "Samples In Contrast"),
+        ("n_covariate_values", "Distinct Covariate Values"), ("covariate_min", "Smallest Covariate Value"),
+        ("covariate_max", "Largest Covariate Value"), ("n_peptides", "Peptides"),
         ("n_observations", "Peptide-Sample Values"), ("n_mbr_values", "MBR Values"),
         ("status", "Status"), ("status_detail", "Status Detail"), ("method", "Method"), ("model_used", "Model Used"),
         ("robust", "Robust Weighting"), ("robust_fell_back", "Robust Fell Back"), ("normalization", "Normalization"), ("covariates_fitted", "Covariates Fitted"),
@@ -101,10 +103,33 @@ public class DifferentialWriterTests
     {
         var all = DifferentialColumns.All;
         Assert.That(all.Select(c => (c.MachineName, c.HumanName)), Is.EqualTo(Contract));
-        Assert.That(all.Select(c => c.MachineName).Distinct().Count(), Is.EqualTo(57));
-        Assert.That(all.Select(c => c.HumanName).Distinct().Count(), Is.EqualTo(57));
+        Assert.That(all.Select(c => c.MachineName).Distinct().Count(), Is.EqualTo(60));
+        Assert.That(all.Select(c => c.HumanName).Distinct().Count(), Is.EqualTo(60));
         Assert.That(all.Select(c => c.Group).Distinct(),
             Is.EqualTo(new[] { "Identity", "Contrast", "Effect", "Confidence", "Evidence", "Status" }));
+    }
+
+    /// <summary>
+    /// <c>n_covariate_values</c>, <c>covariate_min</c> and <c>covariate_max</c> (DATA-DEFINITIONS v3.39, aging REQ-QP-18)
+    /// describe a slope's covariate, so a row with no covariate that sets any of them is refused. A refused slope row keeps
+    /// them, and one whose samples have no value writes a count of 0 and two empty cells.
+    /// </summary>
+    [Test]
+    public void CovariateValueColumnsBelongToSlopeRowsOnly()
+    {
+        var m = DifferentialHeaderStyle.Machine;
+        var slope = EvidenceOnly("P1", DifferentialStatus.NotEstimable("confounded")) with
+        {
+            Numerator = null, Denominator = null, NSamplesNumerator = null, NSamplesDenominator = null, Covariate = "age",
+            CovariateUnit = "decade", CovariateScale = "years/10, centred at 50 years",
+        };
+        var written = Row(WriteToString(new[] { slope with { NCovariateValues = 1, CovariateMin = 30, CovariateMax = 30 } }, m), 0);
+        Assert.That((written["n_covariate_values"], written["covariate_min"], written["covariate_max"]), Is.EqualTo(("1", "30", "30")));
+        var empty = Row(WriteToString(new[] { slope with { NCovariateValues = 0 } }, m), 0);
+        Assert.That((empty["n_covariate_values"], empty["covariate_min"], empty["covariate_max"]), Is.EqualTo(("0", "", "")));
+        var between = Assert.Throws<ArgumentException>(() => WriteToString(new[] { Fitted("P3") with { CovariateMax = 77.5 } }, m));
+        Assert.That(between!.Message, Does.Contain("covariate_max").And.Contain("has no covariate"));
+        Assert.Throws<ArgumentException>(() => WriteToString(new[] { Fitted("P3") with { NCovariateValues = 0 } }, m));
     }
 
     /// <summary>
@@ -137,7 +162,7 @@ public class DifferentialWriterTests
         Assert.That(lines[0].Split('\t'), Is.EqualTo(expected));
         Assert.That(lines.Length, Is.EqualTo(4), "header, two rows, and the empty string after the final newline");
         Assert.That(lines[3], Is.Empty, "the file ends with a newline");
-        Assert.That(lines.Take(3).All(l => l.Split('\t').Length == 57));
+        Assert.That(lines.Take(3).All(l => l.Split('\t').Length == 60));
         Assert.That(text, Does.Not.Contain("\r"));
     }
 
@@ -259,7 +284,7 @@ public class DifferentialWriterTests
             new DifferentialInput("observation_table", "observations.tsv", new string('1', 64)),
             new DifferentialInput("design", "design.tsv", new string('2', 64)),
         },
-        Settings = new DifferentialSettings { Seed = 42 },
+        Settings = new DifferentialSettings { Seed = 42, Robust = true },
         Strata = new[]
         {
             new DifferentialStratumInfo("all", new Dictionary<string, string>(), "default_list",
@@ -346,7 +371,7 @@ public class DifferentialWriterTests
         Assert.That(root.GetProperty("definition_version").GetString(), Is.EqualTo("DEF-DIFF v1"));
         Assert.That(root.GetProperty("analysis_id").GetString(), Is.EqualTo(m.AnalysisId));
         var columns = root.GetProperty("columns").EnumerateArray().ToList();
-        Assert.That(columns, Has.Count.EqualTo(57));
+        Assert.That(columns, Has.Count.EqualTo(60));
         Assert.That(columns[0].GetProperty("machine").GetString(), Is.EqualTo("definition_id"));
         Assert.That(columns[0].GetProperty("human").GetString(), Is.EqualTo("Definition ID"));
         Assert.That(root.GetProperty("row_count").GetProperty("total").GetInt32(), Is.EqualTo(2));
@@ -593,7 +618,7 @@ public class DifferentialWriterTests
                     AnalysisId = analysis, EffectType = "abundance_log2_slope", ContrastLabel = "age (per decade)", Numerator = null,
                     Denominator = null, Covariate = "age", CovariateUnit = "decade", CovariateScale = "years/10, centred at 50 years",
                     NaturalUnit = "ratio_per_decade", MeanNumerator = null, MeanDenominator = null, NSamplesNumerator = null,
-                    NSamplesDenominator = null, RobustFellBack = true,
+                    NSamplesDenominator = null, RobustFellBack = true, NCovariateValues = 9, CovariateMin = 25, CovariateMax = 75.5,
                 });
             }
         return rows;

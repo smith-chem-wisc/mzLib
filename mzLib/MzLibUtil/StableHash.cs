@@ -2,7 +2,7 @@ using System;
 using System.Buffers;
 using System.Text;
 
-namespace FlashLFQ
+namespace MzLibUtil
 {
     /// <summary>
     /// A hash that gives the same value for the same text in every run, process and machine. It is FNV-1a
@@ -12,16 +12,16 @@ namespace FlashLFQ
     /// <see cref="string.GetHashCode()"/> cannot be used where a result must be reproducible: .NET seeds it
     /// randomly in every process.
     /// </summary>
-    internal static class StableHash
+    public static class StableHash
     {
-        internal const ulong FnvOffsetBasis = 14695981039346656037UL;
+        public const ulong FnvOffsetBasis = 14695981039346656037UL;
         private const ulong FnvPrime = 1099511628211UL;
         private const byte FieldSeparator = 0x1F;
 
         /// <summary>
         /// Continues an FNV-1a state over the UTF-8 bytes of <paramref name="text"/>.
         /// </summary>
-        internal static ulong Append(ulong state, string text)
+        public static ulong Append(ulong state, string text)
         {
             if (string.IsNullOrEmpty(text))
             {
@@ -52,17 +52,17 @@ namespace FlashLFQ
         /// <summary>
         /// Continues an FNV-1a state over one separator byte, so that ("AB", "C") and ("A", "BC") hash apart.
         /// </summary>
-        internal static ulong AppendSeparator(ulong state) => (state ^ FieldSeparator) * FnvPrime;
+        public static ulong AppendSeparator(ulong state) => (state ^ FieldSeparator) * FnvPrime;
 
         /// <summary>
         /// FNV-1a (64-bit) of the UTF-8 bytes of <paramref name="text"/>, without the finalizer.
         /// </summary>
-        internal static ulong Fnv1a64(string text) => Append(FnvOffsetBasis, text);
+        public static ulong Fnv1a64(string text) => Append(FnvOffsetBasis, text);
 
         /// <summary>
         /// MurmurHash3's 64-bit finalizer (fmix64).
         /// </summary>
-        internal static ulong Mix(ulong k)
+        public static ulong Mix(ulong k)
         {
             k ^= k >> 33;
             k *= 0xff51afd7ed558ccdUL;
