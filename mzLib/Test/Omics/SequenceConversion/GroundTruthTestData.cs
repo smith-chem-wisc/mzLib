@@ -24,7 +24,7 @@ namespace Test.Omics.SequenceConversion
     /// 
     /// Chronologer: Single-character encoding (lowercase for modified residues)
     /// - Format: `{NTerm}{SEQUENCE}{CTerm}`
-    /// - NTerm codes: `-` (free), `^` (acetyl), `)` (pyroGlu), `(` (cyclized CAM-Cys), `&` (GlyGly), `*` (heavy GlyGly)
+    /// - NTerm codes: `-` (free), `^` (acetyl), `(` (pyroGlu, with residue `e`), `)` (cyclized CAM-Cys, with residue `d`), `&` (TMT0), `*` (TMT10)
     /// - CTerm: always `_`
     /// - Modified residues: `m` (oxidized M), `c` (carbamidomethyl C), `s/t/y` (phospho S/T/Y), `a` (acetyl K), etc.
     /// - Example: `-PEPmTIDE_` (oxidized methionine), `^PEPTIDE_` (N-term acetyl)
@@ -200,7 +200,7 @@ namespace Test.Omics.SequenceConversion
                 description: "N-term pyroglutamate formation (loss of water, -18.0106 Da)",
                 mzLib: "[Common Artifact:Water Loss on E]EPTIDE",
                 massShift: "[-18.0106]EPTIDE",
-                chronologer: ")EPTIDE_",
+                chronologer: "(ePTIDE_",
                 baseSeq: "EPTIDE",
                 hasNTerm: true,
                 residueMods: 0,
