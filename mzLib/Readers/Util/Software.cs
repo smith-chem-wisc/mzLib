@@ -30,6 +30,7 @@
         // Other
         Casanovo,
         MzIdentML, // a PSI standard written by many search engines, like MassSpecFile names a format rather than a tool
+        Mzlib,
         MzTab,     // mzTab 1.0, the PSI format PRIDE and MassIVE serve results in; also names a format rather than a tool
     }
 }

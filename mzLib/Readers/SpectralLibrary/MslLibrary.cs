@@ -202,7 +202,10 @@ public sealed class MslLibrary : IDisposable
 	/// </returns>
 	/// <exception cref="ArgumentNullException"><paramref name="filePath"/> is null.</exception>
 	/// <exception cref="FileNotFoundException">No file exists at <paramref name="filePath"/>.</exception>
-	/// <exception cref="FormatException">The file is not an .msl file or is too short to hold a header.</exception>
+	/// <exception cref="FormatException">
+	///   The file is not an .msl file, is too short to hold a header, or has a format version this
+	///   reader does not support.
+	/// </exception>
 	public static bool CanLoadIndexOnly(string filePath)
 	{
 		ArgumentNullException.ThrowIfNull(filePath);
@@ -806,6 +809,115 @@ public sealed class MslLibrary : IDisposable
 		return precursorIdx >= 0 && precursorIdx < skeletons.Count ? skeletons[precursorIdx] : null;
 	}
 
+	/// <summary>
+	/// Returns the number of fragment ions stored for <paramref name="precursorIdx"/>, so a caller
+	/// can size the buffer for <see cref="ReadFragments"/>.
+	///
+	/// <para>
+	/// It reads nothing from disk. In index-only mode the count comes from the precursor record and
+	/// the LRU cache is not touched; in full-load mode it comes from the entry in memory.
+	/// </para>
+	/// </summary>
+	/// <param name="precursorIdx">
+	///   Zero-based precursor index, as for <see cref="GetEntry(int)"/>.
+	/// </param>
+	/// <returns>The entry's fragment count (at most 32,767).</returns>
+	/// <exception cref="ArgumentOutOfRangeException">
+	///   <paramref name="precursorIdx"/> is outside [0, <see cref="PrecursorCount"/>).
+	/// </exception>
+	/// <exception cref="ObjectDisposedException">This instance has been disposed.</exception>
+	public int GetFragmentCount(int precursorIdx)
+	{
+		ThrowIfDisposed();
+
+		MslLibraryData? raw = _rawLibrary;
+		if (raw is not null && raw.IsIndexOnly)
+		{
+			ThrowIfPrecursorOutOfRange(precursorIdx, raw.Count);
+			return raw.GetFragmentCount(precursorIdx);
+		}
+
+		return InMemoryFragments(precursorIdx)?.Count ?? 0;
+	}
+
+	/// <summary>
+	/// Copies the fragment ions of <paramref name="precursorIdx"/> into
+	/// <paramref name="destination"/> and returns how many it wrote. It allocates nothing, so a
+	/// search that reads millions of entries does not create millions of objects.
+	///
+	/// <para>
+	/// The values are those of <see cref="GetEntry(int)"/>'s <c>MatchedFragmentIons</c>, in the same
+	/// order (the order in the file), as <see cref="MslFragmentValue"/> structs.
+	/// <list type="bullet">
+	///   <item>In index-only mode the fragments are read from the file (memory-mapped on local
+	///   drives, positional reads elsewhere) into a small stack buffer and decoded into
+	///   <paramref name="destination"/>. The LRU cache is neither read nor filled.</item>
+	///   <item>In full-load mode, and for a compressed file opened with
+	///   <see cref="LoadIndexOnly(string)"/> (which loads it in full), they are copied from the
+	///   entry in memory.</item>
+	/// </list>
+	/// </para>
+	///
+	/// <para>
+	/// Size <paramref name="destination"/> with <see cref="GetFragmentCount"/>, or use one buffer of
+	/// 32,767 (the most fragments an entry can hold). Safe to call from several threads at once.
+	/// </para>
+	/// </summary>
+	/// <param name="precursorIdx">
+	///   Zero-based precursor index, as for <see cref="GetEntry(int)"/>.
+	/// </param>
+	/// <param name="destination">Receives the fragments, starting at index 0.</param>
+	/// <returns>The number of fragments written, which is the entry's fragment count.</returns>
+	/// <exception cref="ArgumentOutOfRangeException">
+	///   <paramref name="precursorIdx"/> is outside [0, <see cref="PrecursorCount"/>).
+	/// </exception>
+	/// <exception cref="ArgumentException">
+	///   <paramref name="destination"/> is shorter than the entry's fragment count. Nothing is written.
+	/// </exception>
+	/// <exception cref="ObjectDisposedException">This instance has been disposed.</exception>
+	public int ReadFragments(int precursorIdx, Span<MslFragmentValue> destination)
+	{
+		ThrowIfDisposed();
+
+		MslLibraryData? raw = _rawLibrary;
+		if (raw is not null && raw.IsIndexOnly)
+		{
+			ThrowIfPrecursorOutOfRange(precursorIdx, raw.Count);
+			return raw.ReadFragments(precursorIdx, destination);
+		}
+
+		List<MslFragmentIon>? ions = InMemoryFragments(precursorIdx);
+		int count = ions?.Count ?? 0;
+		if (destination.Length < count)
+			throw new ArgumentException(
+				$"The destination holds {destination.Length} fragments; precursor {precursorIdx} has {count}.",
+				nameof(destination));
+
+		for (int k = 0; k < count; k++)
+			destination[k] = new MslFragmentValue(ions![k]);
+		return count;
+	}
+
+	/// <summary>
+	/// Fragments of an entry held in memory (full load, the compressed-file fallback, or a library
+	/// built in memory). The index returns the stored entry itself, not a copy.
+	/// </summary>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="precursorIdx"/> is out of range.</exception>
+	private List<MslFragmentIon>? InMemoryFragments(int precursorIdx)
+	{
+		MslLibraryEntry entry = _index!.GetEntry(precursorIdx)
+			?? throw new ArgumentOutOfRangeException(nameof(precursorIdx),
+				$"Index {precursorIdx} is out of range [0, {PrecursorCount}).");
+		return entry.MatchedFragmentIons;
+	}
+
+	private static void ThrowIfPrecursorOutOfRange(int precursorIdx, int count)
+	{
+		if ((uint)precursorIdx >= (uint)count)
+			throw new ArgumentOutOfRangeException(nameof(precursorIdx),
+				$"Index {precursorIdx} is out of range [0, {count}).");
+	}
+
 	/// <summary>Live index statistics, including the <see cref="GetEntry(int)"/> cache counters (tests only).</summary>
 	internal MslIndexStatistics IndexStatisticsForTesting => _index!.GetStatistics();
 
@@ -1121,11 +1233,13 @@ public sealed class MslLibrary : IDisposable
 	///     <term>Merge / selection</term>
 	///     <description>
 	///       Every entry in the original library is compared against the incoming spectrum for the
-	///       same <c>(sequence, charge)</c> key, if one exists. The entry with more matched
-	///       fragment ions is kept; ties go to the original library entry. Incoming spectra with
-	///       no match in the original library are appended as new entries. The comparison metric
-	///       is intentionally the same as the MetaMorpheus
-	///       <c>UpdateSpectralLibrary</c> method: <c>MatchedFragmentIons.Count vs Floor(Score)</c>.
+	///       same <c>(sequence, charge)</c> key, if one exists. The incoming spectrum replaces the
+	///       entry only when it has more matched fragment ions (<c>MatchedFragmentIons.Count</c>
+	///       on both sides), so a tie keeps the original library entry. Incoming spectra with no
+	///       match in the original library are appended as new entries. This differs from
+	///       MetaMorpheus's <c>.msp</c> update (<c>UpdateSpectralLibrary</c>), which compares the
+	///       library spectrum's ion count with the PSM's <c>Math.Truncate(Score)</c> and gives a
+	///       tie to the search.
 	///     </description>
 	///   </item>
 	///   <item>
@@ -1162,6 +1276,14 @@ public sealed class MslLibrary : IDisposable
 	/// would mislabel the new spectrum: <see cref="MslLibraryEntry.QValue"/> (NaN),
 	/// <see cref="MslLibraryEntry.DissociationType"/> (Unknown) and
 	/// <see cref="MslLibraryEntry.Nce"/> (0).
+	/// </para>
+	///
+	/// <para>
+	/// <b>Retention-time status:</b> this method checks no evidence, so an entry whose time it
+	/// writes (a replacement with an incoming time, or a novel entry) gets
+	/// <see cref="MslFormat.RetentionTimeStatus.None"/>. An entry whose time it keeps (a retained
+	/// entry, or a replacement whose spectrum has no time) keeps its
+	/// <see cref="MslLibraryEntry.RtStatus"/> and <see cref="MslLibraryEntry.RtStruckByPrediction"/>.
 	/// </para>
 	///
 	/// <para><b>Thread safety:</b> this method is safe to call from any thread as long as no
@@ -1325,12 +1447,17 @@ public sealed class MslLibrary : IDisposable
 																  rtNormalisationApplied);
 						// Normalised RT is on the original entry's scale; otherwise it is raw run minutes.
 						replacement.RtIsCalibrated = rtNormalisationApplied ? originalEntry.RtIsCalibrated : true;
+						// RtStatus stays None: the original's status described the time just replaced,
+						// and this method checks no evidence for the new one.
 					}
 					else
 					{
 						// No incoming time: never overwrite a known time with a missing one.
 						replacement.RetentionTime = originalEntry.RetentionTime;
 						replacement.RtIsCalibrated = originalEntry.RtIsCalibrated;
+						// The time is kept, so what is known about it is kept too.
+						replacement.RtStatus = originalEntry.RtStatus;
+						replacement.RtStruckByPrediction = originalEntry.RtStruckByPrediction;
 					}
 					replacement.Source = MslFormat.SourceType.Empirical;
 
@@ -1404,6 +1531,163 @@ public sealed class MslLibrary : IDisposable
 			ReplacedCount: replaced,
 			AddedCount: added);
 	}
+
+	/// <summary>
+	/// Updates the library's retention times from one dataset's identifications and writes the result to
+	/// <paramref name="outputPath"/>. Only times and their status change; spectra are untouched.
+	///
+	/// <para>
+	/// <b>Each run</b> is calibrated onto the iRT scale on its own, never pooled with the dataset's other runs:
+	/// about 1,000 unmodified peptides of 7-30 residues, chosen by a fixed rule (length bins x thirds of the
+	/// run, then by SHA-256 of the sequence, so runs pick the same peptides), are fitted against their
+	/// predicted iRT with <see cref="Chromatography.RetentionTimeCalibration.IrtCalibration"/>. Library times are
+	/// never used as anchors, so a wrong stored time cannot bend the calibration that judges new evidence.
+	/// A run with fewer than <see cref="MslRetentionTimeUpdateOptions.MinimumAnchors"/> anchors, or a residual
+	/// SD above <see cref="MslRetentionTimeUpdateOptions.MaxResidualSd"/>, contributes no times.
+	/// </para>
+	///
+	/// <para>
+	/// <b>Each run gives at most one time per precursor</b> (full sequence and charge), the median of its
+	/// identification times, converted to iRT. None is taken from a double peak or a streak, from the void at
+	/// the start of the run, from outside the calibrated range, or from a third of the run the calibration
+	/// does not fit well. The dataset's time is the median over its runs.
+	/// </para>
+	///
+	/// <para>
+	/// <b>Against the stored time</b>, with its <see cref="MslLibraryEntry.RtStatus"/>:
+	/// <list type="bullet">
+	///   <item>No measured time: the dataset's time fills it (observed once). A time from a single run that
+	///   the prediction disagrees with is stored as measured but challenged, with
+	///   <see cref="MslLibraryEntry.RtStruckByPrediction"/> set: the prediction is its first strike.</item>
+	///   <item>Agrees (within <see cref="MslRetentionTimeUpdateOptions.AgreementTolerance"/>): confirmed. The
+	///   first confirmation stores the mean of the two times; a confirmed time is kept.</item>
+	///   <item>Strongly disagrees (beyond <see cref="MslRetentionTimeUpdateOptions.StrongDisagreement"/>): an
+	///   observed-once or confirmed time is kept and challenged; a challenged time is replaced (the second
+	///   strike). A stored time far from the prediction (more than
+	///   <see cref="MslRetentionTimeUpdateOptions.TiebreakFarFromPrediction"/>, 15 iRT by default) gives way at once
+	///   to a new one close to it (within <see cref="MslRetentionTimeUpdateOptions.TiebreakNearPrediction"/>, 5).</item>
+	///   <item>In between: inconclusive, no change.</item>
+	/// </list>
+	/// A single-run time that disagrees with the stored time must agree with the prediction to count. A dataset
+	/// whose times disagree with more than <see cref="MslRetentionTimeUpdateOptions.DatasetDisagreementLimit"/>
+	/// of the measured times they overlap only confirms: it fills and challenges nothing.
+	/// </para>
+	///
+	/// <para>
+	/// <b>The caller must feed each dataset once.</b> The library does not record which dataset a time came
+	/// from, so a dataset fed twice, or a re-deposit of the same raw files, would confirm its own times. Skip
+	/// a dataset whose runs duplicate an earlier one's.
+	/// </para>
+	///
+	/// <para>
+	/// Precursors are matched to entries by exact full sequence and charge (decoy entries are not updated);
+	/// a precursor not in the library is counted and ignored. A changed entry gets
+	/// <see cref="MslLibraryEntry.RtIsCalibrated"/> = false (the time is iRT), and a predicted entry becomes
+	/// <see cref="MslFormat.SourceType.EmpiricalRefined"/>. This library is not modified.
+	/// </para>
+	///
+	/// <para>
+	/// <b>Stored times must be iRT.</b> A target entry whose measured time (status other than none) is in run
+	/// minutes (<see cref="MslLibraryEntry.RtIsCalibrated"/> = true) is refused before anything is predicted or
+	/// written: no calibration can map a library's minutes onto iRT, and comparing, averaging or keeping them as
+	/// iRT would change their meaning. A time in minutes with no status is not a measured time here: it is never
+	/// compared, and the first accepted time replaces it with iRT.
+	/// </para>
+	/// </summary>
+	/// <param name="runs">Every run of one dataset, each with its confident identifications.</param>
+	/// <param name="predictIrt">
+	///   Predicted iRT (for example Prosit 2025 through Koina) for each full sequence given, in the same
+	///   order; NaN where there is none. Called at most twice. An exception it throws propagates, and nothing
+	///   is written; to carry on through an outage, return NaN (runs without enough anchors then contribute
+	///   nothing). Three options are fitted to Prosit 2025 iRT by default: the length corrections
+	///   (<see cref="MslRetentionTimeUpdateOptions.PredictionOffsetByLength"/>) and the tiebreak thresholds
+	///   (<see cref="MslRetentionTimeUpdateOptions.TiebreakFarFromPrediction"/>,
+	///   <see cref="MslRetentionTimeUpdateOptions.TiebreakNearPrediction"/>). With another predictor, set them for it.
+	/// </param>
+	/// <param name="outputPath">Destination of the updated library. Created or overwritten.</param>
+	/// <param name="predictLongPeptideIrt">
+	///   Optional predicted iRT for unmodified peptides of 31-50 residues, beyond Prosit's limit (for example
+	///   Chronologer mapped onto the iRT scale); used only to check a single-run time.
+	/// </param>
+	/// <param name="options">Thresholds; the defaults are the tested values.</param>
+	/// <returns>What changed, and a report for each run.</returns>
+	/// <exception cref="ArgumentNullException">
+	///   <paramref name="runs"/>, <paramref name="predictIrt"/> or <paramref name="outputPath"/> is null.
+	/// </exception>
+	/// <exception cref="ArgumentException">A run, its name or identifications, or an identification's sequence is null.</exception>
+	/// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
+	/// <exception cref="InvalidOperationException">
+	///   A target entry's measured time is in run minutes, or a predictor returned null or the wrong number of values.
+	/// </exception>
+	/// <exception cref="ObjectDisposedException">This instance has been disposed.</exception>
+	public MslRetentionTimeUpdateResult UpdateRetentionTimesAndSave(
+		IReadOnlyList<MslRunObservations> runs,
+		Func<IReadOnlyList<string>, IReadOnlyList<double>> predictIrt,
+		string outputPath,
+		Func<IReadOnlyList<string>, IReadOnlyList<double>>? predictLongPeptideIrt = null,
+		MslRetentionTimeUpdateOptions? options = null)
+	{
+		ThrowIfDisposed();
+		ArgumentNullException.ThrowIfNull(runs);
+		ArgumentNullException.ThrowIfNull(predictIrt);
+		ArgumentNullException.ThrowIfNull(outputPath);
+		options ??= new MslRetentionTimeUpdateOptions();
+		ValidateRetentionTimeOptions(options);
+
+		for (int r = 0; r < runs.Count; r++)
+		{
+			MslRunObservations? run = runs[r];
+			if (run is null || run.RunName is null || run.Psms is null)
+				throw new ArgumentException($"runs[{r}] is null or has a null name or identification list.", nameof(runs));
+			foreach (MslRunPsm? psm in run.Psms)
+				if (psm is null || psm.FullSequence is null || psm.BaseSequence is null)
+					throw new ArgumentException($"runs[{r}] ('{run.RunName}') has a null identification or sequence.", nameof(runs));
+		}
+
+		List<MslLibraryEntry> entries = GetAllEntries().ToList();
+		var (updated, result) = MslRetentionTimeUpdater.Update(entries, runs, predictIrt, predictLongPeptideIrt, options, outputPath);
+		Save(outputPath, updated);
+		return result;
+	}
+
+	private static void ValidateRetentionTimeOptions(MslRetentionTimeUpdateOptions o)
+	{
+		static void Positive(double value, string name)
+		{
+			if (!double.IsFinite(value) || value <= 0)
+				throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), value, $"{name} must be a positive number.");
+		}
+
+		if (o.AnchorsPerRun < 1)
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.AnchorsPerRun, "AnchorsPerRun must be at least 1.");
+		if (o.MinimumAnchors < 3)
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.MinimumAnchors, "MinimumAnchors must be at least 3.");
+		Positive(o.MaxResidualSd, nameof(o.MaxResidualSd));
+		Positive(o.AgreementTolerance, nameof(o.AgreementTolerance));
+		Positive(o.StrongDisagreement, nameof(o.StrongDisagreement));
+		Positive(o.PredictionTolerance, nameof(o.PredictionTolerance));
+		Positive(o.LongPeptidePredictionTolerance, nameof(o.LongPeptidePredictionTolerance));
+		Positive(o.DoublePeakGap, nameof(o.DoublePeakGap));
+		Positive(o.StreakSpan, nameof(o.StreakSpan));
+		if (o.StrongDisagreement < o.AgreementTolerance)
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.StrongDisagreement,
+				"StrongDisagreement must be at least AgreementTolerance.");
+		if (!(o.DatasetDisagreementLimit > 0 && o.DatasetDisagreementLimit <= 1))
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.DatasetDisagreementLimit,
+				"DatasetDisagreementLimit must be in (0, 1].");
+		if (!(o.VoidFraction >= 0 && o.VoidFraction < 1))
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.VoidFraction,
+				"VoidFraction must be in [0, 1).");
+		if (o.PredictionOffsetByLength is null || o.PredictionOffsetByLength.Count != 5 || !o.PredictionOffsetByLength.All(double.IsFinite))
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.PredictionOffsetByLength?.Count,
+				"PredictionOffsetByLength must hold five finite values, one per length bin (7-10, 11-15, 16-20, 21-25, 26-30 residues).");
+		Positive(o.TiebreakFarFromPrediction, nameof(o.TiebreakFarFromPrediction));
+		Positive(o.TiebreakNearPrediction, nameof(o.TiebreakNearPrediction));
+		if (o.TiebreakNearPrediction >= o.TiebreakFarFromPrediction)
+			throw new ArgumentOutOfRangeException(nameof(MslRetentionTimeUpdateOptions), o.TiebreakNearPrediction,
+				"TiebreakNearPrediction must be less than TiebreakFarFromPrediction.");
+	}
+
 	// ── Private helpers for UpdateAndSave ────────────────────────────────────
 
 	/// <summary>

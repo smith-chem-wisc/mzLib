@@ -31,9 +31,10 @@ namespace Omics.Modifications
     /// or citrulline. There is no false positive in shipped data today. A user-curated modification
     /// file is not covered by that measurement, which is the honest limit of a name-keyed rule.
     ///
-    /// The methyl series (mono/di/tri-methyllysine) is deliberately EXCLUDED: methylation retains the
-    /// positive charge and is sterically impaired rather than abolished, so in practice it shows up
-    /// as a missed cleavage rather than an impossible one. Revisit if evidence says otherwise.
+    /// Mono- and dimethyllysine are deliberately EXCLUDED: methylation retains the positive charge and
+    /// is sterically impaired rather than abolished, so in practice it shows up as a missed cleavage
+    /// rather than an impossible one. Trimethyllysine is included: it keeps its charge too, but peptides
+    /// end at UniProt's trimethyllysines no more often than at its acetyllysines.
     ///
     /// Charge is the criterion, which is why glycosylation is absent from this set even though a
     /// glycan is far bulkier than an acetyl group. An N-glycan sits on N in an N-X-S/T sequon and an
@@ -119,7 +120,8 @@ namespace Omics.Modifications
 
         /// <summary>
         /// True if <paramref name="modification"/> sits on a Lys/Arg and neutralises that residue's
-        /// cleavage-directing side-chain charge. False for the methyl series, and for any modification
+        /// cleavage-directing side-chain charge, or is trimethyllysine, whose bulk stops trypsin as surely.
+        /// False for the rest of the methyl series, and for any modification
         /// whose target is not a cleavage residue (such a modification cannot block the cleavage).
         ///
         /// This answers the CHEMISTRY question alone. Whether the configured protease actually cleaves
@@ -173,9 +175,9 @@ namespace Omics.Modifications
             // The acetyl on the epsilon-amine is what decides: the charge is gone whatever else the
             // residue also carries.
             //
-            // The methyl series still classifies as non-blocking, and needs no guard to do it: plain
-            // Methyl, Dimethyl and Trimethyl contain no acyl stem, so they fall through to false here.
-            return ChargeNeutralizingAcylStems.Any(stem => id.Contains(stem));
+            // Methyl and Dimethyl still classify as non-blocking, and need no guard to do it: they contain
+            // no acyl stem, so they fall through to false here.
+            return id.Contains("trimethyl") || ChargeNeutralizingAcylStems.Any(stem => id.Contains(stem));
         }
 
         /// <summary>

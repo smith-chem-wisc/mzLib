@@ -26,6 +26,11 @@ namespace Readers
         /// CAREFUL: these are the producer's numbers. mzLib's Mzml reader numbers a file's spectra by position and
         /// ignores the nativeID, so they equal its OneBasedScanNumber only for a complete file in its original order.
         /// </summary>
+        /// <remarks>
+        /// For "index=N", N + 1 is the spectrum's one-based position in its file, counting every spectrum in file
+        /// order. It is not an MGF's SCANS= value, and not the scan number mzLib gives a loaded MGF, which comes from
+        /// SCANS= after mzLib sorts by it and drops blocks with no peaks.
+        /// </remarks>
         internal static int OneBasedScanNumberOf(string? nativeId)
         {
             if (string.IsNullOrEmpty(nativeId))

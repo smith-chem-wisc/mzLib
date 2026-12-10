@@ -571,9 +571,8 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
     /// </summary>
     protected static ISequenceConverter CreateUnimodConverterAcceptAll(UnimodSequenceFormatSchema schema)
     {
-        var allMods = Mods.UnimodModifications.ToList();
-        var lookup = new UnimodModificationLookup(allMods);
-        var serializer = new UnimodSequenceSerializer(schema, lookup);
+        // The serializer's default lookup also knows MetaMorpheus's and UniProt's names
+        var serializer = new UnimodSequenceSerializer(schema);
         return new SequenceConverter(MzLibSequenceParser.Instance, serializer);
     }
 
