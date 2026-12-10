@@ -43,9 +43,10 @@ public class FeatureObservationsTests
         var g1 = features["G1"];
         Assert.That(g1.UniqueLevels, Is.EqualTo(2));
         Assert.That(g1.NuisanceLevels, Is.EqualTo(new[] { "AAA" }));
+        Assert.That(g1.PeptideCount, Is.EqualTo(1));
         Assert.That(g1.Values.Select(v => (v.SampleId, v.IsMbr)), Is.EqualTo(new[] { ("s1", false), ("s2", true), ("s3", false) }));
-        Assert.That(g1.Values.Select(v => v.RandomSample), Is.EqualTo(new[] { "s1", "s2", "s3" }));
-        Assert.That(g1.Values.Select(v => v.RandomIndividual), Is.All.Null);
+        Assert.That(g1.Values.Select(v => v.SampleId), Is.EqualTo(new[] { "s1", "s2", "s3" }));
+        Assert.That(g1.Values.Select(v => v.Individual), Is.All.Null);
         Assert.That(g1.SamplesWithValue(new[] { "s1", "s4" }), Is.EqualTo(1));
         Assert.That(features["G2"].NuisanceLevels, Is.EqualTo(new[] { "EEE" }));
     }
@@ -59,7 +60,7 @@ public class FeatureObservationsTests
         var features = FeatureObservationBuilder.FromTable(table, Samples("mouse7", "s1", "s2"), minimumSamples: 2);
 
         Assert.That(features["G1"].SampleIds, Is.EqualTo(new[] { "s1", "s2" }), "s3 is in another stratum");
-        Assert.That(features["G1"].Values[0].RandomIndividual, Is.EqualTo("mouse7"));
+        Assert.That(features["G1"].Values[0].Individual, Is.EqualTo("mouse7"));
         Assert.That(FeatureObservationBuilder.FromTable(table, Samples(null, "s1"), 2)["G1"].Values, Is.Empty,
             "valued in one stratum sample only: no usable level");
     }
@@ -69,7 +70,7 @@ public class FeatureObservationsTests
         new($@"C:\data\{file}.raw", condition, 0, techrep, 0, plex, channel, 126.127726, reference) { SampleName = name };
 
     [Test]
-    public void IsobaricLevelsAreIonsInTheirPlexRunWithTheChannelAsIndividualOrTheAnimal()
+    public void IsobaricLevelsAreIonsInTheirPlexRunAndEveryRunOfAPlexIsSummarizedTogether()
     {
         var design = new SampleExperimentalDesign();
         foreach (int run in new[] { 1, 2 })
@@ -89,15 +90,15 @@ public class FeatureObservationsTests
         var g1 = FeatureObservationBuilder.FromIsobaric(table, samples, minimumSamples: 2)["G1"];
 
         Assert.That(g1.NuisanceLevels, Is.EqualTo(new[] { "PEPTIDE/2@plex1.run1", "PEPTIDE/2@plex1.run2" }));
-        Assert.That(g1.Values.Select(v => (v.SampleId, v.RandomSample, v.RandomIndividual)), Is.EqualTo(new[]
+        Assert.That(g1.PeptideCount, Is.EqualTo(1), "one peptide, two ion-in-run levels");
+        Assert.That(g1.Values.Select(v => (v.SampleId, v.Individual, v.Plex)), Is.EqualTo(new[]
         {
-            ("a", "a@plex1.run1", "a"), ("b", "b@plex1.run1", "b"), ("a", "a@plex1.run2", "a"), ("b", "b@plex1.run2", "b"),
+            ("a", (string?)null, "plex1"), ("b", null, "plex1"), ("a", null, "plex1"), ("b", null, "plex1"),
         }));
 
         var animals = new Dictionary<string, AnalysisSample> { ["a"] = new("a") { Individual = "m1" }, ["b"] = new("b") { Individual = "m2" } };
         var withAnimals = FeatureObservationBuilder.FromIsobaric(table, animals, 2)["G1"];
-        Assert.That(withAnimals.Values.Select(v => (v.RandomSample, v.RandomIndividual)).Distinct(),
-            Is.EqualTo(new[] { ("a", "m1"), ("b", "m2") }), "with real individuals: individual, then the channel's sample");
+        Assert.That(withAnimals.Values.Select(v => (v.SampleId, v.Individual)).Distinct(), Is.EqualTo(new[] { ("a", "m1"), ("b", "m2") }));
     }
 
     [TestCase("G1", null)]
