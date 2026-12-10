@@ -90,14 +90,14 @@ public class DifferentialDiaTests
         Assert.That(y00.NMbrValues, Is.Null);
         Assert.That(y00.ReporterAcquisition, Is.Null);
         Assert.That(y00.NPeptides, Is.EqualTo(4), "four peptides, six precursors");
-        Assert.That(y00.NObservations, Is.EqualTo(36), "six precursors in six samples");
+        Assert.That(y00.NObservations, Is.EqualTo(6), "one protein value a sample");
         Assert.That(result.Decisions.Select(d => d.QuantBasis), Is.All.Null);
         // The column registry names quant_basis as a column; no entry carries it as a key or a basis value.
         Assert.That(Encoding.UTF8.GetString(DifferentialMetadataWriter.ToBytes(result.Metadata, result.Rows)),
             Does.Not.Contain("\"quant_basis\": ").And.Not.Contain("msms_only").And.Not.Contain("mbr_kept"));
 
-        // The model follows the levels, as for TMT ions: one peptide at two charges is two levels, so it is fitted with the
-        // mixed model, not as a single peptide, while n_peptides is 1.
+        // The model follows the levels, as for TMT ions: one peptide at two charges is two levels, so it is not a single peptide,
+        // while n_peptides is 1.
         var one = result.Rows.Single(r => r.FeatureId == "ONE");
         Assert.That(one.Status, Is.EqualTo(DifferentialStatus.Fitted));
         Assert.That(one.NPeptides, Is.EqualTo(1));

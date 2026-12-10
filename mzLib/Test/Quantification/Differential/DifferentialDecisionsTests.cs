@@ -51,7 +51,7 @@ public class DifferentialDecisionsTests
         Assert.That(lines[0], Is.EqualTo(new[]
             { "analysis_id", "scope", "ruling", "rule", "stratum", "quant_basis", "feature_id", "contrast_id", "facts", "effect" }));
         Assert.That(lines[1][1..4], Is.EqualTo(new[] { "analysis", "M5b-14", "settings" }));
-        Assert.That(lines[1][8], Does.Contain("at least 2 samples with a value per side").And.Contain("robust weighting on"));
+        Assert.That(lines[1][8], Does.Contain("at least 2 samples with a value per side").And.Contain("MSstats's (Choi et al. 2014").And.Contain("DEqMS"));
         Assert.That(lines.Skip(1).Count(l => l[1] == "analysis"), Is.EqualTo(1));
         Assert.That(lines.Skip(1).Select(l => l[0]), Is.All.EqualTo(r.Metadata.AnalysisId));
         Assert.That(lines.Skip(1).Select(l => l[2]), Is.All.Matches<string>(s => s.StartsWith("M5b-")));

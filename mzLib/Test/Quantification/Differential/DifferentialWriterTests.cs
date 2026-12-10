@@ -284,7 +284,7 @@ public class DifferentialWriterTests
             new DifferentialInput("observation_table", "observations.tsv", new string('1', 64)),
             new DifferentialInput("design", "design.tsv", new string('2', 64)),
         },
-        Settings = new DifferentialSettings { Seed = 42 },
+        Settings = new DifferentialSettings { Seed = 42, Robust = true },
         Strata = new[]
         {
             new DifferentialStratumInfo("all", new Dictionary<string, string>(), "default_list",

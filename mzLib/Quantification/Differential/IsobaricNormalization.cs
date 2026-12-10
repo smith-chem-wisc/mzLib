@@ -38,7 +38,7 @@ public sealed record IsobaricNormalizationResult(string Setting, IReadOnlyList<I
 /// </para>
 /// <para>
 /// <b>Reference channels.</b> GR-20's reference-channel shift is not applied here: it moves an ion's values in one plex
-/// run by one amount in every channel, which a model with a term per ion per plex run absorbs (PLAN 6h).
+/// run by one amount in every channel, which the ion effects of the median polish absorb (PLAN 6h, 6k).
 /// </para>
 /// <para>
 /// <b>Never throws on data.</b> A channel with no value in a plex run has a NaN shift and is left as it is; a warning says
@@ -49,6 +49,10 @@ public static class IsobaricNormalization
 {
     /// <summary><c>DEF-DIFF-NORM</c>: each channel's median in each plex run moved to the median of those medians.</summary>
     public const string GlobalChannelMedian = "global_channel_median";
+
+    /// <summary><c>DEF-DIFF-NORM</c>: <see cref="GlobalChannelMedian"/>, then each sample's median protein evened within its
+    /// plex run (<see cref="ProteinSummary"/>). The runner's isobaric rows; not a setting.</summary>
+    public const string ChannelThenProteinMedian = "global_channel_median_then_protein_median";
 
     /// <summary><c>DEF-DIFF-NORM</c>: not shifted.</summary>
     public const string None = "none";
