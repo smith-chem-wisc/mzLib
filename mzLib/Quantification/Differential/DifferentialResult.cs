@@ -107,6 +107,15 @@ public sealed record DifferentialResult
     public int? NSamplesWithValue { get; init; }
     /// <summary>Biological samples in the contrast, with or without a value.</summary>
     public int? NSamplesTotal { get; init; }
+    /// <summary>
+    /// For a slope, how many distinct values the covariate takes, in its stored unit, over the samples counted in
+    /// <see cref="NSamplesWithValue"/> (exact equality; 0 when none has a value); null for a between-levels row.
+    /// </summary>
+    public int? NCovariateValues { get; init; }
+    /// <summary>For a slope, the smallest of those values, in the covariate's stored unit; null when there are none.</summary>
+    public double? CovariateMin { get; init; }
+    /// <summary>For a slope, the largest of those values, in the covariate's stored unit; null when there are none.</summary>
+    public double? CovariateMax { get; init; }
     /// <summary>Distinct peptides with at least one value that entered the model.</summary>
     public int? NPeptides { get; init; }
     /// <summary>(peptide, sample) values that entered the model.</summary>

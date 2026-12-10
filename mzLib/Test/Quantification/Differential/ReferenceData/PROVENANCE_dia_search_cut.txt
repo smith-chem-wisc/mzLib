@@ -1,0 +1,43 @@
+PXD050610_cut_AllDiaPrecursors.tsv and PXD050610_cut_AllDiaProteinGroups.tsv (DiaSearchObservationsTests)
+  source: a MetaMorpheus 1.1.16 DIA library search of PXD050610, two runs, written with mzLib 1.0.601 (PXReprise's
+    trial smoke search, Task1DiaLibrarySearchTask)
+    AllDiaPrecursors.tsv    sha256 77ed697869fac4cb4bd995646838ce4850bdc42d21e339748023117cb3669a9c
+      78,320 rows: 77,051 T and 1,269 C; 301 with a blank Precursor Quantity; Quantity State blank on every row
+    AllDiaProteinGroups.tsv sha256 1ec3fb211be3757030994d5f75964492793fa25c99f132e9178116be50f9dce1
+      3,132 groups: 3,102 T and 30 C
+  what was kept:
+    whole protein groups, by connected component: two groups are connected when they list the same sequence (Unique
+    or Shared Peptides), so each kept precursor's groups are the groups it has in the whole file;
+    every precursor row whose base sequence a kept group lists, in both runs;
+    the components, in file order of each one's first group: the first four holding a target row with a blank
+    quantity, the first holding a C group, the first of more than one group, then single-group components until about
+    300 rows; only components of at most 40 precursor rows;
+    and the first six target rows whose base sequence no group lists (rows in no group).
+  bytes: every kept line is the source's line, CRLF included (.gitattributes keeps them -text). The precursor table keeps
+    its first line "# contaminants: assessed" and its header, and ends without a line break, as the source does. The
+    group table keeps its header and ends with CRLF, as the source does. Rows are in source order.
+  the cut:
+    PXD050610_cut_AllDiaPrecursors.tsv    sha256 173f9a0c3e541b46d4b79acdde58881cb5819cdcb083fc8f9cc00b33adf7c99e
+      316 rows: 314 T and 2 C; 4 with a blank Precursor Quantity; 6 in no group; 155 and 161 rows in the two runs
+    PXD050610_cut_AllDiaProteinGroups.tsv sha256 55dd8033abce1117307170fddfc8b0034a82a42093754c508780b476dce00966
+      18 groups: 17 T and 1 C; 15 components, 3 of them of more than one group
+  precursor source lines (1-based; line 1 is the contaminants line, line 2 the header):
+    32,42,55,57,112,142,209,230,483,901,975,997,1122,1830,1876,2094,2291,3412,3513,3627,3667,3796,4226,4684,5233,5256,
+    5427,5483,5633,5855,6135,6160,6345,6452,6568,6639,7809,7958,7960,8740,9034,9106,9294,9964,9972,10502,10748,11388,
+    11446,11609,11721,12229,12277,12523,13220,13237,13514,14077,14194,14461,14516,14772,14908,14928,15650,15944,18388,
+    18507,18865,18928,19434,19861,19966,20143,20151,20366,20589,20812,20822,21042,21293,21599,21655,21704,21945,22034,
+    22206,22436,22471,22633,22636,22771,23020,23466,23665,23876,23997,24232,24459,24631,24636,24765,24772,24845,24875,
+    24878,25104,26246,27363,27771,27782,27805,28006,28182,28473,28499,28749,29167,29436,30090,30096,30162,30593,31652,
+    31711,31748,32054,32113,32332,33238,33610,33613,33709,33761,33762,33910,34053,34272,35105,35926,36232,36463,36651,
+    36848,37036,37128,37143,37684,38103,38107,38171,38499,38500,38501,39604,39954,40253,40605,40665,40804,40807,41428,
+    41516,41564,41725,41790,41807,41983,43087,43185,43291,43331,43456,43960,44233,44525,44626,44817,44838,45001,45069,
+    45440,45686,45697,45719,45744,45922,46029,46148,46220,46607,47042,48282,48479,48550,48590,48619,48665,49197,49511,
+    49779,49786,50205,50320,50379,50987,51344,51567,51887,51999,52199,52433,52465,52554,52856,53131,53431,53857,53908,
+    54171,54398,54901,55059,55252,55618,56222,57332,57464,57632,57857,57928,58452,58899,58989,59333,59381,59410,59717,
+    59720,59735,59878,59892,60095,60330,60665,60713,60925,61276,61335,61345,61346,61488,61497,62066,62357,62897,63082,
+    63149,63159,63385,63662,63947,64166,64195,64221,64234,64378,64507,64731,64750,65040,65152,65172,65929,66603,66637,
+    66755,66815,66990,67247,67274,67524,67699,67796,68256,68281,68424,68700,69364,69639,70477,70524,70996,71039,71716,
+    71758,72199,72335,72336,72667,72860,72905,72930,73866,74073,74245,75288,75483,75666,75757,75777,76296,76696,76734,
+    76761,76908
+  group source lines (1-based; line 1 is the header):
+    5,11,12,13,43,60,63,64,67,68,74,81,214,273,276,700,2367,2532
