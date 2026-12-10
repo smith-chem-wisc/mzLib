@@ -388,7 +388,7 @@ namespace UsefulProteomicsDatabases
         /// </summary>
         private static int? GetUsiScanNumber(string usi)
         {
-            string[] parts = usi?.Split(':') ?? Array.Empty<string>();
+            string[] parts = usi.Split(':');
             int i = Array.IndexOf(parts, "scan");
             return i >= 0 && i + 1 < parts.Length
                 && int.TryParse(parts[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
