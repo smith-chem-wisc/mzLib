@@ -86,7 +86,7 @@ public class TestChronologerPtm
         Assert.That(ordered.Zip(ordered.Skip(1)).All(p => p.Second >= p.First), Is.True, "iRT rises with % acetonitrile");
         Assert.That(irt.Values.Max() - irt.Values.Min(), Is.GreaterThan(3 * (acn.Values.Max() - acn.Values.Min())), "on iRT''s wider scale");
         Assert.That(onIrt.PredictorName, Does.Contain("iRT").And.Contain("Prosit 2025"));
-        Assert.That(onIrt.Provenance, Does.Contain("Chronologer_PTM_20261204_TorchSharp.dat").And.Contain("Prosit_2025_irt_40PTM"));
+        Assert.That(onIrt.Provenance, Does.Contain("Chronologer_PTM_20261210_TorchSharp.dat").And.Contain("Prosit_2025_irt_40PTM"));
     }
 
     /// <summary>
@@ -198,6 +198,6 @@ public class TestChronologerPtm
         Assert.That(acn.Zip(irt, (a, i) => i - (irt[0] + slope * (a - acn[0]))), Has.All.EqualTo(0).Within(1e-6));
         Assert.That(slope, Is.GreaterThan(0));
         Assert.That(onIrt.PredictorName, Does.Contain("iRT").And.Contain("Biognosys"));
-        Assert.That(onIrt.Provenance, Does.Contain("Chronologer_PTM_20261204_TorchSharp.dat").And.Contain("Biognosys"));
+        Assert.That(onIrt.Provenance, Does.Contain("Chronologer_PTM_20261210_TorchSharp.dat").And.Contain("Biognosys"));
     }
 }
