@@ -299,8 +299,9 @@ namespace UsefulProteomicsDatabases
         /// Retention time is normalized to <b>minutes</b>, mzLib's convention everywhere. "MS:1000016" is
         /// interpreted per its unit term when one is present, and as seconds when it is absent — which is what
         /// PRIDE serves (a live scan reports 4662.32, i.e. 77.7 min, not 4662 min).
-        /// Ms level defaults to 2 and the scan number to 1 when the respective term is absent; a USI addresses a
-        /// fragment spectrum, so 2 is the meaningful default (the same one <c>Mgf</c> hardcodes).
+        /// Ms level defaults to 2 when its term is absent; a USI addresses a fragment spectrum, so 2 is the
+        /// meaningful default (the same one <c>Mgf</c> hardcodes). An absent scan-number term is read from the
+        /// USI's <c>:scan:N</c> index (PRIDE stopped sending the term in 2026-11), and is 1 only when neither has it.
         /// </remarks>
         /// <param name="spectrum">The PROXI spectrum to convert.</param>
         /// <returns>An <see cref="MsDataScan"/> wrapping <paramref name="spectrum"/> and its CV metadata.</returns>
@@ -310,7 +311,7 @@ namespace UsefulProteomicsDatabases
             if (spectrum == null)
                 throw new ArgumentNullException(nameof(spectrum));
 
-            int scanNumber = GetInt(spectrum, ScanNumberAccession) ?? 1;
+            int scanNumber = GetInt(spectrum, ScanNumberAccession) ?? GetUsiScanNumber(spectrum.Usi) ?? 1;
             double? selectedIonMz = GetDouble(spectrum, SelectedIonMzAccession);
 
             // PROXI states the isolation window as a target m/z plus offsets; MsDataScan wants a centre and a
@@ -380,6 +381,20 @@ namespace UsefulProteomicsDatabases
             int.TryParse(GetValue(spectrum, accession), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
                 ? value
                 : null;
+
+        /// <summary>
+        /// The scan number a USI names (<c>mzspec:PXD...:run:scan:17555:...</c>), or null when its index type is
+        /// not <c>scan</c> or the number does not parse.
+        /// </summary>
+        private static int? GetUsiScanNumber(string usi)
+        {
+            string[] parts = usi?.Split(':') ?? Array.Empty<string>();
+            int i = Array.IndexOf(parts, "scan");
+            return i >= 0 && i + 1 < parts.Length
+                && int.TryParse(parts[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
+                ? value
+                : null;
+        }
 
         /// <summary>
         /// The scan's polarity. PRIDE states it as "MS:1000465" carrying the value "positive scan"/"negative
