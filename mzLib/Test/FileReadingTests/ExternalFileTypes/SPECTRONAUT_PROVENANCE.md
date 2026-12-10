@@ -5,8 +5,8 @@ These files are cut from public MassIVE deposits. Every line is the deposited by
 was edited. Two files were renamed so they end with their type's `GetFileExtension()`, and the source column
 gives each original name.
 
-The cutting script is `tools/cut_fixtures.py` in the readers project (`E:\CodeReview\readers`). Rerunning it
-reproduces these bytes from the sources below.
+The files were cut by a script kept outside mzLib (`tools/cut_fixtures.py`). Rerunning it reproduces these bytes
+from the sources below, and the Selection column says which rows each fixture keeps.
 
 Sources were fetched from `massive-ftp.ucsd.edu` (FTPS). For the multi-GB exports, only byte ranges were
 fetched: the first 64 KB, or 64 KB at a stated offset. Their SHA-256 is of the fetched bytes.
