@@ -17,7 +17,8 @@ namespace PredictionClients.LocalModels;
 /// <para>
 /// The network is Prosit 2025 40PTM's, ported from DLOmix (https://github.com/wilhelm-lab/dlomix, MIT, Copyright (c) 2021 Wilhelm-lab).
 /// Its weights are adapted from Prosit 2025 40PTM's (W. Gabriel, https://doi.org/10.5281/zenodo.17641485, CC BY 4.0). They were
-/// fine-tuned on public spectra by the Smith lab, are published separately under CC BY 4.0, and are not part of mzLib.
+/// fine-tuned on public spectra by the Smith lab, are published separately under CC BY 4.0 (https://doi.org/10.5281/zenodo.25064622),
+/// and are not part of mzLib.
 /// The Prosit authors have not reviewed or endorsed this adaptation. See THIRD-PARTY-NOTICES.md.
 /// </para>
 /// <para>
@@ -34,7 +35,9 @@ public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
 
     private readonly Lazy<PrositNetwork> _network;
 
-    /// <param name="weightsPath">The network's weights, which mzLib does not include. They are read on the first prediction.</param>
+    /// <param name="weightsPath">
+    /// The network's weights, which mzLib does not include: https://doi.org/10.5281/zenodo.25064622. They are read on the first prediction.
+    /// </param>
     public Prosit2026MetaMorpheusPTM(string weightsPath = "Prosit2026MetaMorpheusPTM.dat") => _network = new(() =>
     {
         var network = new PrositNetwork();

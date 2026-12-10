@@ -220,7 +220,7 @@ Fetch procedures for the two vocabularies added alongside this file are in
     https://creativecommons.org/licenses/by/4.0/).
   - **What was changed:** the Smith Lab fine-tuned them on public spectra (unlabelled, TMT and TMTpro; HCD and CID) and extended them
     from 30 to 50 residues.
-  - **Where they are:** published under CC BY 4.0 at ZENODO_LINK.
+  - **Where they are:** published under CC BY 4.0 at https://doi.org/10.5281/zenodo.25064622.
   - The Prosit authors have not reviewed or endorsed this adaptation.
 - **Citation:**
   - Gessulat, S. et al. Prosit: proteome-wide prediction of peptide tandem mass spectra by deep learning. *Nat Methods* 16, 509–518
