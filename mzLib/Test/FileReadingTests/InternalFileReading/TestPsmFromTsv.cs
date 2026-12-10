@@ -734,6 +734,36 @@ namespace Test.FileReadingTests.InternalFileReading
         }
 
         [Test]
+        [TestCase("oglycoSinglePsms.psmtsv", "(y3-97.98)+1", 21290)]
+        [TestCase("nglyco_f5.psmtsv", "(M0-1337.45)+2", 5557)]
+        public static void NeutralLossIon_ReadsItsOwnIntensityAndMassError(string fileName, string annotation, double intensity)
+        {
+            // Regression test: the loss's own number shifted the count, so the charge was read as both values
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "FileReadingTests", "SearchResults", fileName);
+            MatchedFragmentIon ion = SpectrumMatchTsvReader.ReadTsv(path, out _).First().MatchedIons.First(i => i.Annotation == annotation);
+
+            NUnit.Framework.Assert.That(ion.Intensity, Is.EqualTo(intensity));
+            NUnit.Framework.Assert.That(ion.MassErrorDa, Is.EqualTo(0).Within(0.1));
+        }
+
+        [Test]
+        public static void MatchedIon_WithNoIntensityValue_ReadsTheFallbackOfOne()
+        {
+            // An intensity entry that carries no number ("y1+1:") is read as 1, not thrown on
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "FileReadingTests", "SearchResults", "oglycoSinglePsms.psmtsv");
+            string[] lines = File.ReadAllLines(path);
+            var header = SpectrumMatchTsvReader.ParseHeader(lines[0]);
+            string[] fields = lines[1].Split('\t');
+            int column = header[SpectrumMatchFromTsvHeader.MatchedIonIntensities];
+            string annotation = fields[column].Substring(1, fields[column].IndexOf(':') - 1);
+            fields[column] = "[" + annotation + ":" + fields[column].Substring(fields[column].IndexOfAny(new[] { ',', ']' }));
+
+            var psm = new PsmFromTsv(string.Join('\t', fields), new[] { '\t' }, header);
+
+            NUnit.Framework.Assert.That(psm.MatchedIons.First(i => i.Annotation == annotation).Intensity, Is.EqualTo(1));
+        }
+
+        [Test]
         public static void TestSimpleToLibrarySpectrum()
         {
             string psmTsvPath = Path.Combine(TestContext.CurrentContext.TestDirectory, @"FileReadingTests\SearchResults\TDGPTMDSearchResults.psmtsv");

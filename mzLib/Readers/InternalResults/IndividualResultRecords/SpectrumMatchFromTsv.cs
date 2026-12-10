@@ -526,14 +526,11 @@ namespace Readers
                     ? CleanMatchedIonString(matchedMassErrorDaString)
                     : null;
 
-                // Helper: Extract nth number (with sign) from a string
-                static double ExtractNumber(string input, int n)
-                {
-                    var matches = Regex.Matches(input, @"-?\d+(\.\d+)?");
-                    return matches.Count > n
-                        ? double.Parse(matches[n].Value, CultureInfo.InvariantCulture)
+                // Helper: the value an ion is labeled with, e.g. 144581 for "(y7-97.98)+1:144581"
+                static double ExtractValue(string input) =>
+                    double.TryParse(input.AsSpan(input.LastIndexOf(':') + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                        ? value
                         : 1; // fallback default
-                }
 
                 for (int index = 0; index < peakMzs.Count; index++)
                 {
@@ -553,7 +550,7 @@ namespace Readers
                         string customAnnotation = mIonMatch.Groups[3].Value; // e.g., "-P", "-A-P-H20", or ""
                         int charge = int.Parse(mIonMatch.Groups[4].Value, CultureInfo.InvariantCulture);
                         double mZ = double.Parse(mIonMatch.Groups[5].Value, CultureInfo.InvariantCulture);
-                        double intens = ExtractNumber(peakIntensities[index], 2);
+                        double intens = ExtractValue(peakIntensities[index]);
 
                         double neutralMass = mZ.ToMass(charge);
                         var product = new CustomMProduct(customAnnotation, neutralMass);
@@ -589,7 +586,7 @@ namespace Readers
                     //if an internal fragment
                     if (ionTypeAndNumber.Contains('['))
                     {
-                        intensity = ExtractNumber(peakIntensities[index], 3);
+                        intensity = ExtractValue(peakIntensities[index]);
 
                         string[] internalSplit = ionTypeAndNumber.Split('[');
                         string[] productSplit = internalSplit[0].Split("I");
@@ -602,12 +599,12 @@ namespace Readers
 
                         //get mass error in Daltons
                         if (peakMassErrorDa != null && !string.IsNullOrEmpty(peakMassErrorDa[index]))
-                            errorDa = ExtractNumber(peakMassErrorDa[index], 3);
+                            errorDa = ExtractValue(peakMassErrorDa[index]);
 
                     }
                     else //terminal fragment
                     {
-                        intensity = ExtractNumber(peakIntensities[index], 2);
+                        intensity = ExtractValue(peakIntensities[index]);
 
                         Match result = IonParser.Match(ionTypeAndNumber);
                         productType = (ProductType)Enum.Parse(typeof(ProductType), result.Groups[1].Value);
@@ -637,7 +634,7 @@ namespace Readers
 
                         //get mass error in Daltons
                         if (peakMassErrorDa != null && !string.IsNullOrEmpty(peakMassErrorDa[index]))
-                            errorDa = ExtractNumber(peakMassErrorDa[index], 2);
+                            errorDa = ExtractValue(peakMassErrorDa[index]);
                     }
 
                     //get charge and mz

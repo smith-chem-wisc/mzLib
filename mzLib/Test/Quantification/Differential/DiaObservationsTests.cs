@@ -328,7 +328,7 @@ public class DiaObservationsTests
         Assert.That(result.Rows, Has.Count.EqualTo(20));
         Assert.That(result.Rows.Select(r => r.Status), Is.All.EqualTo(DifferentialStatus.Fitted));
         Assert.That(result.Rows.Select(r => r.NPeptides), Is.All.EqualTo(2), "two peptides, three precursors");
-        Assert.That(result.Rows.Select(r => r.NObservations), Is.All.EqualTo(18));
+        Assert.That(result.Rows.Select(r => r.NObservations), Is.All.EqualTo(6), "one protein value a sample");
         Assert.That(result.Rows.Where(r => r.FeatureId[0] == 'C').Select(r => r.Log2Effect!.Value), Is.All.EqualTo(1).Within(0.1));
         Assert.That(result.Rows.Where(r => r.FeatureId[0] == 'U').Select(r => r.Log2Effect!.Value), Is.All.EqualTo(0).Within(0.1));
     }

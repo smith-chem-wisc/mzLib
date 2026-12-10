@@ -1233,11 +1233,13 @@ public sealed class MslLibrary : IDisposable
 	///     <term>Merge / selection</term>
 	///     <description>
 	///       Every entry in the original library is compared against the incoming spectrum for the
-	///       same <c>(sequence, charge)</c> key, if one exists. The entry with more matched
-	///       fragment ions is kept; ties go to the original library entry. Incoming spectra with
-	///       no match in the original library are appended as new entries. The comparison metric
-	///       is intentionally the same as the MetaMorpheus
-	///       <c>UpdateSpectralLibrary</c> method: <c>MatchedFragmentIons.Count vs Floor(Score)</c>.
+	///       same <c>(sequence, charge)</c> key, if one exists. The incoming spectrum replaces the
+	///       entry only when it has more matched fragment ions (<c>MatchedFragmentIons.Count</c>
+	///       on both sides), so a tie keeps the original library entry. Incoming spectra with no
+	///       match in the original library are appended as new entries. This differs from
+	///       MetaMorpheus's <c>.msp</c> update (<c>UpdateSpectralLibrary</c>), which compares the
+	///       library spectrum's ion count with the PSM's <c>Math.Truncate(Score)</c> and gives a
+	///       tie to the search.
 	///     </description>
 	///   </item>
 	///   <item>
