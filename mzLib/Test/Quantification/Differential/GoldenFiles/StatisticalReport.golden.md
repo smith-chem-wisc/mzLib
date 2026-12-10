@@ -13,7 +13,7 @@ Analysis `f0276d430c1a7002` (`DEF-DIFF v1`). Generated from `DifferentialResults
 **Missing values.** Missing values were not imputed: each model was fitted on the observed values only. A missing value is an empty cell in the results file, never 0.
 
 **Models.**
-- Stratum `all`, basis `mbr_kept`, `protein_group`, `moderated_t` (method `moderated`): `y ~ age`, fitted without REML; degrees of freedom by `moderated_residual`; a trended empirical-Bayes variance prior (`moments_legacy`) with 3.1 degrees of freedom, its variance depending on the average intensity (see the mean-variance figure), fitted on 240 features.
+- Stratum `all`, basis `mbr_kept`, `protein_group`, `moderated_t` (method `moderated`): `y ~ age`, fitted without REML; degrees of freedom by `moderated_residual`; a trended empirical-Bayes variance prior (`moments_legacy`) with 3.1 degrees of freedom, its variance differing between features (see the mean-variance figure), fitted on 240 features.
 - Stratum `all`, basis `mbr_kept`, `protein_group`, `peptide_mixed_model` (method `moderated`): `y ~ peptide + age + (1|individual/sample)`, fitted by REML; degrees of freedom by `satterthwaite_moderated`; robust weighting: huber 1.345, MAD about 0, to convergence; an empirical-Bayes variance prior (`moments_legacy`) with 4.2 degrees of freedom and variance 0.08, fitted on 1,812 features.
 
 Outlying values were down-weighted (robust weighting on).
