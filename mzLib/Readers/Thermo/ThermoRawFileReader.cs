@@ -570,27 +570,8 @@ namespace Readers
             }
 
             // at this point, we have the m/z value of the species that got fragmented, from the scan header
-            // this section of the code finds that peak in the spectrum (it's actual intensity and centroided m/z values)
-            // the intention is to remove any rounding issues caused by what is in the scan header and what is observable in the spectrum
-            double? selectedIonIntensity = null;
+            (isolationMz, double? selectedIonIntensity) = RefineIsolationMz(isolationMz, spectrum, filter.Dependent == TriState.On);
 
-            if (isolationMz.HasValue)
-            {
-                if (spectrum.Size != 0)
-                {
-                    int closest = spectrum.GetClosestPeakIndex(isolationMz.Value);
-
-                    double mz = spectrum.XArray[closest];
-                    double intensity = spectrum.YArray[closest];
-
-                    if (Math.Abs(mz - isolationMz.Value) < 0.1)
-                    {
-                        selectedIonIntensity = intensity;
-                        isolationMz = mz;
-                    }
-                }
-            }
-            
             
 
             return new MsDataScan(
@@ -618,6 +599,29 @@ namespace Readers
                 hcdEnergy: HcdEnergy,
                 scanDescription: scanDescript, 
                 compensationVoltage: compensationVoltage);
+        }
+
+        /// <summary>
+        /// An MSn scan's isolation m/z and its selected ion's intensity, from the header's isolation m/z. A data-dependent
+        /// scan's m/z moves onto the nearest peak of its own spectrum within 0.1 m/z, which removes the rounding between
+        /// the header and what the spectrum shows, and that peak's intensity becomes the selected ion's. Any other scan
+        /// (DIA, targeted) keeps the header's m/z, as msconvert and ThermoRawFileParser do: its isolation window is fixed
+        /// by the method, and the nearest peak is only whatever fragment sits near the window's centre. Moving it splits
+        /// one DIA window into many.
+        /// </summary>
+        internal static (double? IsolationMz, double? SelectedIonIntensity) RefineIsolationMz(double? headerIsolationMz,
+            MzSpectrum spectrum, bool isDataDependent)
+        {
+            if (!isDataDependent || !headerIsolationMz.HasValue || spectrum.Size == 0)
+            {
+                return (headerIsolationMz, null);
+            }
+
+            int closest = spectrum.GetClosestPeakIndex(headerIsolationMz.Value);
+            double mz = spectrum.XArray[closest];
+            return Math.Abs(mz - headerIsolationMz.Value) < 0.1
+                ? (mz, spectrum.YArray[closest])
+                : (headerIsolationMz, null);
         }
 
         /// <summary>
