@@ -124,22 +124,31 @@ public sealed class ChronologerSequenceFormatSchema : SequenceFormatSchema
     public const char NTermAcetyl = '^';
 
     /// <summary>
-    /// N-terminal PyroGlu token.
+    /// N-terminal pyroglutamate token, written with the residue code <see cref="PyroGluResidue"/>: "(e". This is what
+    /// Chronologer's own encoder emits (searlelab/chronologer, tensorize.py, modseq_to_codedseq). That file's block
+    /// comment pairs '(' and ')' the other way round; its code, which the published weights were trained with, does not.
     /// </summary>
-    public const char NTermPyroGlu = ')';
+    public const char NTermPyroGlu = '(';
 
     /// <summary>
-    /// N-terminal cyclized CAM-Cys token.
+    /// N-terminal cyclized carbamidomethylcysteine token, written with the residue code
+    /// <see cref="CyclizedCamCysResidue"/>: ")d".
     /// </summary>
-    public const char NTermCyclizedCamCys = '(';
+    public const char NTermCyclizedCamCys = ')';
+
+    /// <summary>The residue code of an N-terminal pyroglutamate, from E or Q.</summary>
+    public const char PyroGluResidue = 'e';
+
+    /// <summary>The residue code of an N-terminal cyclized carbamidomethylcysteine.</summary>
+    public const char CyclizedCamCysResidue = 'd';
 
     /// <summary>
-    /// N-terminal GlyGly token.
+    /// N-terminal TMT0 token.
     /// </summary>
     public const char NTermTMT0 = '&';
 
     /// <summary>
-    /// N-terminal heavy GlyGly token.
+    /// N-terminal TMT10 token.
     /// </summary>
     public const char NTermTMT10 = '*';
 }
