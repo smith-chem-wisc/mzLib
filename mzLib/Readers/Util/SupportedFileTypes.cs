@@ -48,6 +48,7 @@ namespace Readers
         DiaPrecursorTsv,
         DiaPeptideTsv,
         DenovoMappingResult,
+        SiteOccupancyTsv,
         SpectronautProteinGroupReport,
         SpectronautPrecursorReport,
         SpectronautTricReport,
@@ -128,6 +129,9 @@ namespace Readers
                 // output was named MappingSummary.tsv, which this suffix also matches; a renamed file is
                 // recognized by its header instead.
                 SupportedFileType.DenovoMappingResult => "MappingSummary.tsv",
+                // The site-occupancy table, under either of MetaMorpheus's names for it: AllSiteOccupancy.tsv (DDA)
+                // and AllDiaSiteOccupancy.tsv (DIA).
+                SupportedFileType.SiteOccupancyTsv => "SiteOccupancy.tsv",
                 // Spectronaut writes several report grains under the same "_Report.tsv" name (and as tab-text .xls or,
                 // from Spectronaut 10, comma .csv), so like DIA-NN's these are conventional names only: the grain is
                 // recognized by the header, never by the name. The TRIC, PTM site and condition setup names are
@@ -254,6 +258,8 @@ namespace Readers
                         return SupportedFileType.DiaPeptideTsv;
                     if (filePath.EndsWith(SupportedFileType.DenovoMappingResult.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.DenovoMappingResult;
+                    if (filePath.EndsWith(SupportedFileType.SiteOccupancyTsv.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                        return SupportedFileType.SiteOccupancyTsv;
                     if (filePath.EndsWith(SupportedFileType.SpectronautConditionSetup.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.SpectronautConditionSetup;
                     if (filePath.EndsWith(SupportedFileType.SpectronautTricReport.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
@@ -409,6 +415,7 @@ namespace Readers
                 SupportedFileType.DiaPrecursorTsv => typeof(DiaPrecursorFile),
                 SupportedFileType.DiaPeptideTsv => typeof(DiaPeptideFile),
                 SupportedFileType.DenovoMappingResult => typeof(DeNovoMappingResultFile),
+                SupportedFileType.SiteOccupancyTsv => typeof(SiteOccupancyFile),
                 SupportedFileType.SpectronautProteinGroupReport => typeof(SpectronautProteinGroupReportFile),
                 SupportedFileType.SpectronautPrecursorReport => typeof(SpectronautPrecursorReportFile),
                 SupportedFileType.SpectronautTricReport => typeof(SpectronautTricReportFile),
