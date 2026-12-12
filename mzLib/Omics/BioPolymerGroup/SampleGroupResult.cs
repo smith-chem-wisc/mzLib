@@ -150,6 +150,8 @@ public sealed class SampleGroupResult
     /// <summary>
     /// Formats occupancy for a TSV cell.
     /// Output: semicolon-separated mod entries within each entity, pipe-separated between entities.
+    /// Every key has its segment, empty when that entity has no entry, so the segments line up with
+    /// <paramref name="orderedKeys"/>; the cell is blank when no entity has one.
     /// </summary>
     /// <param name="orderedKeys">Ordered accessions (protein-level) or base sequences (peptide-level).</param>
     /// <param name="proteinLevel">True for protein-level occupancy; false for peptide-level.</param>
@@ -173,30 +175,28 @@ public sealed class SampleGroupResult
     /// Core formatting helper. Iterates ordered keys, formats each entity's modifications,
     /// and joins with the standard separators (; within entity, | between entities).
     /// </summary>
+    /// <remarks>
+    /// An entity with no entry keeps an empty segment, so a reader can pair segment i with key i.
+    /// Skipping it left the segments a subsequence of the keys, and every entry after the gap read as
+    /// another member's. A cell where no entity has an entry stays blank, as it always was.
+    /// </remarks>
     private static string FormatOccupancy(
         Dictionary<string, Dictionary<int, List<SiteSpecificModificationOccupancy>>> occupancy,
         IEnumerable<string> orderedKeys,
         Func<SiteSpecificModificationOccupancy, bool> include,
         Func<SiteSpecificModificationOccupancy, string> formatter)
     {
-        var parts = new List<string>();
+        var parts = orderedKeys
+            .Select(key => occupancy.TryGetValue(key, out var positions)
+                ? string.Join(";",
+                    positions.OrderBy(kvp => kvp.Key)
+                        .SelectMany(kvp => kvp.Value)
+                        .Where(include)
+                        .Select(formatter))
+                : string.Empty)
+            .ToList();
 
-        foreach (var key in orderedKeys)
-        {
-            if (!occupancy.TryGetValue(key, out var positions))
-                continue;
-
-            string entityString = string.Join(";",
-                positions.OrderBy(kvp => kvp.Key)
-                    .SelectMany(kvp => kvp.Value)
-                    .Where(include)
-                    .Select(formatter));
-
-            if (!string.IsNullOrEmpty(entityString))
-                parts.Add(entityString);
-        }
-
-        return string.Join("|", parts);
+        return parts.Any(p => p.Length > 0) ? string.Join("|", parts) : string.Empty;
     }
 
     #endregion
