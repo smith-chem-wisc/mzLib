@@ -15,8 +15,10 @@ namespace Omics.BioPolymerGroup;
 /// <param name="ModificationIdWithMotif">The modification, e.g. "Oxidation on M". May contain commas,
 /// brackets and parentheses ("N6,N6,N6-trimethyllysine on K").</param>
 /// <param name="Fraction">The fraction as printed: two decimals for counts, four for intensities.</param>
-/// <param name="Numerator">Modified count, or modified intensity to four significant digits.</param>
-/// <param name="Denominator">Total count, or total intensity to four significant digits.</param>
+/// <param name="Numerator">Modified count, or modified intensity: exact, or four significant digits in a cell
+/// written by an older mzLib.</param>
+/// <param name="Denominator">Total count, or total intensity: exact, or four significant digits in a cell
+/// written by an older mzLib.</param>
 public sealed record OccupancySite(int Position, string ModificationIdWithMotif, double Fraction,
     double Numerator, double Denominator)
 {
@@ -32,10 +34,12 @@ public sealed record OccupancySite(int Position, string ModificationIdWithMotif,
 /// </summary>
 /// <remarks>
 /// <para>An entity is a member of the group (protein level) or a base sequence (peptide level).
-/// The cell does not name it, and an entity with no sites is dropped, so the entities cannot be
-/// zipped with the accession list by position.</para>
-/// <para>Count and intensity cells round differently, so trust the pair in a count cell and the
-/// fraction in an intensity cell. Exact intensities are in the <c>Intensity_</c> columns.</para>
+/// The cell does not name it. Every member has a segment, empty when it has no sites, so a non-blank
+/// cell has one entity per accession and can be paired with the accession list by position. A cell
+/// written by an older mzLib dropped a member with no sites, and pairs only when every member has
+/// sites. <see cref="CanZipWith"/> says which.</para>
+/// <para>A count cell's pair is exact. An intensity cell's pair is exact too, except in a cell written
+/// by an older mzLib, which rounded it to four significant digits: there, trust the fraction.</para>
 /// </remarks>
 public sealed class ModificationOccupancyCell
 {
@@ -66,23 +70,35 @@ public sealed class ModificationOccupancyCell
     /// <summary>An empty cell: no modified sites were reported.</summary>
     public static ModificationOccupancyCell Empty { get; } = new([], false);
 
-    /// <summary>Sites grouped by entity, in the order written. Empty entities are not represented.</summary>
+    /// <summary>
+    /// Sites grouped by entity, in the order written. An empty segment is an entity with no sites, and is
+    /// kept, so a cell's entities line up with the keys it was written for (see <see cref="CanZipWith"/>).
+    /// </summary>
     public IReadOnlyList<IReadOnlyList<OccupancySite>> Entities { get; }
 
     /// <summary>Every site, across entities.</summary>
     public IEnumerable<OccupancySite> Sites => Entities.SelectMany(e => e);
 
     /// <summary>
+    /// True when <see cref="Entities"/> can be paired with <paramref name="keys"/> (the group's accessions, or
+    /// base sequences at peptide level) by position: there is one entity per key. That holds for every non-blank
+    /// cell mzLib writes now, and for a cell written by an older mzLib only when every member had sites.
+    /// </summary>
+    public bool CanZipWith(IReadOnlyCollection<string> keys) => Entities.Count == keys.Count;
+
+    /// <summary>
     /// The cell was cut short: either replaced wholesale by <see cref="ExcelTruncationText"/>, or cut
     /// mid-site (mzLib's writer cuts at <see cref="BioPolymerGroupTsvSchema.MaxStringLength"/>, whatever
     /// it was set to when the file was written). Complete sites before the cut are kept. A truncated
-    /// cell is not an empty one.
+    /// cell is not an empty one. An older mzLib could also cut just after a site or a <c>|</c>, which
+    /// cannot be told from a whole cell.
     /// </summary>
     public bool IsTruncated { get; }
 
     /// <summary>
-    /// Parses one cell. Blank means no sites. Throws <see cref="FormatException"/> for text that is not
-    /// an occupancy cell at all, rather than returning a partial reading of it.
+    /// Parses one cell. Blank means no sites. An empty segment (leading, between two <c>|</c>, or trailing)
+    /// is an entity with no sites. Throws <see cref="FormatException"/> for text that is not an occupancy
+    /// cell at all, rather than returning a partial reading of it.
     /// </summary>
     public static ModificationOccupancyCell Parse(string? cell)
     {
@@ -96,6 +112,14 @@ public sealed class ModificationOccupancyCell
         int at = 0;
         while (at < cell.Length)
         {
+            // A "|" where a segment starts closes an empty one: a member with no sites. After a ";" a site
+            // must follow, so there it is refused below like any other malformed text.
+            if (cell[at] == '|' && current.Count == 0)
+            {
+                entities.Add([]);
+                at++;
+                continue;
+            }
             var m = Site.Match(cell, at);
             if (!m.Success)
             {
@@ -124,6 +148,15 @@ public sealed class ModificationOccupancyCell
             }
             at = m.Index + m.Length;
         }
+        // A ";" with no site after it is a cut there, which an older mzLib could write.
+        if (current.Count > 0)
+        {
+            entities.Add(current);
+            return new(entities, true);
+        }
+        // A trailing "|" leaves the last segment empty.
+        if (cell[^1] == '|')
+            entities.Add([]);
         return new(entities, false);
     }
 

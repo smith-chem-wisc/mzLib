@@ -78,9 +78,9 @@ public sealed record ModificationSite(string ProteinAccession, int Position, cha
 /// carry this modification there: the unmodified form, or a form with another modification at the same position
 /// (including one excluded from the sites, e.g. <c>Common Variable</c>).
 /// <para>
-/// Occupancy read from a stored table (e.g. MetaMorpheus's <c>IntensityOccupancy_</c> cells, <c>DEF-OCC-CELL</c>)
-/// sets <see cref="ReportedFraction"/>: there the fraction is written exactly while the intensities are rounded,
-/// so their ratio is not the value that was measured.
+/// Occupancy read from a stored table whose intensities are rounded (e.g. MetaMorpheus's <c>IntensityOccupancy_</c>
+/// cells written by an older mzLib, four significant digits, <c>DEF-OCC-CELL</c>) sets <see cref="ReportedFraction"/>:
+/// there the ratio of the intensities is not the value that was measured.
 /// </para>
 /// <para>
 /// <see cref="CoveringPeptidoforms"/> and <see cref="ModifiedPeptidoforms"/> count identifications, not intensity:
