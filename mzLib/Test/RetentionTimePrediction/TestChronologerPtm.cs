@@ -28,6 +28,8 @@ public class TestChronologerPtm
     [TestCase("[Common Artifact:Carbamyl on X]PEPTIDEK", "PEPTIDEK")]
     [TestCase("[Multiplex Label:TMT18 on X]PEPTIDEK[Multiplex Label:TMT18 on K]", "PEPTIDEK")]
     [TestCase("PEPTIDER[Common Biological:Citrullination on R]K", "PEPTIDERK")]
+    [TestCase("PEPTIDEK[Common Biological:Formylation on K]GR", "PEPTIDEKGR")]
+    [TestCase("PEPTIDEC[Unimod:Nethylmaleimide on C]K", "PEPTIDECK")]
     public void ItEncodesWhatThePublishedWeightsRefuse(string fullSequence, string baseSequence)
     {
         using var published = new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull);
@@ -158,6 +160,6 @@ public class TestChronologerPtm
         Assert.That(acn.Zip(irt, (a, i) => i - (irt[0] + slope * (a - acn[0]))), Has.All.EqualTo(0).Within(1e-6));
         Assert.That(slope, Is.GreaterThan(0));
         Assert.That(onIrt.PredictorName, Does.Contain("iRT").And.Contain("Biognosys"));
-        Assert.That(onIrt.Provenance, Does.Contain("Chronologer_PTM_20261210_TorchSharp.dat").And.Contain("Biognosys"));
+        Assert.That(onIrt.Provenance, Does.Contain("Chronologer_PTM_20261212_TorchSharp.dat").And.Contain("Biognosys"));
     }
 }

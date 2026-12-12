@@ -51,16 +51,17 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     }
 
     /// <summary>The modification-aware weights shipped beside the published ones, and the slot map they were trained with.</summary>
-    internal const string PtmWeightsFile = "Chronologer_PTM_20261210_TorchSharp.dat";
-    internal const string PtmSlotsFile = "Chronologer_PTM_20261210.slots.tsv";
-    internal const string PtmIrtMapFile = "Chronologer_PTM_20261210.biognosys_irt_map.tsv";
+    internal const string PtmWeightsFile = "Chronologer_PTM_20261212_TorchSharp.dat";
+    internal const string PtmSlotsFile = "Chronologer_PTM_20261212.slots.tsv";
+    internal const string PtmIrtMapFile = "Chronologer_PTM_20261212.biognosys_irt_map.tsv";
 
     /// <summary>
     /// Chronologer fine-tuned for modified peptides: the published weights trained further on about 740,000 peptidoforms
     /// from 159 public deposits (reanalysed by MetaMorpheus), with user slots for modifications the published alphabet
     /// lacks. Those are deamidation (N, Q), carbamylation (N-terminus, K, R), hydroxylation (P, K, N), ammonia loss (N),
-    /// citrullination (R), TMTpro (N-terminus, K), and the ubiquitin remnant on K carrying the TMTpro or TMT label
-    /// (TMT18-GG, TMT10-GG; mzLib must know those two modifications by name for a sequence to reach their slots).
+    /// citrullination (R), TMTpro (N-terminus, K), the ubiquitin remnant on K carrying the TMTpro or TMT label
+    /// (TMT18-GG, TMT10-GG; mzLib must know those two modifications by name for a sequence to reach their slots),
+    /// formylation (K) and N-ethylmaleimide (C).
     /// <para>
     /// On held-out deposits from other labs it predicts every one of those classes, where the published weights refuse
     /// them, and it predicts unmodified peptides as accurately as the published weights. Its error on a modified class
@@ -69,9 +70,16 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// </para>
     /// <para>
     /// GG on K (ubiquitination), unlabelled or labelled, was trained further on enriched ubiquitylomes. On five deposits from
-    /// labs it never saw, its error on GG was 0.83 to 0.93 times that on unmodified peptides in the same runs, with GG predicted
-    /// 0.06 to 0.25 % acetonitrile early. On one TMTpro deposit acquired by RTS-SPS-MS3 with FAIMS, the typical error was
-    /// 1.28 times the unmodified one, with the same large errors and no bias.
+    /// labs it never saw, its error on GG was 0.84 to 0.93 times that on unmodified peptides in the same runs, with GG predicted
+    /// 0.03 to 0.28 % acetonitrile early. On one TMTpro deposit acquired by RTS-SPS-MS3 with FAIMS (read once, with the
+    /// previous weights, whose GG these keep), the typical error was 1.28 times the unmodified one, with the same large
+    /// errors and no bias.
+    /// </para>
+    /// <para>
+    /// Methylation and dimethylation on K and R were trained again without calls that behave like esters (a few deposits
+    /// put dimethylated peptides about 15 iRT late on either residue, where a dimethylation moves a peptide about 2), so
+    /// dimethyl-K is no longer predicted late. Formylation on K was learned only from deposits whose formylated peptides elute
+    /// as synthetic ones do; N-ethylmaleimide on C from deposits that alkylated with it.
     /// </para>
     /// </summary>
     /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>

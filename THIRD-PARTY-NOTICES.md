@@ -151,18 +151,20 @@ two files rather than needing macOS and Linux equivalents of them.
   stated. The weights are redistributed unmodified. Consumers exposing Chronologer predictions should
   surface the citation, as MetaMorpheus does for IsoDec.
 
-## ChronologerPtm retention-time model — `Chronologer_PTM_20261210_TorchSharp.dat` and its tables
+## ChronologerPtm retention-time model — `Chronologer_PTM_20261212_TorchSharp.dat` and its tables
 
 - **Publisher:** Smith Lab, University of Wisconsin–Madison, adapting Chronologer (Searle Lab, above).
 - **Licence:** Apache-2.0, as Chronologer's weights.
 - **Embedded in:** `Chromatography.dll` (`Chromatography/RetentionTimePrediction/Chronologer/`): the weights, their slot map
-  (`Chronologer_PTM_20261210.slots.tsv`) and a % acetonitrile-to-iRT table (`Chronologer_PTM_20261210.biognosys_irt_map.tsv`), loaded
+  (`Chronologer_PTM_20261212.slots.tsv`) and a % acetonitrile-to-iRT table (`Chronologer_PTM_20261212.biognosys_irt_map.tsv`), loaded
   by `ChronologerRetentionTimePredictor.CreatePtm` and `CreatePtmOnIrtScale`.
 - **What was changed:** Chronologer's published weights (`Chronologer_20220601193755`) were fine-tuned with `ChronologerTrainer` on
   observed retention times from public ProteomeXchange deposits reanalysed by MetaMorpheus. The token embedding was widened from 55 to
-  64 rows, for modifications the published alphabet lacks (the slot map), and GG on K was retrained with two TMT-labelled forms added.
+  64 rows, for modifications the published alphabet lacks (the slot map); GG on K was retrained with two TMT-labelled forms added;
+  methylation on K and R was retrained without ester-like calls; and slots for formylation on K and N-ethylmaleimide on C were added.
   The Chronologer authors have not reviewed or endorsed this adaptation.
-- **Published:** with the training deposits, the licence and a statement of the changes, at https://doi.org/10.5281/zenodo.25065419.
+- **Published:** with the training deposits, the licence and a statement of the changes, at https://doi.org/10.5281/zenodo.25065418
+  (the record's every version; one version per set of weights).
 - **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
   prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
 
