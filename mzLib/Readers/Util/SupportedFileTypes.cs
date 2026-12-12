@@ -48,6 +48,7 @@ namespace Readers
         DiaPrecursorTsv,
         DiaPeptideTsv,
         DenovoMappingResult,
+        SiteOccupancyTsv,
         MzTab,
         MzTabGz
     }
@@ -124,6 +125,9 @@ namespace Readers
                 // output was named MappingSummary.tsv, which this suffix also matches; a renamed file is
                 // recognized by its header instead.
                 SupportedFileType.DenovoMappingResult => "MappingSummary.tsv",
+                // The site-occupancy table, under either of MetaMorpheus's names for it: AllSiteOccupancy.tsv (DDA)
+                // and AllDiaSiteOccupancy.tsv (DIA).
+                SupportedFileType.SiteOccupancyTsv => "SiteOccupancy.tsv",
                 // The same extension as CasanovoMzTab: ParseFileType tells them apart by content
                 SupportedFileType.MzTab => ".mztab",
                 SupportedFileType.MzTabGz => ".mztab.gz",
@@ -218,6 +222,8 @@ namespace Readers
                         return SupportedFileType.DiaPeptideTsv;
                     if (filePath.EndsWith(SupportedFileType.DenovoMappingResult.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.DenovoMappingResult;
+                    if (filePath.EndsWith(SupportedFileType.SiteOccupancyTsv.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                        return SupportedFileType.SiteOccupancyTsv;
 
                         // these tsv cases are just .tsv and need an extra step to determine the type
                         // currently need to distinguish between FlashDeconvTsv and MsFraggerPsm
@@ -367,6 +373,7 @@ namespace Readers
                 SupportedFileType.DiaPrecursorTsv => typeof(DiaPrecursorFile),
                 SupportedFileType.DiaPeptideTsv => typeof(DiaPeptideFile),
                 SupportedFileType.DenovoMappingResult => typeof(DeNovoMappingResultFile),
+                SupportedFileType.SiteOccupancyTsv => typeof(SiteOccupancyFile),
                 SupportedFileType.MzTab => typeof(MzTabFile),
                 SupportedFileType.MzTabGz => typeof(MzTabFile),
                 _ => throw new MzLibException("File type not supported")
