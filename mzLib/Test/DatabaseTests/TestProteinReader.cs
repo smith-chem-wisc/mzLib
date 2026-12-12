@@ -525,5 +525,56 @@ CF   O1
             Assert.AreEqual("MSGRGKGGKGLGKGGAKRHRKVLRDNIQGITKPAIRRLARRGGVKRISGLIYEETRGVLKVFLENVIRDAVTYTEHAKRKTVTAMDVVYALKRQGRTLYGFGG", prots[0].BaseSequence);
             Assert.AreEqual("MVRRRNAQGIGKGAGRKLRRSGGVGRGSKLLYKEGRKVHKKFLEDVIRGATTPTIHRKAKRVGAKDIVGAIKEQTRGLLGVGLGNFIYDTVGYRELAYRVTMT", prots[1].BaseSequence);
         }
+
+        [Test]
+        public static void AnnotatedModsDoNotResolveAgainstAPreviousLoadsTables()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", @"xml2.xml");
+            NUnit.Framework.Assert.That(ProteinDbLoader.GetPtmListFromProteinXml(path), Is.Empty);
+
+            var withMods = ProteinDbLoader.LoadProteinXML(path, true, DecoyType.None, UniProtPtms, false, null, out _);
+            NUnit.Framework.Assert.That(withMods.Sum(p => p.OneBasedPossibleLocalizedModifications.Count), Is.GreaterThan(0));
+
+            var withoutMods = ProteinDbLoader.LoadProteinXML(path, true, DecoyType.None, new List<Modification>(), false, null, out var unknown);
+            NUnit.Framework.Assert.That(withoutMods.Sum(p => p.OneBasedPossibleLocalizedModifications.Count), Is.EqualTo(0));
+            NUnit.Framework.Assert.That(unknown.Keys, Does.Contain("Phosphoserine"));
+        }
+
+        [Test]
+        public static void ProteinAnnotatedModsDoNotResolveAgainstRnaLoaderTables()
+        {
+            string rnaPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "Transcriptomics", "TestData", "oblm1.xml");
+            var rna = UsefulProteomicsDatabases.Transcriptomics.RnaDbLoader.LoadRnaXML(rnaPath, true, DecoyType.None, false,
+                new List<Modification>(), new List<string>(), out _, out _);
+            NUnit.Framework.Assert.That(rna.Sum(r => r.SequenceVariations.Sum(v => v.OneBasedModifications.Count)), Is.EqualTo(1));
+
+            string proteinPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DatabaseTests", $"rnaModIdOnProtein_{Guid.NewGuid():N}.xml");
+            File.WriteAllText(proteinPath, """
+                <?xml version="1.0" encoding="utf-8"?>
+                <mzLibProteinDb>
+                  <entry>
+                    <accession>P00000</accession>
+                    <feature type="modified residue" description="Methylation on U">
+                      <location>
+                        <position position="2" />
+                      </location>
+                    </feature>
+                    <sequence length="7">PUPTIDE</sequence>
+                  </entry>
+                </mzLibProteinDb>
+                """);
+            try
+            {
+                ModificationMotif.TryGetMotif("X", out ModificationMotif motif);
+                var unrelated = new List<Modification> { new Modification("unrelated", null, "mt", null, motif, "Anywhere.", null, 10, null, null, null, null, null, null) };
+                var proteins = ProteinDbLoader.LoadProteinXML(proteinPath, true, DecoyType.None, unrelated, false, null, out var unknown);
+                NUnit.Framework.Assert.That(proteins.Single().OneBasedPossibleLocalizedModifications, Is.Empty);
+                NUnit.Framework.Assert.That(unknown.Keys, Does.Contain("Methylation on U"));
+            }
+            finally
+            {
+                File.Delete(proteinPath);
+            }
+        }
     }
 }

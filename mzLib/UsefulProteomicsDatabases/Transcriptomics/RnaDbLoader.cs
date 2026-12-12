@@ -354,7 +354,9 @@ namespace UsefulProteomicsDatabases.Transcriptomics
             return fields;
         }
 
+        [Obsolete("Not read by XML parsing, which resolves annotated modifications against tables built per load. Kept only for API compatibility.")]
         public static Dictionary<string, IList<Modification>> IdToPossibleMods = new Dictionary<string, IList<Modification>>();
+        [Obsolete("Not read by XML parsing, which resolves annotated modifications against tables built per load. Kept only for API compatibility.")]
         public static Dictionary<string, Modification> IdWithMotifToMod = new Dictionary<string, Modification>();
 
         public static List<RNA> LoadRnaXML(string rnaDbLocation, bool generateTargets, DecoyType decoyType,
@@ -370,12 +372,16 @@ namespace UsefulProteomicsDatabases.Transcriptomics
             modTypesToExclude = modTypesToExclude ?? new List<string>();
             sequenceTransformations ??= new List<SequenceTransformationOnRead>();
 
-            if (prespecified.Count > 0 || allKnownModifications.Count() > 0)
+            var knownMods = new HashSet<Modification>(prespecified.Concat(allKnownModifications));
+            var idToPossibleMods = ProteinDbLoader.GetModificationDict(knownMods);
+            var idWithMotifToMod = ProteinDbLoader.GetModificationDictWithMotifs(knownMods);
+#pragma warning disable CS0618 // legacy statics, still assigned for external readers
+            if (knownMods.Count > 0)
             {
-                //modsDictionary = GetModificationDict(new HashSet<Modification>(prespecified.Concat(allKnownModifications)));
-                IdToPossibleMods = ProteinDbLoader.GetModificationDict(new HashSet<Modification>(prespecified.Concat(allKnownModifications)));
-                IdWithMotifToMod = ProteinDbLoader.GetModificationDictWithMotifs(new HashSet<Modification>(prespecified.Concat(allKnownModifications)));
+                IdToPossibleMods = idToPossibleMods;
+                IdWithMotifToMod = idWithMotifToMod;
             }
+#pragma warning restore CS0618
             List<RNA> targets = new List<RNA>();
             List<RNA> decoys = new List<RNA>();
             unknownModifications = new Dictionary<string, Modification>();
@@ -388,7 +394,7 @@ namespace UsefulProteomicsDatabases.Transcriptomics
             {
                 Regex substituteWhitespace = new Regex(@"\s+");
 
-                ProteinXmlEntry block = new ProteinXmlEntry();
+                ProteinXmlEntry block = new ProteinXmlEntry(idWithMotifToMod, idToPossibleMods);
 
                 using (XmlReader xml = XmlReader.Create(uniprotXmlFileStream))
                 {

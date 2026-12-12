@@ -113,7 +113,9 @@ namespace UsefulProteomicsDatabases
         public static readonly FastaHeaderFieldRegex GencodeFullNameRegex = new FastaHeaderFieldRegex("fullName", @">(?:.*?)\|(?:.*?)\|(?:.*?)\|(?:.*?)\|(?:.*?)\|(.*?)\|", 0, 1);
         public static readonly FastaHeaderFieldRegex GencodeGeneNameRegex = new FastaHeaderFieldRegex("geneName", @">(?:.*?)\|(?:.*?)\|(?:.*?)\|(?:.*?)\|(?:.*?)\|(?:.*?)\|(.*?)\|", 0, 1);
 
+        [Obsolete("Not read by XML parsing, which resolves annotated modifications against tables built per load. Kept only for API compatibility.")]
         public static Dictionary<string, IList<Modification>> IdToPossibleMods = new Dictionary<string, IList<Modification>>();
+        [Obsolete("Not read by XML parsing, which resolves annotated modifications against tables built per load. Kept only for API compatibility.")]
         public static Dictionary<string, Modification> IdWithMotifToMod = new Dictionary<string, Modification>();
 
         private static Regex UnicodeRegex = new Regex(@"[^\u0000-\u007F]+");
@@ -144,13 +146,16 @@ namespace UsefulProteomicsDatabases
             allKnownModifications = allKnownModifications ?? new List<Modification>();
             modTypesToExclude = modTypesToExclude ?? new List<string>();
 
-            //Dictionary<string, IList<Modification>> modsDictionary = new Dictionary<string, IList<Modification>>();
-            if (prespecified.Count > 0 || allKnownModifications.Count() > 0)
+            var knownMods = new HashSet<Modification>(prespecified.Concat(allKnownModifications));
+            var idToPossibleMods = GetModificationDict(knownMods);
+            var idWithMotifToMod = GetModificationDictWithMotifs(knownMods);
+#pragma warning disable CS0618 // legacy statics, still assigned for external readers
+            if (knownMods.Count > 0)
             {
-                //modsDictionary = GetModificationDict(new HashSet<Modification>(prespecified.Concat(allKnownModifications)));
-                IdToPossibleMods = GetModificationDict(new HashSet<Modification>(prespecified.Concat(allKnownModifications)));
-                IdWithMotifToMod = GetModificationDictWithMotifs(new HashSet<Modification>(prespecified.Concat(allKnownModifications)));
+                IdToPossibleMods = idToPossibleMods;
+                IdWithMotifToMod = idWithMotifToMod;
             }
+#pragma warning restore CS0618
             List<Protein> targets = new List<Protein>();
             List<Protein> decoys = new List<Protein>();
             unknownModifications = new Dictionary<string, Modification>();
@@ -162,7 +167,7 @@ namespace UsefulProteomicsDatabases
             {
                 Regex substituteWhitespace = new Regex(@"\s+");
 
-                ProteinXmlEntry block = new ProteinXmlEntry();
+                ProteinXmlEntry block = new ProteinXmlEntry(idWithMotifToMod, idToPossibleMods);
 
                 using (XmlReader xml = XmlReader.Create(uniprotXmlFileStream))
                 {

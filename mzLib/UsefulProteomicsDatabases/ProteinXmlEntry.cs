@@ -58,6 +58,26 @@ namespace UsefulProteomicsDatabases
         private string CurrentIsoformId;
         // The <isoform> whose <sequence type="displayed"/>: the isoform the entry's own <sequence> is
         private string DisplayedIsoformId;
+        // Modification lookup tables for the load this entry belongs to
+        private readonly Dictionary<string, Modification> IdWithMotifToMod;
+        private readonly Dictionary<string, IList<Modification>> IdToPossibleMods;
+
+        /// <summary>
+        /// An entry whose annotated modifications resolve against no known modifications.
+        /// </summary>
+        public ProteinXmlEntry() : this(null, null)
+        {
+        }
+
+        /// <summary>
+        /// An entry whose annotated modifications resolve against the given lookup tables: modifications
+        /// keyed by IdWithMotif, and candidate modifications keyed by OriginalId without its " on X" motif suffix.
+        /// </summary>
+        public ProteinXmlEntry(Dictionary<string, Modification> idWithMotifToMod, Dictionary<string, IList<Modification>> idToPossibleMods)
+        {
+            IdWithMotifToMod = idWithMotifToMod ?? new Dictionary<string, Modification>();
+            IdToPossibleMods = idToPossibleMods ?? new Dictionary<string, IList<Modification>>();
+        }
         /// <summary>
         /// Parses a single XML element from a protein database entry and updates the internal state of the ProteinXmlEntry object.
         /// Handles metadata, sequence, features, gene names, organism, and references by reading attributes and content from the XmlReader.
@@ -805,7 +825,7 @@ namespace UsefulProteomicsDatabases
         /// <param name="modTypesToExclude">A collection of modification types to exclude from assignment.</param>
         /// <param name="unknownModifications">A dictionary to collect modifications that could not be resolved by identifier or type.</param>
         /// <param name="annotatedMods">List of (position, modification identifier) tuples parsed from XML features or subfeatures.</param>
-        private static void ParseAnnotatedMods(
+        private void ParseAnnotatedMods(
             Dictionary<int, List<Modification>> destination,
             IEnumerable<string> modTypesToExclude,
             Dictionary<string, Modification> unknownModifications,
@@ -813,8 +833,7 @@ namespace UsefulProteomicsDatabases
         {
             foreach (var (annotatedModLocation, annotatedId) in annotatedMods)
             {
-                if (ProteinDbLoader.IdWithMotifToMod.TryGetValue(annotatedId, out Modification foundMod)
-                    || RnaDbLoader.IdWithMotifToMod.TryGetValue(annotatedId, out foundMod))
+                if (IdWithMotifToMod.TryGetValue(annotatedId, out Modification foundMod))
                 {
                     if (!modTypesToExclude.Contains(foundMod.ModificationType))
                     {
@@ -828,8 +847,7 @@ namespace UsefulProteomicsDatabases
                         }
                     }
                 }
-                else if (ProteinDbLoader.IdToPossibleMods.TryGetValue(annotatedId, out IList<Modification> mods)
-                         || RnaDbLoader.IdToPossibleMods.TryGetValue(annotatedId, out mods))
+                else if (IdToPossibleMods.TryGetValue(annotatedId, out IList<Modification> mods))
                 {
                     var mod = mods.FirstOrDefault(m => !modTypesToExclude.Contains(m.ModificationType));
                     if (mod != null)
