@@ -43,17 +43,10 @@ public enum PredictorType
     ChronologerPtm,
 
     /// <summary>
-    /// <see cref="ChronologerPtm"/> on Prosit 2025's iRT scale, through the map shipped with its weights (see
-    /// <see cref="ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>), for spectral libraries that mix its times
-    /// with Prosit's. Prosit 2025's scale sits above the Biognosys kit's (see <see cref="ChronologerPtmBiognosysIrt"/>).
-    /// </summary>
-    ChronologerPtmIrt,
-
-    /// <summary>
     /// <see cref="ChronologerPtm"/> on the iRT scale the Biognosys iRT kit defines, through the straight line shipped with
-    /// its weights (see <see cref="ChronologerRetentionTimePredictor.CreatePtmOnBiognosysIrtScale"/>).
+    /// its weights (see <see cref="ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>).
     /// </summary>
-    ChronologerPtmBiognosysIrt
+    ChronologerPtmIrt
 }
 
 /// <summary>
@@ -131,7 +124,6 @@ public static class RetentionTimePredictorFactory
         PredictorType.Chronologer => new ChronologerRetentionTimePredictor(),
         PredictorType.ChronologerPtm => ChronologerRetentionTimePredictor.CreatePtm(),
         PredictorType.ChronologerPtmIrt => ChronologerRetentionTimePredictor.CreatePtmOnIrtScale(),
-        PredictorType.ChronologerPtmBiognosysIrt => ChronologerRetentionTimePredictor.CreatePtmOnBiognosysIrtScale(),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
     };
 }

@@ -156,8 +156,8 @@ two files rather than needing macOS and Linux equivalents of them.
 - **Publisher:** Smith Lab, University of Wisconsin–Madison, adapting Chronologer (Searle Lab, above).
 - **Licence:** Apache-2.0, as Chronologer's weights.
 - **Embedded in:** `Chromatography.dll` (`Chromatography/RetentionTimePrediction/Chronologer/`): the weights, their slot map
-  (`Chronologer_PTM_20261210.slots.tsv`) and two % acetonitrile-to-iRT tables (`.irt_map.tsv`, `.biognosys_irt_map.tsv`), loaded by
-  `ChronologerRetentionTimePredictor.CreatePtm` and its two iRT-scale variants.
+  (`Chronologer_PTM_20261210.slots.tsv`) and a % acetonitrile-to-iRT table (`Chronologer_PTM_20261210.biognosys_irt_map.tsv`), loaded
+  by `ChronologerRetentionTimePredictor.CreatePtm` and `CreatePtmOnIrtScale`.
 - **What was changed:** Chronologer's published weights (`Chronologer_20220601193755`) were fine-tuned with `ChronologerTrainer` on
   observed retention times from public ProteomeXchange deposits reanalysed by MetaMorpheus. The token embedding was widened from 55 to
   64 rows, for modifications the published alphabet lacks (the slot map), and GG on K was retrained with two TMT-labelled forms added.
