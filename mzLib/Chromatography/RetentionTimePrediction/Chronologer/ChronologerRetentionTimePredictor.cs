@@ -64,9 +64,9 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// formylation (K) and N-ethylmaleimide (C).
     /// <para>
     /// On held-out deposits from other labs it predicts every one of those classes, where the published weights refuse
-    /// them, and it predicts unmodified peptides as accurately as the published weights. Its error on a modified class
-    /// is still larger than on unmodified peptides, from about 1.1 times (oxidation, acetylation) to about 2.5 times
-    /// (methylation, phosphorylation, citrullination).
+    /// them, and it predicts unmodified peptides at least as accurately as the published weights. Its error on a modified
+    /// class is still larger than on unmodified peptides, from about 1.07 times (oxidation, within what a parity test
+    /// allows) and 1.14 times (acetylation) to about 2.1 to 2.5 times (methylation, phosphorylation, citrullination).
     /// </para>
     /// <para>
     /// GG on K (ubiquitination), unlabelled or labelled, was trained further on enriched ubiquitylomes. On five deposits from
