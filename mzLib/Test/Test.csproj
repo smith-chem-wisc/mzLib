@@ -25,6 +25,9 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />
     <PackageReference Include="SharpLearning.Optimization" Version="0.28.0" />
     <PackageReference Include="TopDownProteomics" Version="0.0.301" />
+    <!-- Test-only: checks the pinned PRIDE submission rules' JSON is the conversion of PRIDE's YAML. mzLib itself reads
+         only the JSON, so no consumer gets a YAML library. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
 	<AssemblyAttribute Include="System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute" />
   </ItemGroup>
 
@@ -484,6 +487,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="DatabaseTests\PrideZipFixtures\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\UsefulProteomicsDatabases\Resources\pride-submission-validation.yaml" Link="DatabaseTests\PrideSubmissionRules\pride-submission-validation.yaml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="FileReadingTests\ExternalFileTypes\TmtAuditFixture\TmtChannelLevel.sdrf.tsv">
