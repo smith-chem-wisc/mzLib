@@ -1202,6 +1202,13 @@ public class PtmQtlTests
         var replicated = SiteTraitEffects.Fit(occ, trait, rep).Single();
         Assert.That(replicated.ReplicateTerm, Is.True);
         Assert.That(double.IsFinite(replicated.ReplicateVariance), Is.True);
+
+        // A site below support is not fitted, and carries the flag its fit would have had.
+        var tooFew = new SiteTraitOptions { MinRuns = 100 };
+        var below = SiteTraitEffects.Fit(occ, trait, single, options: tooFew).Single();
+        Assert.That(below.Status, Is.EqualTo("BelowSupport"));
+        Assert.That(below.ReplicateTerm, Is.False);
+        Assert.That(SiteTraitEffects.Fit(occ, trait, rep, options: tooFew).Single().ReplicateTerm, Is.True);
     }
 
     /// <summary>
@@ -1332,7 +1339,14 @@ public class PtmQtlTests
         var (occ, trait, rep) = SampledTraitDesign();
         var sampling = new SiteTraitOptions { BoundCells = BoundCellModel.Sampling };
         // One site's 12 cells are too few to fit a link from: without a fallback the site is not fitted.
-        Assert.That(SiteTraitEffects.Fit(occ, trait, rep, options: sampling).Single().Status, Is.EqualTo("NoDetectionLink"));
+        var noLink = SiteTraitEffects.Fit(occ, trait, rep, options: sampling).Single();
+        Assert.That(noLink.Status, Is.EqualTo("NoDetectionLink"));
+        Assert.That(noLink.ReplicateTerm, Is.True);
+        // With one run per replicate it carries the flag its fit would have had, as NoScatterToBorrow does.
+        var single = rep.Keys.ToDictionary(r => r, r => r, StringComparer.Ordinal);
+        var unreplicated = SiteTraitEffects.Fit(occ, trait, single, options: sampling).Single();
+        Assert.That(unreplicated.Status, Is.EqualTo("NoDetectionLink"));
+        Assert.That(unreplicated.ReplicateTerm, Is.False);
         var fallback = new DetectionLink(0.1, 0.8);
         var withFallback = SiteTraitEffects.Fit(occ, trait, rep, options: sampling with { FallbackLink = fallback }).Single();
         Assert.That(withFallback.Status, Is.EqualTo("Fitted"));

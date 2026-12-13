@@ -34,7 +34,19 @@ public enum PredictorType
     /// Pulls in TorchSharp and large native runtime binaries; use only when
     /// model-based prediction is actually required.
     /// </summary>
-    Chronologer
+    Chronologer,
+
+    /// <summary>
+    /// Chronologer fine-tuned for modified peptides, with tokens for modifications the published weights refuse (see
+    /// <see cref="ChronologerRetentionTimePredictor.CreatePtm"/>). Same dependencies as <see cref="Chronologer"/>.
+    /// </summary>
+    ChronologerPtm,
+
+    /// <summary>
+    /// <see cref="ChronologerPtm"/> on the iRT scale the Biognosys iRT kit defines, through the straight line shipped with
+    /// its weights (see <see cref="ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>).
+    /// </summary>
+    ChronologerPtmIrt
 }
 
 /// <summary>
@@ -110,6 +122,8 @@ public static class RetentionTimePredictorFactory
         PredictorType.SSRCalc3 => new SSRCalc3RetentionTimePredictor(),
         PredictorType.CZE => new CZERetentionTimePredictor(),
         PredictorType.Chronologer => new ChronologerRetentionTimePredictor(),
+        PredictorType.ChronologerPtm => ChronologerRetentionTimePredictor.CreatePtm(),
+        PredictorType.ChronologerPtmIrt => ChronologerRetentionTimePredictor.CreatePtmOnIrtScale(),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
     };
 }

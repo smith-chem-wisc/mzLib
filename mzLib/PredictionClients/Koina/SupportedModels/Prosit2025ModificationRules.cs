@@ -163,6 +163,30 @@ internal static class Prosit2025ModificationRules
             .ToDictionary(group => group.Key, group => group.First().ChemicalFormula));
 
     /// <summary>
+    /// The trained pairs, by residue and id, whose atoms gained and lost in Koina's tables are not those of step 2 above.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, (ChemicalFormula Gain, ChemicalFormula Loss)> TrainedAtomCounts =
+        new (string Pair, string Gain, string Loss)[]
+        {
+            ("411", "C3H6NO", "H2N"), ("E27", "C4H7N2", "C4H9N2O"), ("E34", "CH3O2", "HO2"), ("K5634", "C3H6NO", "H2N"),
+            ("N7", "HO", "H2N"), ("N34", "C2H4NO", "CH2NO"), ("P21", "H2O4P", "HO"), ("P35", "C2H4NO", "C2H4N"),
+            ("Q28", "C4H6NO", "C4H9N2O"), ("R7", "O", "HN"),
+        }.Select(c => (c.Pair, Gain: ChemicalFormula.ParseFormula(c.Gain), Loss: ChemicalFormula.ParseFormula(c.Loss)))
+        .Append((Pair: "R267", Gain: new ChemicalFormula(), Loss: new ChemicalFormula()))
+        .ToDictionary(c => c.Pair, c => (c.Gain, c.Loss));
+
+    /// <summary>
+    /// How Koina encodes a modification it accepts: the H, C, N, O, P and S it adds to the residue ("" for a terminus),
+    /// then those it removes.
+    /// </summary>
+    internal static float[] AtomCounts(string residue, int id)
+    {
+        if (!TrainedAtomCounts.TryGetValue(residue + id, out var counts))
+            counts = (AttachmentGroups[residue] + UnimodFormulas.Value[id], AttachmentGroups[residue]);
+        return new[] { counts.Gain, counts.Loss }.SelectMany(_ => EncodedElements, (formula, element) => (float)formula.CountWithIsotopes(element)).ToArray();
+    }
+
+    /// <summary>
     /// Why Koina refuses this modification token, or null when it accepts it.
     /// </summary>
     /// <param name="token">"E[UNIMOD:954]" on a residue, "[UNIMOD:1]-" on the N-terminus, "-[UNIMOD:2]" on the C-terminus.</param>

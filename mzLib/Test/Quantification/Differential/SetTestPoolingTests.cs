@@ -61,7 +61,7 @@ public class SetTestPoolingTests
 
     private static SetEstimate Estimate(double b, double se, double df) => new()
     {
-        Log2Effect = b, StandardError = se, Df = df, DfMethod = "satterthwaite", ModelUsed = "set_mixed_model",
+        Log2Effect = b, StandardError = se, Df = df, DfMethod = SetModel.DfResidual, ModelUsed = SetModel.SetSummary,
     };
 
     private static SetContrastOutcome Tested(SetHypothesisPart part, SetDatasetContrast contrast, double b, double se,
@@ -506,5 +506,72 @@ public class SetTestPoolingTests
         Assert.That(() => SetPooling.Run(freeze, QuantBasis.MsmsOnly, new[] { once, once }),
             Throws.ArgumentException.With.Message.Contains("is supplied twice"));
         Assert.That(() => SetPooling.Run(freeze, (QuantBasis)9, new[] { once }), Throws.TypeOf<ArgumentOutOfRangeException>());
+    }
+
+    // ── the text that goes with the results ──────────────────────────────────
+
+    private static SetContrastOutcome Set(SetHypothesisPart part, string dataset, double b, double se, double? margin = null, double? mrna = null, params string[] states) =>
+        Tested(part, Contrast(part, dataset), b, se, 10, margin, mrna) with
+        {
+            Members = states.Select((s, i) => new SetMemberResult { Assignment = new SetMemberAssignment { Member = $"m{i}", State = s } }).ToList(),
+        };
+
+    private static SetContrastOutcome Single(SetHypothesisPart part, string dataset) => Tested(part, Contrast(part, dataset), 0.5, 0.2) with
+    {
+        Test = SetVerdict.Test(part.Prediction, Estimate(0.5, 0.2, 10) with { ModelUsed = SetModel.Stat1Row }),
+    };
+
+    /// <summary>Every sentence the report has: sets and a single, every kind of prediction, pooled datasets, a maturation contrast, what was not run.</summary>
+    private static List<SetPoolingResult> EverySentence()
+    {
+        var freeze = Freeze(Row("HA", "up", "D1"), Row("HA", "up", "D2"), Row("HB", "unchanged", "D1"), Row("HC", "not_up", "D1"),
+            Row("HD", "attenuated_down", "D1", mrna: "-2"), Row("HE", "up", "D1"), Row("HF", "down", "D1", note: "MATURATION CONTRAST: P30 against 12 months"), Row("HG", "up", "D1"));
+        SetPoolingResult Run(QuantBasis basis) => SetPooling.Run(freeze, basis, new[]
+        {
+            Set(Part(freeze, "HA"), "D1", 1, 0.1, states: new[] { "tested", "tested", "tested", "too_few" }), Set(Part(freeze, "HA"), "D2", 1.1, 0.1),
+            Set(Part(freeze, "HB"), "D1", 0, 0.1, 0.3), Set(Part(freeze, "HC"), "D1", 0.1, 0.1), Set(Part(freeze, "HD"), "D1", -0.5, 0.1, mrna: -2),
+            Single(Part(freeze, "HE"), "D1"), Set(Part(freeze, "HF"), "D1", -0.5, 0.1),
+            Untested(Part(freeze, "HG"), Contrast(Part(freeze, "HG"), "D1"), SetVerdictName.NotRun, SetNotRunReason.NotLinked),
+        });
+        return new List<SetPoolingResult> { Run(QuantBasis.MsmsOnly), Run(QuantBasis.MbrKept) };
+    }
+
+    [Test]
+    public void TheReport_MatchesTheGoldenFile()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "mzlib-set-report-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string path = SetTestReport.Write(directory, EverySentence());
+            Assert.That(path, Is.EqualTo(Path.Combine(directory, "SetTestReport.md")));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(File.ReadAllBytes(Path.Combine(TestContext.CurrentContext.TestDirectory, "Quantification", "Differential",
+                "GoldenFiles", "SetTestReport.golden.md"))), "byte for byte");
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    /// <summary>The text says what was done, not what could have been: one single up, on one dataset.</summary>
+    [Test]
+    public void TheReport_LeavesOutWhatWasNotDone()
+    {
+        var freeze = Freeze(Row("HE", "up", "D1"));
+        string report = SetTestReport.ToMarkdown(new[] { SetPooling.Run(freeze, QuantBasis.MsmsOnly, new[] { Single(Part(freeze, "HE"), "D1") }) });
+        Assert.That(report, Does.Contain("Hypotheses of one protein").And.Contain("one-sided tests against no change").And.Contain("1. Benjamini, Y.; Hochberg, Y."));
+        foreach (string absent in new[] { "average log2 abundance", "MSstats", "Guo", "Schuirmann", "Margin", "Fraction", "pooled", "juvenile", "Why a hypothesis was not tested", "The members, in" })
+            Assert.That(report, Does.Not.Contain(absent));
+    }
+
+    [Test]
+    public void TheReport_IsOfOneFreeze_EachBasisOnce()
+    {
+        var (a, b) = (Freeze(Row("HE", "up", "D1")), Freeze(Row("HE", "up", "D2")));
+        SetPoolingResult Run(SetTestFreeze f, QuantBasis basis) => SetPooling.Run(f, basis, Array.Empty<SetContrastOutcome>());
+        Assert.Throws<ArgumentException>(() => SetTestReport.ToMarkdown(Array.Empty<SetPoolingResult>()));
+        Assert.Throws<ArgumentException>(() => SetTestReport.ToMarkdown(new[] { Run(a, QuantBasis.MsmsOnly), Run(b, QuantBasis.MbrKept) }));
+        Assert.Throws<ArgumentException>(() => SetTestReport.ToMarkdown(new[] { Run(a, QuantBasis.MsmsOnly), Run(a, QuantBasis.MsmsOnly) }));
+        Assert.DoesNotThrow(() => SetTestReport.ToMarkdown(new[] { Run(a, QuantBasis.MsmsOnly), Run(a, QuantBasis.MbrKept) }));
     }
 }
