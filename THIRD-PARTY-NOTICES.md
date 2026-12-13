@@ -163,8 +163,9 @@ two files rather than needing macOS and Linux equivalents of them.
   64 rows, for modifications the published alphabet lacks (the slot map); GG on K was retrained with two TMT-labelled forms added;
   methylation on K and R was retrained without ester-like calls; and slots for formylation on K and N-ethylmaleimide on C were added.
   The Chronologer authors have not reviewed or endorsed this adaptation.
-- **Published:** with the training deposits, the licence and a statement of the changes, at https://doi.org/10.5281/zenodo.25065418
-  (the record's every version; one version per set of weights).
+- **Published:** with the training deposits, the licence and a statement of the changes. These weights are version 2.0,
+  https://doi.org/10.5281/zenodo.25166734; every version of the record, one per set of weights, is at
+  https://doi.org/10.5281/zenodo.25065418.
 - **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
   prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
 
