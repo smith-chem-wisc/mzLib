@@ -353,8 +353,11 @@ public static class RetentionTimeParity
         List<RetentionTimeResidual> reference, double[] cuts, RetentionTimeParityOptions options)
     {
         var scored = all.Where(r => r.ResidualIrt.HasValue).ToList();
-        double coverage = all.Count == 0 ? 0 : scored.Count / (double)all.Count;
         int peptidoforms = scored.Select(r => r.Peptidoform).Distinct().Count();
+        // Coverage is over distinct peptidoforms, as MinimumCoverage promises: one seen in 40 runs counts once, as a
+        // refused one seen once does
+        int seenPeptidoforms = all.Select(r => r.Peptidoform).Distinct().Count();
+        double coverage = seenPeptidoforms == 0 ? 0 : peptidoforms / (double)seenPeptidoforms;
         int deposits = scored.Select(r => r.Deposit).Distinct().Count();
         int runCount = scored.Select(r => (r.Deposit, r.Run)).Distinct().Count();
 

@@ -441,6 +441,37 @@ public class TestRetentionTimeParity
         Assert.That(row.Verdict, Is.EqualTo(expected));
     }
 
+    /// <summary>
+    /// Coverage counts peptidoforms, not observations: a predicted peptidoform seen in 40 runs weighs no more than a
+    /// refused one seen once, and the reverse.
+    /// </summary>
+    [TestCase(40, 1)]  // 300 predicted in 40 runs each, 300 refused once: 12,000 of 12,300 observations scored
+    [TestCase(1, 40)]  // 300 predicted once, 300 refused in 40 runs each: 300 of 12,300
+    public void CoverageCountsPeptidoformsNotObservations(int predictedRuns, int refusedRuns)
+    {
+        var random = new Random(13);
+        var rows = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 4; d++)
+            for (int i = 0; i < 75; i++)
+            {
+                for (int run = 0; run < predictedRuns; run++)
+                {
+                    double e = Gaussian(random);
+                    rows.Add(Row(RetentionTimeParity.Unmodified, d, run, $"REF{d}_{i}", e));
+                    rows.Add(Row(Phospho, d, run, $"MOD{d}_{i}", e));
+                }
+                for (int run = 0; run < refusedRuns; run++)
+                    rows.Add(Row(Phospho, d, run, $"REFUSED{d}_{i}", null));
+            }
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows,
+            new RetentionTimeParityOptions(MinimumPeptidoforms: 300, BootstrapResamples: 50)));
+
+        Assert.That(row.Peptidoforms, Is.EqualTo(300));
+        Assert.That(row.Coverage, Is.EqualTo(0.5));
+        Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.PartialCoverage));
+    }
+
     // ---- end to end ----
 
     /// <summary>A class predicted 5 iRT early fails on bias; a class predicted as well as unmodified passes.</summary>
