@@ -38,14 +38,16 @@ namespace UsefulProteomicsDatabases.Pathways
 
         /// <summary>
         /// Every (entry, KEGG GENES id) pair of the database, in ordinal order. Decoys and nulls are skipped, and an
-        /// accession present more than once has its ids unioned.
+        /// accession present more than once has its ids unioned. An entrapment protein other than a foreign-proteome
+        /// one gives none: a shuffled partner's id was copied from its target and names a gene its sequence is not
+        /// (<see cref="ReactomeAccessionAnnotation.OwnsNoReferences"/>).
         /// </summary>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
         public static IReadOnlyList<KeggGeneLinkRow> Links(IEnumerable<Protein> annotationProteins)
         {
             ArgumentNullException.ThrowIfNull(annotationProteins);
             return annotationProteins
-                .Where(p => p != null && !p.IsDecoy)
+                .Where(p => p != null && !p.IsDecoy && !ReactomeAccessionAnnotation.OwnsNoReferences(p))
                 .SelectMany(p => p.KeggGeneIds.Select(id => new KeggGeneLinkRow(p.Accession, id)))
                 .Distinct()
                 .OrderBy(r => r.Accession, StringComparer.Ordinal)
