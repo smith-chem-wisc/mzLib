@@ -149,5 +149,131 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(dict2.Keys.Single(), Is.EqualTo(3)); // M at position 3
             Assert.That(dict2.Values.Single().IdWithMotif, Does.Contain("Oxidation"));
         }
+
+        // Casanovo 5.2 (fixtures written by Casanovo 5.2.2 from DataFiles\tester.mgf and DataFiles\noPrecursorScans.mzML;
+        // see CASANOVO_PROVENANCE.md) puts the bare sequence in the sequence column, the peptidoform in a ProForma column,
+        // and the amino-acid scores in opt_global_aa_scores rather than opt_ms_run[1]_aa_scores.
+        private static string Casanovo52Fixture(string name) =>
+            Path.Combine(TestContext.CurrentContext.TestDirectory, @"FileReadingTests\ExternalFileTypes", name);
+
+        private static CasanovoMzTabFile LoadCasanovo52(string name)
+        {
+            var file = new CasanovoMzTabFile(Casanovo52Fixture(name));
+            file.LoadResults();
+            return file;
+        }
+
+        [TestCase("Casanovo_5.2.2.mztab")]
+        [TestCase("Casanovo_5.2.2_mzML.mztab")]
+        public void Casanovo52OutputIsDetectedAsCasanovo(string name)
+        {
+            Assert.That(Casanovo52Fixture(name).ParseFileType(), Is.EqualTo(SupportedFileType.CasanovoMzTab));
+        }
+
+        [Test]
+        public void Casanovo52ModificationsAreReadFromTheProFormaColumn()
+        {
+            var psms = LoadCasanovo52("Casanovo_5.2.2.mztab").Results.ToList();
+            Assert.That(psms, Has.Count.EqualTo(5));
+
+            // N-terminal carbamylation: the sequence column has none of it
+            var carbamyl = psms[0];
+            Assert.That(carbamyl.ModifiedSequence, Is.EqualTo("LYGPGLSPHR"));
+            Assert.That(carbamyl.ProFormaSequence, Is.EqualTo("[Carbamyl]-LYGPGLSPHR"));
+            Assert.That(carbamyl.Modifications, Is.EqualTo("0-Carbamyl (N-term):UNIMOD:5"));
+            Assert.That(carbamyl.BaseSequence, Is.EqualTo("LYGPGLSPHR"));
+            Assert.That(carbamyl.FullSequence, Is.EqualTo("[Common Artifact:Carbamyl on X]LYGPGLSPHR"));
+            Assert.That(carbamyl.AllModsOneIsNterminus.Keys, Is.EquivalentTo(new[] { 1 }));
+
+            // Carbamidomethyl on the 13th residue, C, which is key 14 when 1 is the N-terminus
+            var carbamidomethyl = psms[3];
+            Assert.That(carbamidomethyl.BaseSequence, Is.EqualTo("GASEDSWYRNPDCPQDYQYVELNK"));
+            Assert.That(carbamidomethyl.FullSequence, Is.EqualTo("GASEDSWYRNPDC[Common Fixed:Carbamidomethyl on C]PQDYQYVELNK"));
+            Assert.That(carbamidomethyl.AllModsOneIsNterminus.Keys, Is.EquivalentTo(new[] { 14 }));
+
+            var acetyl = psms[4];
+            Assert.That(acetyl.FullSequence, Is.EqualTo("[Common Biological:Acetylation on X]EQENDVVEPGGLR"));
+            Assert.That(acetyl.AllModsOneIsNterminus[1].MonoisotopicMass, Is.EqualTo(42.010565).Within(1e-5));
+
+            // An unmodified PSM: the ProForma column is the bare sequence
+            var plain = psms[1];
+            Assert.That(plain.ProFormaSequence, Is.EqualTo("ALVGAPAPANALDNGETPLTADLDSR"));
+            Assert.That(plain.FullSequence, Is.EqualTo("ALVGAPAPANALDNGETPLTADLDSR"));
+            Assert.That(plain.AllModsOneIsNterminus, Is.Empty);
+        }
+
+        [Test]
+        public void Casanovo52AminoAcidScoresAreReadFromTheRenamedColumn()
+        {
+            foreach (string name in new[] { "Casanovo_5.2.2.mztab", "Casanovo_5.2.2_mzML.mztab" })
+            {
+                var psms = LoadCasanovo52(name).Results.ToList();
+                Assert.That(psms.Select(p => p.AminoAcidScores), Is.All.Not.Null, name);
+                Assert.That(psms.All(p => p.AminoAcidScores.Length == p.BaseSequence.Length), name);
+            }
+
+            var first = LoadCasanovo52("Casanovo_5.2.2.mztab").Results.First();
+            Assert.That(first.AminoAcidScores[0], Is.EqualTo(0.82101).Within(1e-9));
+            Assert.That(first.AminoAcidScores[^1], Is.EqualTo(0.97998).Within(1e-9));
+        }
+
+        [Test]
+        public void Casanovo52MgfIndexGivesTheOneBasedPosition()
+        {
+            var psms = LoadCasanovo52("Casanovo_5.2.2.mztab").Results.ToList();
+
+            Assert.That(psms.Select(p => p.SpectraRef), Is.EqualTo(Enumerable.Range(0, 5).Select(i => $"ms_run[1]:index={i}")));
+            Assert.That(psms.Select(p => p.OneBasedScanNumber), Is.EqualTo(new[] { 1, 2, 3, 4, 5 }));
+            Assert.That(psms.Select(p => p.FileNameWithoutExtension), Is.All.EqualTo("tester"));
+        }
+
+        [Test]
+        public void Casanovo52MzmlSpectrumIdGivesItsScanNumber()
+        {
+            // For an mzML, Casanovo 5.2 writes the spectrum's id. These Thermo ids start at scan=20000, so a scan number
+            // and a position in the file cannot be mistaken for each other.
+            var psms = LoadCasanovo52("Casanovo_5.2.2_mzML.mztab").Results.ToList();
+            Assert.That(psms, Has.Count.EqualTo(10));
+
+            Assert.That(psms[0].SpectraRef, Is.EqualTo("ms_run[1]:controllerType=0 controllerNumber=1 scan=20000"));
+            Assert.That(psms.Select(p => p.OneBasedScanNumber), Is.EqualTo(Enumerable.Range(20000, 10)));
+            Assert.That(psms.Select(p => p.FileNameWithoutExtension), Is.All.EqualTo("noPrecursorScans"));
+            Assert.That(psms[5].FullSequence, Is.EqualTo("[Common Artifact:Carbamyl on X]LVLDLLDHLLLLPR"));
+        }
+
+        [Test]
+        public void Casanovo52FileWrittenAndReadBackKeepsItsPeptidoformsAndScores()
+        {
+            var original = LoadCasanovo52("Casanovo_5.2.2.mztab");
+            string outPath = Path.Combine(directoryPath, "Casanovo_5.2.2_written.mztab");
+            original.WriteResults(outPath);
+
+            var written = new CasanovoMzTabFile(outPath);
+            written.LoadResults();
+
+            Assert.That(written.Results.Select(p => p.FullSequence), Is.EqualTo(original.Results.Select(p => p.FullSequence)));
+            Assert.That(written.Results.Select(p => p.ProFormaSequence), Is.EqualTo(original.Results.Select(p => p.ProFormaSequence)));
+            Assert.That(written.Results.Select(p => p.OneBasedScanNumber), Is.EqualTo(original.Results.Select(p => p.OneBasedScanNumber)));
+            for (int i = 0; i < original.Results.Count; i++)
+                Assert.That(written.Results[i].AminoAcidScores, Is.EqualTo(original.Results[i].AminoAcidScores).Within(1e-9));
+        }
+
+        // The named modifications Casanovo 5.2.2 declares (allowed_fixed_mods and allowed_var_mods in its MTD), in the
+        // ProForma form it writes, with their Unimod monoisotopic masses. Its unnamed N-terminal +25.980265 is left out:
+        // GetClosestMod matches by name and does not resolve a bare mass, in 5.2 output as in earlier versions.
+        [TestCase("PEPC[Carbamidomethyl]TIDE", 5, 57.021464)]
+        [TestCase("PEPM[Oxidation]TIDE", 5, 15.994915)]
+        [TestCase("PEPN[Deamidated]TIDE", 5, 0.984016)]
+        [TestCase("PEPQ[Deamidated]TIDE", 5, 0.984016)]
+        [TestCase("[Acetyl]-PEPTIDE", 1, 42.010565)]
+        [TestCase("[Carbamyl]-PEPTIDE", 1, 43.005814)]
+        [TestCase("[Ammonia-loss]-QEPTIDE", 1, -17.026549)]
+        public void Casanovo52ModificationVocabularyResolves(string proForma, int oneIsNterminusKey, double mass)
+        {
+            var mods = ModificationConverter.GetModificationDictionaryFromFullSequence(proForma);
+
+            Assert.That(mods.Keys, Is.EquivalentTo(new[] { oneIsNterminusKey }));
+            Assert.That(mods[oneIsNterminusKey].MonoisotopicMass, Is.EqualTo(mass).Within(1e-4));
+        }
     }
 }

@@ -1,0 +1,71 @@
+MTD	mzTab-version	1.0.0
+MTD	mzTab-mode	Summary
+MTD	mzTab-type	Identification
+MTD	description	Casanovo identification file tester
+MTD	software[1]	[MS, MS:1003281, Casanovo, 5.2.2]
+MTD	psm_search_engine_score[1]	[MS, MS:1001143, search engine specific score for PSMs, ]
+MTD	fixed_mod[1]	[MS, MS:1002453, No fixed modifications searched, ]
+MTD	variable_mod[1]	[MS, MS:1002454, No variable modifications searched,]
+MTD	software[1]-setting[1]	model = casanovo_orbitrap_v5-2-0.ckpt
+MTD	software[1]-setting[2]	config_filename = default
+MTD	software[1]-setting[3]	min_peptide_len = 6
+MTD	software[1]-setting[4]	max_peptide_len = 100
+MTD	software[1]-setting[5]	predict_batch_size = 1024
+MTD	software[1]-setting[6]	top_match = 1
+MTD	software[1]-setting[7]	accelerator = auto
+MTD	software[1]-setting[8]	devices = None
+MTD	software[1]-setting[9]	n_beams = 1
+MTD	software[1]-setting[10]	precursor_mass_tol = 50.0
+MTD	software[1]-setting[11]	isotope_error_range = (0, 1)
+MTD	software[1]-setting[12]	enzyme = trypsin
+MTD	software[1]-setting[13]	digestion = full
+MTD	software[1]-setting[14]	missed_cleavages = 0
+MTD	software[1]-setting[15]	max_mods = 1
+MTD	software[1]-setting[16]	allowed_fixed_mods = C:C[Carbamidomethyl]
+MTD	software[1]-setting[17]	allowed_var_mods = M:M[Oxidation],N:N[Deamidated],Q:Q[Deamidated],nterm:[Acetyl]-,nterm:[Carbamyl]-,nterm:[Ammonia-loss]-,nterm:[+25.980265]-
+MTD	software[1]-setting[18]	random_seed = 454
+MTD	software[1]-setting[19]	n_log = 1
+MTD	software[1]-setting[20]	tb_summarywriter = False
+MTD	software[1]-setting[21]	log_metrics = False
+MTD	software[1]-setting[22]	log_every_n_steps = 50
+MTD	software[1]-setting[23]	lance_dir = None
+MTD	software[1]-setting[24]	val_check_interval = 50000
+MTD	software[1]-setting[25]	min_peaks = 20
+MTD	software[1]-setting[26]	max_peaks = 150
+MTD	software[1]-setting[27]	min_mz = 50.0
+MTD	software[1]-setting[28]	max_mz = 2500.0
+MTD	software[1]-setting[29]	min_intensity = 0.01
+MTD	software[1]-setting[30]	remove_precursor_tol = 2.0
+MTD	software[1]-setting[31]	max_charge = 4
+MTD	software[1]-setting[32]	dim_model = 512
+MTD	software[1]-setting[33]	n_head = 8
+MTD	software[1]-setting[34]	dim_feedforward = 1024
+MTD	software[1]-setting[35]	n_layers = 9
+MTD	software[1]-setting[36]	dropout = 0.0
+MTD	software[1]-setting[37]	dim_intensity = None
+MTD	software[1]-setting[38]	warmup_iters = 100000
+MTD	software[1]-setting[39]	cosine_schedule_period_iters = 600000
+MTD	software[1]-setting[40]	learning_rate = 0.0005
+MTD	software[1]-setting[41]	weight_decay = 1e-05
+MTD	software[1]-setting[42]	train_label_smoothing = 0.01
+MTD	software[1]-setting[43]	train_batch_size = 32
+MTD	software[1]-setting[44]	max_epochs = 30
+MTD	software[1]-setting[45]	shuffle = True
+MTD	software[1]-setting[46]	shuffle_buffer_size = 10000
+MTD	software[1]-setting[47]	num_sanity_val_steps = 0
+MTD	software[1]-setting[48]	calculate_precision = False
+MTD	software[1]-setting[49]	accumulate_grad_batches = 1
+MTD	software[1]-setting[50]	gradient_clip_val = 1.0
+MTD	software[1]-setting[51]	gradient_clip_algorithm = norm
+MTD	software[1]-setting[52]	precision = 32-true
+MTD	software[1]-setting[53]	replace_isoleucine_with_leucine = True
+MTD	software[1]-setting[54]	massivekb_tokenizer = False
+MTD	software[1]-setting[56]	new_token_init = {}
+MTD	software[1]-setting[57]	n_workers = 0
+MTD	ms_run[1]-location	file:///E:/casanovo52/tester.mgf
+PSH	sequence	PSM_ID	accession	unique	database	database_version	search_engine	search_engine_score[1]	modifications	retention_time	charge	exp_mass_to_charge	calc_mass_to_charge	spectra_ref	pre	post	start	end	opt_global_aa_scores	opt_global_cv_MS:1003169_proforma_peptidoform_sequence	opt_global_cv_MS:1003057_scan_number
+PSM	LYGPGLSPHR	1	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	0.060689367	0-Carbamyl (N-term):UNIMOD:5	null	2	571.8069458007812	570.3014526367188	ms_run[1]:index=0	null	null	null	null	0.82101,0.98849,0.75137,0.44504,0.90287,0.44031,0.98808,0.98848,0.59330,0.97998	[Carbamyl]-LYGPGLSPHR	ms_run[1]:scan=14
+PSM	ALVGAPAPANALDNGETPLTADLDSR	2	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	0.0014039531	null	null	2	1274.1651611328125	1275.145751953125	ms_run[1]:index=1	null	null	null	null	0.99391,0.57070,0.70817,0.79818,0.36618,0.67798,0.55807,0.99159,0.99183,0.99027,0.99037,0.99083,0.99264,0.86738,0.78869,0.38856,0.66889,0.63592,0.98959,0.98405,0.77588,0.94758,0.98351,0.68202,0.63528,0.97562	ALVGAPAPANALDNGETPLTADLDSR	ms_run[1]:scan=19
+PSM	KLPLPEEASPYVVDYVTKTAR	3	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	0.0028227766	null	null	3	792.7777099609375	792.76513671875	ms_run[1]:index=2	null	null	null	null	0.42316,0.35530,0.98122,0.95684,0.99073,0.98737,0.83532,0.96086,0.98902,0.98995,0.97868,0.88218,0.91892,0.73616,0.44909,0.47461,0.84311,0.88865,0.95019,0.34175,0.86763	KLPLPEEASPYVVDYVTKTAR	null
+PSM	GASEDSWYRNPDCPQDYQYVELNK	4	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	1.8789397e-06	13-Carbamidomethyl (C):UNIMOD:4	null	3	975.7793579101562	978.75927734375	ms_run[1]:index=3	null	null	null	null	0.74225,0.50817,0.65696,0.82945,0.25655,0.84815,0.34531,0.20774,0.72924,0.36813,0.19200,0.38397,0.67469,0.98619,0.77216,0.89811,0.98173,0.24186,0.95629,0.32944,0.97756,0.98571,0.92595,0.96935	GASEDSWYRNPDC[Carbamidomethyl]PQDYQYVELNK	null
+PSM	EQENDVVEPGGLR	5	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	0.013457194	0-Acetyl (N-term):UNIMOD:1	null	2	742.3564453125	742.354736328125	ms_run[1]:index=4	null	null	null	null	0.19874,0.36775,0.68568,0.95837,0.97808,0.97910,0.96608,0.79430,0.98829,0.97270,0.49749,0.84338,0.95544	[Acetyl]-EQENDVVEPGGLR	ms_run[1]:scan=2

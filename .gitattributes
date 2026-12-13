@@ -109,3 +109,9 @@ mzLib/UsefulProteomicsDatabases/Resources/aspera_tokenauth_id_rsa -text
 # store LF.
 ###############################################################################
 mzLib/Test/Quantification/Differential/ReferenceData/PXD050610_cut_*.tsv -text
+
+###############################################################################
+# Casanovo 5.2.2 output, written on Windows (CRLF) from mzLib test spectra; see
+# CASANOVO_PROVENANCE.md beside them. Kept as Casanovo wrote it.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/Casanovo_5.2.2*.mztab -text
