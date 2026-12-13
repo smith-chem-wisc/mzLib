@@ -9,8 +9,22 @@ public class CasanovoMzTabRecord : ISpectralMatch
     [Name("PSM_ID")]
     public int Id { get; set; }
 
+    /// <summary>
+    /// The sequence column as Casanovo wrote it. Up to Casanovo 5.1 it carries the modifications
+    /// (<c>M[Oxidation]</c>); from 5.2 it is the bare sequence, and the peptidoform is in <see cref="ProFormaSequence"/>.
+    /// </summary>
     [Name("sequence")]
     public string ModifiedSequence { get; set; }
+
+    /// <summary>
+    /// The peptidoform in ProForma notation (<c>[Acetyl]-PEPTIDE</c>, <c>C[Carbamidomethyl]</c>), which Casanovo writes
+    /// from 5.2 on; null in older files. When present, the base sequence, full sequence and modifications are read
+    /// from it.
+    /// </summary>
+    [Name("opt_global_cv_MS:1003169_proforma_peptidoform_sequence")]
+    [Optional]
+    [NullValues("null")]
+    public string? ProFormaSequence { get; set; }
 
     [Name("accession")]
     [NullValues("null")]
@@ -70,7 +84,8 @@ public class CasanovoMzTabRecord : ISpectralMatch
     [NullValues("null")]
     public int? End { get; set; }
 
-    [Name("opt_ms_run[1]_aa_scores")]
+    // Casanovo 5.2 renamed opt_ms_run[1]_aa_scores to opt_global_aa_scores. Either is read; the first is written.
+    [Name("opt_ms_run[1]_aa_scores", "opt_global_aa_scores")]
     [TypeConverter(typeof(CommaDelimitedToDoubleArrayTypeConverter))]
     public required double[] AminoAcidScores { get; set; }
 
@@ -79,6 +94,7 @@ public class CasanovoMzTabRecord : ISpectralMatch
 
     /// <summary>
     /// One Based Scan Number. CAREFUL: With MGF files, casanovo uses the index of the spectrum in the file, not the actual scan number.
+    /// For an mzML, Casanovo 5.2 writes the spectrum's id, and a "scan=N" id gives N. An id with neither leaves 0.
     /// </summary>
     [Ignore] public int OneBasedScanNumber { get; set; }
     [Ignore] public bool IsDecoy { get; set; } = false;

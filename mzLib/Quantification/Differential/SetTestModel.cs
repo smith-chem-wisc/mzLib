@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using MathNet.Numerics.Distributions;
+using MathNet.Numerics.LinearAlgebra;
 using StatisticalModels;
 
 namespace Quantification.Differential;
@@ -12,10 +13,12 @@ public static class SetNotRunReason
 {
     /// <summary>The <c>contexts</c> select samples of more than one stratum; STAT1 never pools strata (GR-5).</summary>
     public const string SpansStrata = "spans_strata";
-    /// <summary>The stratum has more than one sample of one individual, which needs a third random level (not in v1).</summary>
+    /// <summary>The stratum has more than one sample of one individual, which the set model does not handle.</summary>
     public const string RepeatedIndividuals = "repeated_individuals";
-    /// <summary>The set model's fit failed.</summary>
-    public const string NotConverged = "not_converged";
+    /// <summary>No chain of shared members links all the samples, so their set values cannot be compared.</summary>
+    public const string NotLinked = "not_linked";
+    /// <summary>Nothing says how much samples vary: no more samples than design columns, or values that fit the design exactly.</summary>
+    public const string NoSpread = "no_spread";
     /// <summary>
     /// The freeze names a factor or level the dataset's design does not have, followed by what was missing.
     /// Ruled by the user 2026-10-26 (DATA-DEFINITIONS v3.18).
@@ -229,71 +232,54 @@ public static class SetMemberStateFromRow
 /// <summary>A set's or a single's estimate: β̄, its standard error and degrees of freedom (<c>DEF-DIFF-SET-MODEL</c>).</summary>
 public sealed record SetEstimate
 {
-    /// <summary>β̄: the equal-weight average of the members' log2 effects (a single: the member's).</summary>
+    /// <summary>β̄: the average of the members' log2 effects (a single: the member's).</summary>
     public required double Log2Effect { get; init; }
     /// <summary>Its standard error.</summary>
     public required double StandardError { get; init; }
     /// <summary>Its degrees of freedom.</summary>
     public required double Df { get; init; }
-    /// <summary><c>satterthwaite</c> (set model), or the single's STAT1 <c>df_method</c>.</summary>
+    /// <summary><c>residual</c> (set model), or the single's STAT1 <c>df_method</c>.</summary>
     public required string DfMethod { get; init; }
-    /// <summary><c>set_mixed_model</c> or <c>stat1_row</c>.</summary>
+    /// <summary><c>set_summary</c> or <c>stat1_row</c>.</summary>
     public required string ModelUsed { get; init; }
-    /// <summary>The random terms fitted, e.g. <c>sample;sample:member</c>; empty for a single.</summary>
-    public string RandomTerms { get; init; } = "";
     /// <summary>The protein groups that entered, each once.</summary>
     public int Terms { get; init; }
-    /// <summary>Distinct peptides that entered.</summary>
+    /// <summary>Distinct peptides behind them.</summary>
     public int Peptides { get; init; }
-    /// <summary>(peptide, sample) values that entered.</summary>
+    /// <summary>(protein group, sample) values that entered.</summary>
     public int Observations { get; init; }
-    /// <summary>Residual variance of the set model; NaN for a single.</summary>
+    /// <summary>Variance of the samples' set values about the design; NaN for a single.</summary>
     public double ResidualVariance { get; init; } = double.NaN;
-    /// <summary>Variance of the shared per-sample shift, <c>(1|sample)</c>; NaN for a single.</summary>
-    public double SampleVariance { get; init; } = double.NaN;
-    /// <summary>Variance of the per-protein sample term, <c>(1|sample:member)</c>; NaN for a single.</summary>
-    public double SampleMemberVariance { get; init; } = double.NaN;
-    /// <summary>
-    /// Whether outlying values were down-weighted (GR-8): the set model's robust setting, or a single's STAT1 row's
-    /// <see cref="DifferentialResult.Robust"/>.
-    /// </summary>
-    public bool? Robust { get; init; }
-    /// <summary>
-    /// Whether the set model's robust reweighting did not settle and fell back to msqrob2's default of one round (GR-22
-    /// amended 2026-11-03; <see cref="NestedMixedModelFit.RobustFellBack"/>). Such a set is fitted on the first round's
-    /// weights and tested like any other; this flag is how a report counts it. False when the reweighting settled; null
-    /// without robust weighting, and for a single, whose STAT1 row does not carry the flag yet (STAT1 M5b).
-    /// </summary>
-    public bool? RobustFellBack { get; init; }
-    /// <summary>
-    /// Each value that entered the set model, with the weight it carried in the final fit, in the model's order (groups as
-    /// given, then peptides and samples in ordinal order): 1 without robust weighting. Empty for a single.
-    /// </summary>
-    public IReadOnlyList<SetValueWeight> Weights { get; init; } = Array.Empty<SetValueWeight>();
+    /// <summary>Each sample's set value, log2; empty for a single.</summary>
+    public IReadOnlyDictionary<string, double> SampleValues { get; init; } = new Dictionary<string, double>();
 }
 
-/// <summary>One (peptide, sample) value of the set model and the weight it carried in the final fit (GR-8).</summary>
-/// <param name="ProteinGroup">The member term the value belongs to.</param>
-/// <param name="Peptide">The peptide's full sequence.</param>
-/// <param name="Sample">The sample.</param>
-/// <param name="Weight">
-/// 1 without robust weighting; with it, the final Huber weight, in (0, 1]: the converged one, or the first round's when the
-/// reweighting fell back (<see cref="SetEstimate.RobustFellBack"/>).
-/// </param>
-public sealed record SetValueWeight(string ProteinGroup, string Peptide, string Sample, double Weight);
-
 /// <summary>
-/// The set model (<c>DEF-DIFF-SET-MODEL</c>): one mixed model over the tested members' unique peptides,
-/// <c>log2 value ~ peptide + member:(the stratum's fixed design) + (1|sample) + (1|sample:member)</c>, REML with robust
-/// weighting as STAT1's setting for the stratum (GR-8), no moderation.
-/// It is <see cref="NestedMixedModel"/>'s <see cref="RandomStructure.IndividualAndSample"/> with each sample as the
-/// "individual" and each member as the "sample" within it. β̄ is the equal-weight contrast over the members' contrasts;
-/// its standard error is from the fit and its df Satterthwaite's.
+/// The set model (<c>DEF-DIFF-SET-MODEL</c> v2): one value per sample, the average of the members' log2 protein values
+/// (<see cref="ProteinSummary"/>, as STAT1's rows have them), tested by least squares on the contrast's design.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>The sample is the replicate.</b> Members that move together in one animal make one value, so they count once. A module's
+/// average per sample is Guo et al.'s (2005, BMC Bioinformatics 6, 58); testing such values between groups is Lee et al.'s
+/// (2008, PLoS Comput. Biol. 4, e1000217), who average z-scores of a chosen subset. Here the members stay on the log2 scale
+/// and all count, so β̄ is the average of their changes.
+/// </para>
+/// <para>
+/// <b>Missing values.</b> The average is the sample's term of <c>value ~ member + sample</c>, by least squares, so a sample
+/// is not high because a low member was not seen in it. With every value present it is the plain average.
+/// </para>
+/// <para>
+/// <b>Ruled by the user 2026-12-08,</b> replacing a mixed model of the members' peptides with outliers down-weighted, whose
+/// p-values were too small (QuantProject <c>results/setnull</c>).
+/// </para>
+/// </remarks>
 public static class SetModel
 {
     /// <summary>The set model's name in <c>model_used</c>.</summary>
-    public const string SetMixedModel = "set_mixed_model";
+    public const string SetSummary = "set_summary";
+    /// <summary>The set model's <c>df_method</c>: the samples less the design's columns.</summary>
+    public const string DfResidual = "residual";
     /// <summary>A single's estimate, taken from its STAT1 row.</summary>
     public const string Stat1Row = "stat1_row";
 
@@ -301,24 +287,13 @@ public static class SetModel
     /// Fits the set model. Each protein group in <paramref name="groups"/> is one member term, so a group several members
     /// share through the all-members exception enters once.
     /// </summary>
-    /// <remarks>
-    /// A fit that fails gives no estimate and <paramref name="notRun"/> <c>not_converged</c>. Under robust weighting,
-    /// reweighting that does not settle (its round limit, or a later round that cannot be formed) is not a failure: it falls
-    /// back to msqrob2's default of one round (GR-22 amended 2026-11-03), and the set is fitted and tested on the first
-    /// round's weights, flagged by <see cref="SetEstimate.RobustFellBack"/>. A first round that cannot be formed fails the
-    /// fit. A set is never refitted without weights, so every set of a family is weighted.
-    /// </remarks>
     /// <param name="setup">The contrast's setup; must be run.</param>
-    /// <param name="groups">The protein groups in the estimate, each once, in order.</param>
+    /// <param name="groups">The protein groups in the estimate, each once.</param>
     /// <param name="normalized">The stratum's normalized observation table; only <paramref name="setup"/>'s samples are read.</param>
-    /// <param name="notRun">Why no estimate came out, when it is null.</param>
-    /// <param name="robust">
-    /// STAT1's robust setting for the stratum (<see cref="DifferentialSettings.Robust"/>, GR-8), on by default as STAT1's:
-    /// down-weight outlying values with <see cref="NestedMixedModel"/>'s robust option (msqrob2's Huber weights, iterated
-    /// to convergence, or one round when they never settle, GR-22), then REML and Satterthwaite on the weighted fit.
-    /// </param>
-    public static SetEstimate? FitSet(SetContrastSetup setup, IReadOnlyList<string> groups, ObservationTable normalized,
-        out string? notRun, bool robust = true)
+    /// <param name="notRun">Why no estimate came out, when it is null: a <see cref="SetNotRunReason"/>, or <c>not_estimable:*</c>.</param>
+    /// <exception cref="ArgumentException">The setup is not run; a group is listed twice, or has no protein value; or the table
+    /// lacks one of the setup's samples.</exception>
+    public static SetEstimate? FitSet(SetContrastSetup setup, IReadOnlyList<string> groups, ObservationTable normalized, out string? notRun)
     {
         ArgumentNullException.ThrowIfNull(setup);
         ArgumentNullException.ThrowIfNull(groups);
@@ -327,103 +302,91 @@ public static class SetModel
             throw new ArgumentException("The setup is not run, so there is no model to fit.", nameof(setup));
         if (groups.Distinct(StringComparer.Ordinal).Count() != groups.Count)
             throw new ArgumentException("A group enters a set at most once.", nameof(groups));
-
         var design = setup.Design;
-        double[,] x = design.FittedMatrix;
-        double[] w = design.FittedWeights(setup.Contrast);
-        int p = design.FittedColumns.Count, m = groups.Count;
-        var sampleRow = design.Samples.Select((s, i) => (s.SampleId, i)).ToDictionary(t => t.SampleId, t => t.i, StringComparer.Ordinal);
-        var tableColumn = normalized.Samples.Select((s, i) => (s, i)).ToDictionary(t => t.s, t => t.i, StringComparer.Ordinal);
+        var samples = design.Samples.ToDictionary(s => s.SampleId, StringComparer.Ordinal);
+        if (samples.Keys.Except(normalized.Samples, StringComparer.Ordinal).FirstOrDefault() is { } absent)
+            throw new ArgumentException($"The table has no sample '{absent}'.", nameof(normalized));
 
-        var response = new List<double>();
-        var commonRows = new List<double[]>();
-        var nuisanceIndex = new List<int>(); // -1: the member's first peptide (no column)
-        var sampleOf = new List<string>();
-        var memberOf = new List<string>();
-        var peptideOf = new List<string>();
-        int nuisanceColumns = 0;
-        int peptides = 0;
-        for (int g = 0; g < m; g++)
-        {
-            var unique = Enumerable.Range(0, normalized.Peptides.Count)
-                .Where(k => string.Equals(normalized.Peptides[k].UniqueProteinGroup, groups[g], StringComparison.Ordinal))
-                .Where(k => design.Samples.Any(s => tableColumn.TryGetValue(s.SampleId, out int c) && double.IsFinite(normalized.Log2Intensity(k, c))))
-                .OrderBy(k => normalized.Peptides[k].FullSequence, StringComparer.Ordinal)
-                .ToList();
-            for (int u = 0; u < unique.Count; u++)
-            {
-                int column = u == 0 ? -1 : nuisanceColumns++;
-                peptides++;
-                foreach (var sample in design.Samples)
-                {
-                    if (!tableColumn.TryGetValue(sample.SampleId, out int c))
-                        throw new ArgumentException($"The table has no sample '{sample.SampleId}'.", nameof(normalized));
-                    double value = normalized.Log2Intensity(unique[u], c);
-                    if (!double.IsFinite(value)) continue;
-                    var row = new double[m * p];
-                    int r = sampleRow[sample.SampleId];
-                    for (int j = 0; j < p; j++) row[g * p + j] = x[r, j];
-                    response.Add(value);
-                    commonRows.Add(row);
-                    nuisanceIndex.Add(column);
-                    sampleOf.Add(sample.SampleId);
-                    memberOf.Add(groups[g]);
-                    peptideOf.Add(normalized.Peptides[unique[u]].FullSequence);
-                }
-            }
-        }
+        var peptides = FeatureObservationBuilder.FromTable(normalized, samples, DifferentialAnalysis.UsableMinimumSamples);
+        var proteins = ProteinSummary.Summarize(peptides, groups, samples.Keys.ToDictionary(s => s, StringComparer.Ordinal), floor: 1, even: false).Features;
+        if (groups.FirstOrDefault(g => !proteins.TryGetValue(g, out var f) || f.Values.Count == 0) is { } empty)
+            throw new ArgumentException($"Protein group '{empty}' has no peptide with a value in {DifferentialAnalysis.UsableMinimumSamples} " +
+                "of the contrast's samples, so it has no protein value to average.", nameof(groups));
 
-        int n = response.Count;
-        var common = new double[n, m * p];
-        var nuisance = nuisanceColumns > 0 ? new double[n, nuisanceColumns] : null;
-        for (int i = 0; i < n; i++)
+        // A member summarized in parts (samples no chain of its peptides links) is a level per part.
+        var values = groups.SelectMany(g => proteins[g].Values.Select(v => (Level: g + '\t' + v.Nuisance, Sample: v.SampleId, v.Log2))).ToList();
+        var averages = SampleAverages(values);
+        if (averages is null)
         {
-            for (int j = 0; j < m * p; j++) common[i, j] = commonRows[i][j];
-            if (nuisanceIndex[i] >= 0) nuisance![i, nuisanceIndex[i]] = 1;
-        }
-        var names = groups.SelectMany(g => design.FittedColumns.Select(j => $"member={g}:{design.ColumnNames[j]}")).ToList();
-        var problem = new NestedMixedModelProblem(response, common, nuisance, memberOf, sampleOf);
-        var fit = NestedMixedModel.Fit(new[] { problem }, names, maxThreads: 1, robust: robust);
-        if (fit.Status[0] != FeatureFitStatus.Fitted)
-        {
-            notRun = fit.Status[0] == FeatureFitStatus.NotConverged
-                ? SetNotRunReason.NotConverged
-                : SetNotRunReason.NotConverged + ":" + SnakeCase(fit.Status[0].ToString());
+            notRun = SetNotRunReason.NotLinked;
             return null;
         }
 
-        // β̄: each member's contrast, weighted 1/m.
-        var weights = new double[m * p];
-        for (int g = 0; g < m; g++)
-            for (int j = 0; j < p; j++)
-                weights[g * p + j] = w[j] / m;
-        double estimate = 0, quad = 0;
-        for (int i = 0; i < m * p; i++)
+        // The design on the samples that have a value, as a protein's row is fitted.
+        var rows = Enumerable.Range(0, design.Samples.Count).Where(i => averages.ContainsKey(design.Samples[i].SampleId)).ToArray();
+        double[,] matrix = design.Matrix;
+        var own = FeatureDesign.Build(Take(matrix, rows, Enumerable.Range(0, matrix.GetLength(1)).ToArray()), null, design.ColumnTerms);
+        string estimability = own.Estimability(setup.Contrast.Weights);
+        if (estimability != AnalysisDesign.Estimable)
         {
-            estimate += weights[i] * fit.Coefficient(0, i);
-            for (int j = 0; j < m * p; j++) quad += weights[i] * fit.UnscaledCovariance(0, i, j) * weights[j];
+            notRun = estimability;
+            return null;
+        }
+        var response = new double[1, rows.Length];
+        for (int i = 0; i < rows.Length; i++) response[0, i] = averages[design.Samples[rows[i]].SampleId];
+        var fit = LinearModel.Fit(response, Take(matrix, rows, own.KeptCommon), maxThreads: 1);
+        double[] weights = own.KeptWeights(setup.Contrast.Weights);
+        double se = fit.Sigma[0] * fit.ContrastStdevUnscaled(0, weights);
+        if (!(se > 0))
+        {
+            notRun = SetNotRunReason.NoSpread;
+            return null;
         }
         notRun = null;
-        var structure = fit.Structure[0];
-        var fitted = fit.Weights(0)!;
         return new SetEstimate
         {
-            Log2Effect = estimate,
-            StandardError = Math.Sqrt(quad * fit.ResidualVariance[0]),
-            Df = fit.SatterthwaiteDf(0, weights),
-            DfMethod = "satterthwaite",
-            ModelUsed = SetMixedModel,
-            RandomTerms = structure == RandomStructure.IndividualAndSample ? "sample;sample:member" : "sample",
-            Terms = m,
-            Peptides = peptides,
-            Observations = n,
-            ResidualVariance = fit.ResidualVariance[0],
-            SampleVariance = fit.IndividualVariance[0],
-            SampleMemberVariance = structure == RandomStructure.IndividualAndSample ? fit.SampleVariance[0] : double.NaN,
-            Robust = robust,
-            RobustFellBack = fit.RobustFellBack[0],
-            Weights = Enumerable.Range(0, n).Select(i => new SetValueWeight(memberOf[i], peptideOf[i], sampleOf[i], fitted[i])).ToList(),
+            Log2Effect = fit.ContrastEstimate(0, weights),
+            StandardError = se,
+            Df = fit.DfResidual[0],
+            DfMethod = DfResidual,
+            ModelUsed = SetSummary,
+            Terms = groups.Count,
+            Peptides = groups.Sum(g => proteins[g].PeptideCount),
+            Observations = values.Count,
+            ResidualVariance = fit.Sigma[0] * fit.Sigma[0],
+            SampleValues = averages,
         };
+    }
+
+    /// <summary>
+    /// Each sample's average of the members' values: the mean of the members' levels plus the sample's term, from the least
+    /// squares fit of <c>value ~ member + sample</c>. Null when no chain of shared members links all the samples.
+    /// </summary>
+    private static SortedDictionary<string, double>? SampleAverages(IReadOnlyList<(string Level, string Sample, double Log2)> values)
+    {
+        var levels = values.Select(v => v.Level).Distinct(StringComparer.Ordinal).ToList();
+        var samples = values.Select(v => v.Sample).Distinct(StringComparer.Ordinal).ToList();
+        var x = new double[values.Count, levels.Count + samples.Count - 1]; // the first sample's term is 0
+        for (int i = 0; i < values.Count; i++)
+        {
+            x[i, levels.IndexOf(values[i].Level)] = 1;
+            int s = samples.IndexOf(values[i].Sample);
+            if (s > 0) x[i, levels.Count + s - 1] = 1;
+        }
+        if (!LinearModel.HasFullColumnRank(x)) return null;
+        var fitted = Matrix<double>.Build.DenseOfArray(x).QR().Solve(Vector<double>.Build.DenseOfEnumerable(values.Select(v => v.Log2)));
+        double mean = fitted.Take(levels.Count).Average();
+        return new SortedDictionary<string, double>(samples.Select((s, i) => (s, i))
+            .ToDictionary(t => t.s, t => mean + (t.i == 0 ? 0 : fitted[levels.Count + t.i - 1])), StringComparer.Ordinal);
+    }
+
+    private static double[,] Take(double[,] matrix, IReadOnlyList<int> rows, IReadOnlyList<int> columns)
+    {
+        var taken = new double[rows.Count, columns.Count];
+        for (int i = 0; i < rows.Count; i++)
+            for (int j = 0; j < columns.Count; j++)
+                taken[i, j] = matrix[rows[i], columns[j]];
+        return taken;
     }
 
     /// <summary>A single's estimate: its member's STAT1 row, not refitted (<c>DEF-DIFF-SET-MODEL</c>).</summary>
@@ -443,12 +406,8 @@ public static class SetModel
             Terms = 1,
             Peptides = row.NPeptides ?? 0,
             Observations = row.NObservations ?? 0,
-            Robust = row.Robust,
         };
     }
-
-    private static string SnakeCase(string name) =>
-        string.Concat(name.Select((ch, i) => char.IsUpper(ch) && i > 0 ? "_" + char.ToLowerInvariant(ch) : char.ToLowerInvariant(ch).ToString()));
 }
 
 /// <summary>
@@ -621,13 +580,8 @@ public static class SetTest
     /// <param name="resolved">Its members, resolved (<see cref="SetMemberResolver.Resolve"/>) on the same samples.</param>
     /// <param name="normalized">The stratum's normalized observation table.</param>
     /// <param name="stat1Rows">STAT1's rows for this setup and contrast, by protein group.</param>
-    /// <param name="robust">
-    /// STAT1's robust setting for the stratum (<see cref="DifferentialSettings.Robust"/>, GR-8), on by default as STAT1's;
-    /// the set model is fitted with it (<see cref="SetModel.FitSet"/>). A single takes its STAT1 row as it is.
-    /// </param>
     public static SetContrastOutcome Run(SetHypothesisPart part, SetDatasetContrast contrast, SetContrastSetup setup,
-        IReadOnlyList<SetMemberAssignment> resolved, ObservationTable normalized, IReadOnlyDictionary<string, DifferentialResult> stat1Rows,
-        bool robust = true)
+        IReadOnlyList<SetMemberAssignment> resolved, ObservationTable normalized, IReadOnlyDictionary<string, DifferentialResult> stat1Rows)
     {
         ArgumentNullException.ThrowIfNull(part);
         ArgumentNullException.ThrowIfNull(contrast);
@@ -685,7 +639,7 @@ public static class SetTest
             var groups = inEstimate.Select(x => x.Assignment.ProteinGroup!).Distinct(StringComparer.Ordinal).ToList();
             if (groups.Count < MinimumTestedMembers)
                 return outcome with { Untested = SetVerdictName.NotTestable, UntestedReason = "fewer_than_3_tested" };
-            estimate = SetModel.FitSet(setup, groups, normalized, out string? notRun, robust);
+            estimate = SetModel.FitSet(setup, groups, normalized, out string? notRun);
             if (estimate is null)
                 return outcome with { Untested = SetVerdictName.NotRun, UntestedReason = notRun };
         }

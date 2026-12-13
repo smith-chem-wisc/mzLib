@@ -318,19 +318,19 @@ public static class StatisticalReportWriter
         md.Append('\n');
     }
 
-    private const string MSstats = "Choi, M.; Chang, C.-Y.; Clough, T.; Broudy, D.; Killeen, T.; MacLean, B.; Vitek, O. MSstats: an R package for statistical analysis of " +
+    internal const string MSstats = "Choi, M.; Chang, C.-Y.; Clough, T.; Broudy, D.; Killeen, T.; MacLean, B.; Vitek, O. MSstats: an R package for statistical analysis of " +
         "quantitative mass spectrometry-based proteomic experiments. *Bioinformatics* **2014**, 30 (17), 2524-2526. https://doi.org/10.1093/bioinformatics/btu305";
     private const string MSstatsTmt = "Huang, T.; Choi, M.; Tzouros, M.; Golling, S.; Pandya, N. J.; Banfai, B.; Dunkley, T.; Vitek, O. MSstatsTMT: Statistical Detection of " +
         "Differentially Abundant Proteins in Experiments with Isobaric Labeling and Multiple Mixtures. *Mol. Cell. Proteomics* **2020**, 19 (10), 1706-1723. " +
         "https://doi.org/10.1074/mcp.RA120.002105";
-    private const string Tukey = "Tukey, J. W. *Exploratory Data Analysis*; Addison-Wesley: Reading, MA, **1977**.";
+    internal const string Tukey = "Tukey, J. W. *Exploratory Data Analysis*; Addison-Wesley: Reading, MA, **1977**.";
     private const string Smyth = "Smyth, G. K. Linear Models and Empirical Bayes Methods for Assessing Differential Expression in Microarray Experiments. *Stat. Appl. Genet. " +
         "Mol. Biol.* **2004**, 3 (1), 1-25. https://doi.org/10.2202/1544-6115.1027";
     private const string DEqMS = "Zhu, Y.; Orre, L. M.; Zhou Tran, Y.; Mermelekas, G.; Johansson, H. J.; Malyutina, A.; Anders, S.; Lehti\u00f6, J. DEqMS: A Method for Accurate " +
         "Variance Estimation in Differential Protein Expression Analysis. *Mol. Cell. Proteomics* **2020**, 19 (6), 1047-1057. https://doi.org/10.1074/mcp.TIR119.001646";
     private const string LmerTest = "Kuznetsova, A.; Brockhoff, P. B.; Christensen, R. H. B. lmerTest Package: Tests in Linear Mixed Effects Models. *J. Stat. Softw.* **2017**, " +
         "82 (13), 1-26. https://doi.org/10.18637/jss.v082.i13";
-    private const string BenjaminiHochberg = "Benjamini, Y.; Hochberg, Y. Controlling the False Discovery Rate: A Practical and Powerful Approach to Multiple Testing. " +
+    internal const string BenjaminiHochberg = "Benjamini, Y.; Hochberg, Y. Controlling the False Discovery Rate: A Practical and Powerful Approach to Multiple Testing. " +
         "*J. R. Stat. Soc. B* **1995**, 57 (1), 289-300. https://doi.org/10.1111/j.2517-6161.1995.tb02031.x";
 
     private static string NormalizationSentence(DifferentialNormalizationInfo n) => n.Setting switch
