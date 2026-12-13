@@ -42,7 +42,6 @@ ID   Acetylation
 TG   K
 PP   Anywhere.
 MT   Common Biological
-NL   ETD:45.0204
 DI   HCD:C7 H11 N1 O1
 CF   H2 C2 O1
 DR   Unimod; 1.
@@ -90,7 +89,6 @@ TG   K
 PP   Anywhere.
 MT   Common Biological
 CF   H6 C3
-NL   ETD:45.0204
 DR   Unimod; 37.
 //
 ID   Sulfonation
