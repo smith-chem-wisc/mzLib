@@ -34,6 +34,20 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
     {
     }
 
+    /// <summary>
+    /// A serializer that also encodes the modifications in <paramref name="userSlots"/> as their user-defined tokens, for
+    /// weights fine-tuned with that slot map. Built-in tokens are always preferred.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="userSlots"/> is null.</exception>
+    public ChronologerSequenceSerializer(IModificationLookup? lookup, ChronologerUserSlots userSlots)
+        : this(lookup)
+    {
+        _userSlots = userSlots ?? throw new ArgumentNullException(nameof(userSlots));
+    }
+
+    /// <summary>Extra tokens for a fine-tuned model; null for the published alphabet.</summary>
+    private readonly ChronologerUserSlots? _userSlots;
+
     #region Modification Mappings
 
     /// <summary>
@@ -339,6 +353,13 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
                 return cyclizedToken;
             }
 
+            // A fine-tuned model's own N-terminal token, when no built-in one fits
+            if (mod.EffectiveMass.HasValue && _userSlots is not null
+                && _userSlots.TryGetSlot(mod.EffectiveMass.Value, ChronologerUserSlots.NTerminus, out char slot))
+            {
+                return slot;
+            }
+
             // N-terminal modification not recognized (or a cyclization's mass on a residue that cannot cyclize so)
             handled = false;
             warnings.AddIncompatibleItem($"N-terminal: {mod.OriginalRepresentation}");
@@ -418,6 +439,12 @@ public class ChronologerSequenceSerializer : SequenceSerializerBase
             if (MassToChronologer.TryGetValue((massRounded, targetResidue), out char massCode))
             {
                 return massCode;
+            }
+
+            // A fine-tuned model's own token, before the negative-mass shortcut below drops the modification
+            if (_userSlots is not null && _userSlots.TryGetSlot(mod.EffectiveMass.Value, targetResidue, out char slot))
+            {
+                return slot;
             }
         }
 
