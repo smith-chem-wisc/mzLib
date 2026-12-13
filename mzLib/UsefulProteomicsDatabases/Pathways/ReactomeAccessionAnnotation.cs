@@ -179,6 +179,12 @@ namespace UsefulProteomicsDatabases.Pathways
         /// <summary>The references dropped because their prefix is not their organism's code.</summary>
         public int DroppedForeignReferences { get; }
 
+        /// <summary>Not yet implemented (red).</summary>
+        public IReadOnlyDictionary<string, int> DroppedForeignReferencesByOrganism => throw new NotImplementedException();
+
+        /// <summary>Not yet implemented (red).</summary>
+        public IReadOnlyList<string> AccessionsWithAllReferencesDropped => throw new NotImplementedException();
+
         /// <summary>Every row: entries in ordinal order, then pathway id, then molecule (whole-entry first).</summary>
         public IReadOnlyList<ReactomeMembershipRow> Rows() => _rows;
 
