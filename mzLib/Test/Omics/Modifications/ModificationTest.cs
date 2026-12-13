@@ -104,6 +104,21 @@ public static class ModificationTest
         Assert.That(lactylation.DatabaseReference["Unimod"], Does.Contain("2114"));
     }
 
+    /// <summary>
+    /// TMT or TMTpro added after digestion also labels the ubiquitin remnant's free amine, so the lysine carries the label and GG
+    /// at once. mzLib holds one modification per residue, so each pair is one entry, by formula: the label's mass plus GG's
+    /// (TMTpro 304.207146 or TMT 229.162932, plus 114.042927). Like GG, it blocks trypsin.
+    /// </summary>
+    [TestCase("TMT18-GG (Ubiquitination Site) on K", 418.250073)]
+    [TestCase("TMT10-GG (Ubiquitination Site) on K", 343.205859)]
+    public static void LabelledUbiquitinRemnantIsTheLabelPlusGG(string idWithMotif, double mass)
+    {
+        var remnant = Mods.MetaMorpheusProteinModifications.Single(m => m.IdWithMotif == idWithMotif);
+
+        Assert.That(remnant.MonoisotopicMass, Is.EqualTo(mass).Within(1e-5));
+        Assert.That(remnant.BlocksCleavage, Is.True);
+    }
+
     [Test]
     public static void GetModification_Nonsense()
     {

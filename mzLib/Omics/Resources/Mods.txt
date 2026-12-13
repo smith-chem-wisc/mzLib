@@ -612,6 +612,18 @@ DI   HCD:114.042923533
 CF   H6 C4 N2 O2
 DR   Unimod; 121.
 //
+ID   TMT18-GG (Ubiquitination Site)
+TG   K
+PP   Anywhere.
+MT   Trypsin Digested
+CF   H31 C12 C{13}7 N3 N{15}2 O5
+//
+ID   TMT10-GG (Ubiquitination Site)
+TG   K
+PP   Anywhere.
+MT   Trypsin Digested
+CF   H26 C12 C{13}4 N3 N{15}1 O4
+//
 ID   DVIEVYQEQTGG (SUMO-1 Site human)
 TG   K
 PP   Anywhere.
