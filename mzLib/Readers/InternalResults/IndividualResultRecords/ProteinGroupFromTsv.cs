@@ -151,8 +151,9 @@ public sealed class SampleGroupMeasurement
     public ModificationOccupancyCell CountOccupancy =>
         _countOccupancy ??= ModificationOccupancyCell.Parse(CountOccupancyText);
 
-    /// <summary>The intensity cell, parsed on first read and kept. Trust its fraction; the pair is rounded
-    /// to four significant digits. Throws <see cref="FormatException"/>, on every read, if the cell is malformed.</summary>
+    /// <summary>The intensity cell, parsed on first read and kept. Its pair is exact, except in a file written by
+    /// an older mzLib, which rounded it to four significant digits: there, trust its fraction. Throws
+    /// <see cref="FormatException"/>, on every read, if the cell is malformed.</summary>
     public ModificationOccupancyCell IntensityOccupancy =>
         _intensityOccupancy ??= ModificationOccupancyCell.Parse(IntensityOccupancyText);
 }

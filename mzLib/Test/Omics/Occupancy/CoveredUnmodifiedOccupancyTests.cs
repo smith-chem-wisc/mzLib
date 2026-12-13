@@ -323,7 +323,7 @@ public class CoveredUnmodifiedOccupancyTests
         group.PopulateSampleGroupResults();
 
         Assert.That(ResultFor(group, "b.raw").FormatOccupancy(["P00001"], intensityBased: true),
-            Is.EqualTo("pos3[Phosphorylation on D,info:fraction=0.0000(0/2E+06)]"));
+            Is.EqualTo("pos3[Phosphorylation on D,info:fraction=0.0000(0/2000000)]"));
     }
 
     [Test]
