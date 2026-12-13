@@ -55,7 +55,9 @@ public sealed record SiteTraitEffect(ModificationSite Site, string Status, doubl
     /// Whether the fit had the per-replicate random intercept (default). False when no replicate held two of the site's
     /// runs, so the two variances could not be told apart: the replicate term was dropped, each run counts as its own
     /// replicate, <see cref="ReplicateVariance"/> is NaN, and <see cref="ResidualVariance"/> is the runs' one variance
-    /// (least squares when nothing was counted, else moderated). ptmQtl D88, D94.
+    /// (least squares when nothing was counted, else moderated). ptmQtl D88, D94. On a site that was not fitted
+    /// (<c>BelowSupport</c>, <c>MostlyOneBound</c>, <c>NoDetectionLink</c>, <c>NoScatterToBorrow</c>), whether its fit would
+    /// have had the term: false when no replicate held two of its runs.
     /// </summary>
     public bool ReplicateTerm { get; init; } = true;
 
@@ -281,6 +283,11 @@ public static class SiteTraitEffects
             .Where(s => s.cells.Count > 0)
             .ToList();
 
+        // A site with no replicate in two of its runs is fitted without the replicate term (ptmQtl D88): its runs' spread
+        // is one variance, so it shares it only with sites fitted the same way. A site that is not fitted carries the flag
+        // a fit would have had.
+        bool Replicated(int s) => sites[s].cells.GroupBy(t => replicate[t.cell.Run], StringComparer.Ordinal).Any(g => g.Count() >= 2);
+
         var results = new SiteTraitEffect[sites.Count];
         var none = Enumerable.Repeat(double.NaN, k).ToArray();
         var measuredOnly = new List<int>();
@@ -293,7 +300,8 @@ public static class SiteTraitEffects
             int offExtremes = cells.Count(t => t.count is not BinomialCount c || (c.Successes > 0 && c.Successes < c.Trials));
             double median = Median(cells.Where(t => double.IsFinite(t.measured)).Select(t => t.cell.Fraction).ToArray());
             results[s] = new SiteTraitEffect(sites[s].site, "BelowSupport", double.NaN, double.NaN, double.NaN, double.NaN,
-                double.NaN, cells.Count, reps, median, none, double.NaN, double.NaN) { Scale = options.Scale, CountedRuns = counted };
+                double.NaN, cells.Count, reps, median, none, double.NaN, double.NaN)
+                { Scale = options.Scale, CountedRuns = counted, ReplicateTerm = Replicated(s) };
             if (cells.Count < options.MinRuns || reps < options.MinReplicates) continue;
             if (counted == 0) { measuredOnly.Add(s); continue; }
             if (offExtremes < MinRunsOffExtremes) { results[s] = results[s] with { Status = "MostlyOneBound" }; continue; }
@@ -301,9 +309,6 @@ public static class SiteTraitEffects
         }
 
         var names = new[] { "intercept", "trait" }.Concat(covariateNames).ToList();
-        // A site with no replicate in two of its runs is fitted without the replicate term (ptmQtl D88): its runs' spread
-        // is one variance, so it shares it only with sites fitted the same way.
-        bool Replicated(int s) => sites[s].cells.GroupBy(t => replicate[t.cell.Run], StringComparer.Ordinal).Any(g => g.Count() >= 2);
         double[,] Responses(IReadOnlyList<int> batch)
         {
             var y = new double[batch.Count, runs.Count];
