@@ -9,7 +9,7 @@ using UsefulProteomicsDatabases.Pathways;
 namespace Test.FileReadingTests
 {
     /// <summary>
-    /// Reactome membership per annotation database (kegg:DEF-REACTOME-MEMBERSHIP v1): the rows
+    /// Reactome membership per annotation database (kegg:DEF-REACTOME-MEMBERSHIP v2): the rows
     /// <see cref="ReactomeAccessionAnnotation"/> builds from a target set's proteins, rule by rule, over
     /// <see cref="Fixture"/>.
     /// </summary>
@@ -59,6 +59,8 @@ namespace Test.FileReadingTests
         /// <item>Q33331-Q33333: rat, 3 references (one R-HSA): below the minimum, kept unfiltered, unvalidated.</item>
         /// <item>Q44441-Q44444: chicken, 12 references split 6 GGA / 6 HSA: a tie, kept unfiltered, unvalidated.</item>
         /// <item>Random_foreign_Q99999: a foreign-proteome entrapment entry (yeast), annotated by its own reference.</item>
+        /// <item>Random_P11111_f0: P11111's shuffled entrapment partner, whose generator copied P11111's references. It
+        /// carries none of them (go's D39): shuffled_entrapment.</item>
         /// <item>A decoy with references, which is skipped.</item>
         /// </list>
         /// </summary>
@@ -88,6 +90,7 @@ namespace Test.FileReadingTests
                 P("Q44443", Chicken, Reactome("R-HSA-5007"), Reactome("R-HSA-5008"), Reactome("R-HSA-5009")),
                 P("Q44444", Chicken, Reactome("R-HSA-5010"), Reactome("R-HSA-5011"), Reactome("R-HSA-5012")),
                 P("Random_foreign_Q99999", Yeast, Reactome("R-SCE-7001")),
+                P("Random_P11111_f0", Human, Reactome("R-HSA-1001"), Reactome("R-HSA-1002"), Kegg("hsa:1111")),
                 new Protein("PEPTIDEK", "DECOY_P11111", isDecoy: true,
                     databaseReferences: new List<DatabaseReference> { Taxon(Human), Reactome("R-HSA-1001"), Kegg("hsa:1111") }),
             };
@@ -413,6 +416,79 @@ namespace Test.FileReadingTests
 
             Assert.That(annotation.Accessions, Does.Not.Contain("DECOY_P11111"));
             Assert.That(new ReactomeAccessionAnnotation(new Protein[] { null, Fixture().Last() }, DbSha).Accessions, Is.Empty);
+        }
+
+        [Test]
+        public void ShuffledEntrapment_CarriesNoPathway_EvenWithCopiedReferences()
+        {
+            // go's D39: a shuffled partner's references were copied from its target, so none of them is its own.
+            Assert.That(RowsOf("Random_P11111_f0"), Is.EqualTo(new[]
+            {
+                new ReactomeMembershipRow("Random_P11111_f0", "NCBITaxon:9606", null, null, null, null, ReactomeMembershipStatus.ShuffledEntrapment)
+            }));
+            Assert.That(PathwaysOf("P11111"), Is.EqualTo(new[] { "R-HSA-1001", "R-HSA-1002" }), "its target keeps its own");
+        }
+
+        [Test]
+        public void ShuffledEntrapment_StatusIsShuffledEntrapment_ForEveryEntrapmentEntryButAForeignOne()
+        {
+            // An entry only the database marks entrapment cannot be shown to own its references either (fail-safe, as GO).
+            var proteins = new[]
+            {
+                new Protein("PEPTIDEK", "X1", isEntrapment: true,
+                    databaseReferences: new List<DatabaseReference> { Taxon(Human), Reactome("R-HSA-1") }),
+                P("Random_P1_f3", Human, Reactome("R-HSA-2")),
+                P("Random_foreign_Q99999", Yeast, Reactome("R-SCE-7001")),
+            };
+            var rows = new ReactomeAccessionAnnotation(proteins, DbSha).Rows();
+
+            Assert.That(rows.Select(r => (r.Accession, r.PathwayId, r.Status)), Is.EqualTo(new[]
+            {
+                ("Random_P1_f3", (string)null, ReactomeMembershipStatus.ShuffledEntrapment),
+                ("Random_foreign_Q99999", "R-SCE-7001", ReactomeMembershipStatus.Annotated),
+                ("X1", (string)null, ReactomeMembershipStatus.ShuffledEntrapment),
+            }));
+        }
+
+        [Test]
+        public void ForeignEntrapment_KeepsItsOwnReferences()
+        {
+            Assert.That(RowsOf("Random_foreign_Q99999"), Is.EqualTo(new[]
+            {
+                new ReactomeMembershipRow("Random_foreign_Q99999", "NCBITaxon:559292", "R-SCE-7001", null, null, false, ReactomeMembershipStatus.Annotated)
+            }));
+        }
+
+        [Test]
+        public void ShuffledEntrapment_ReferencesNeitherCountTowardTheCodeNorDrop()
+        {
+            // 9 human R-HSA references: below the minimum. The shuffled copy's R-HSA and R-MMU would make 11 if they counted,
+            // a code, and one dropped.
+            var proteins = Enumerable.Range(1, 9).Select(i => P($"Q{90000 + i}", Human, Reactome($"R-HSA-{i}"))).ToList();
+            proteins.Add(P("Random_Q90001_f0", Human, Reactome("R-HSA-1"), Reactome("R-MMU-1")));
+            var annotation = new ReactomeAccessionAnnotation(proteins, DbSha);
+
+            Assert.That(annotation.SpeciesCodes, Is.Empty);
+            Assert.That(annotation.UnvalidatedOrganisms, Is.EqualTo(new Dictionary<string, int> { ["NCBITaxon:9606"] = 9 }));
+            Assert.That(annotation.DroppedForeignReferences, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ShuffledEntrapment_NeverInherits()
+        {
+            // An isoform accession the database marks entrapment does not take its entry's rows: it owns no references,
+            // which is not the same as having none.
+            var proteins = new[]
+            {
+                P("P70000", Human, Reactome("R-HSA-100")),
+                new Protein("PEPTIDEK", "P70000-2", isEntrapment: true, databaseReferences: new List<DatabaseReference> { Taxon(Human) }),
+            };
+            var rows = new ReactomeAccessionAnnotation(proteins, DbSha).Rows();
+
+            Assert.That(rows.Where(r => r.Accession == "P70000-2"), Is.EqualTo(new[]
+            {
+                new ReactomeMembershipRow("P70000-2", "NCBITaxon:9606", null, null, null, null, ReactomeMembershipStatus.ShuffledEntrapment)
+            }));
         }
 
         [Test]

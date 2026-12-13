@@ -21,7 +21,13 @@ namespace UsefulProteomicsDatabases.Pathways
         NoReference = 1,
 
         /// <summary>No entry of the entry's organism in the loaded list carries any Reactome reference.</summary>
-        SpeciesNotCovered = 2
+        SpeciesNotCovered = 2,
+
+        /// <summary>
+        /// An entrapment entry other than a foreign-proteome one: a shuffled partner, or an entry only the database marks
+        /// entrapment. It carries no pathway, whatever references it holds, because none can be shown to be its own.
+        /// </summary>
+        ShuffledEntrapment = 3
     }
 
     /// <summary>
