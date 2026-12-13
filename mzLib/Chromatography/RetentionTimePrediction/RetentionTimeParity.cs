@@ -137,7 +137,8 @@ public sealed record RetentionTimeParityReport(
 /// scored cross-fitted, by a calibration that never saw them, so the reference is not flattered by its own fit.</item>
 /// <item>A class's bias is its median residual. Its spread is 1.4826 × the median absolute deviation, and its P90 is the
 /// 90th percentile of absolute deviation. Both are compared with the reference, weighted run by run as the class is.</item>
-/// <item>Intervals come from a seeded bootstrap of peptidoforms within each deposit.</item>
+/// <item>Intervals come from a seeded bootstrap of peptidoforms within each deposit. The deposits themselves are held
+/// fixed, so a verdict is about the deposits judged (see <see cref="Judge"/>).</item>
 /// </list>
 /// </summary>
 public static class RetentionTimeParity
@@ -171,6 +172,13 @@ public static class RetentionTimeParity
     }
 
     /// <summary>Judges every modification class of every label class from scored residuals.</summary>
+    /// <remarks>
+    /// Each interval resamples peptidoforms within each deposit and holds the deposits fixed. A pass therefore means parity
+    /// on the deposits judged, not on a lab that is not among them: when a class's bias differs from lab to lab, that
+    /// spread is not in the interval. Resampling the deposits too would put it there, but with as few as
+    /// <see cref="RetentionTimeParityOptions.MinimumDeposits"/> deposits (3 by default) such an interval would rest on a
+    /// handful of distinct resamples.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="residuals"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
     public static RetentionTimeParityReport Judge(IReadOnlyList<RetentionTimeResidual> residuals,
