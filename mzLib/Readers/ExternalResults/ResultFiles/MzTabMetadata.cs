@@ -82,6 +82,15 @@ public sealed class MzTabMetadata
     internal bool OmitsFixedModificationsFromPsms =>
         Software.Any(s => s.Accession == "MS:1001583" || s.Name.Contains("MaxQuant", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// True when the producer writes N-terminal modifications at location 1, the first residue, instead of 0, against
+    /// the spec. Proteome Discoverer 2.5 does: all 3,944 rows of MSV000096151 have "1-UNIMOD:737" for the N-terminal
+    /// TMT, so a peptide starting with K carries two entries at 1. For any other producer two entries at 1 are two
+    /// modifications of the first residue.
+    /// </summary>
+    internal bool WritesNTerminalModificationsAtFirstResidue =>
+        Software.Any(s => s.Accession == "MS:1000650" || s.Name.Contains("Proteome Discoverer", StringComparison.OrdinalIgnoreCase));
+
     internal MzTabMetadata(IEnumerable<(string Key, string Value)> entries)
     {
         foreach (var (key, value) in entries)

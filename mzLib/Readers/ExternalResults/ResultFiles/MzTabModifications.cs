@@ -28,6 +28,7 @@ namespace Readers.ExternalResults.ResultFiles;
 internal static class MzTabModifications
 {
     private const string NeutralLossAccession = "MS:1001524";
+    private const string NoFixedModificationsAccession = "MS:1002453";
     private static readonly string[] IdentifierPrefixes = ["UNIMOD:", "MOD:", "CHEMMOD:", "SUBST:", "["];
 
     /// <summary>The placed modifications and the unresolved entries. Shared by every PSM with the same sequence and
@@ -37,12 +38,13 @@ internal static class MzTabModifications
     /// <summary>
     /// The modifications of <paramref name="cell"/> placed on <paramref name="baseSequence"/>, and the entries that
     /// could not be. When <paramref name="metadata"/> says the producer leaves fixed modifications out of its rows, the
-    /// declared fixed modifications are added at every site the row leaves unmodified.
+    /// declared fixed modifications are added at every site the row leaves unmodified, or reported where they cannot be.
     /// </summary>
     internal static Placed Place(string? cell, string baseSequence, MzTabMetadata metadata, UnimodModificationLookup lookup)
     {
         var mods = new Dictionary<int, Modification>();
         var unresolved = new List<MzTabUnresolvedModification>();
+        bool nTerminusAtFirstResidue = metadata.WritesNTerminalModificationsAtFirstResidue;
 
         if (!IsNone(cell))
         {
@@ -54,7 +56,7 @@ internal static class MzTabModifications
                     continue;
                 }
 
-                if (PlaceEntry(entry, baseSequence, mods, lookup) is { } reason)
+                if (PlaceEntry(entry, baseSequence, nTerminusAtFirstResidue, mods, lookup) is { } reason)
                 {
                     unresolved.Add(new MzTabUnresolvedModification(entry, reason));
                 }
@@ -63,7 +65,7 @@ internal static class MzTabModifications
 
         if (metadata.OmitsFixedModificationsFromPsms)
         {
-            AddFixedModifications(metadata, baseSequence, mods, unresolved, lookup);
+            AddFixedModifications(metadata, baseSequence, nTerminusAtFirstResidue, mods, unresolved, lookup);
         }
 
         return new Placed(mods, unresolved.ToArray());
@@ -76,8 +78,10 @@ internal static class MzTabModifications
     }
 
     /// <summary>Null when the entry was placed, or ignored as a neutral loss; otherwise why it was not placed.</summary>
-    private static string? PlaceEntry(string entry, string baseSequence, Dictionary<int, Modification> mods,
-        UnimodModificationLookup lookup)
+    /// <param name="nTerminusAtFirstResidue">The producer writes N-terminal modifications at location 1
+    /// (<see cref="MzTabMetadata.WritesNTerminalModificationsAtFirstResidue"/>).</param>
+    private static string? PlaceEntry(string entry, string baseSequence, bool nTerminusAtFirstResidue,
+        Dictionary<int, Modification> mods, UnimodModificationLookup lookup)
     {
         int split = IdentifierStart(entry);
         string positionText = split < 0 ? "" : entry[..split];
@@ -112,8 +116,9 @@ internal static class MzTabModifications
 
         // Proteome Discoverer 2.5 writes N-terminal modifications at location 1, the first residue, never at 0: all
         // 3,944 rows of MSV000096151 have "1-UNIMOD:737" for the N-terminal TMT. A peptide starting with K then carries
-        // two entries at 1, its side-chain label and its N-terminal one. The second is the N-terminus.
-        bool firstResidueTaken = location == 1 && mods.ContainsKey(2);
+        // two entries at 1, its side-chain label and its N-terminal one. The second is the N-terminus. Only for that
+        // producer: from any other, two entries at 1 are two modifications of one residue, which mzLib cannot hold.
+        bool firstResidueTaken = nTerminusAtFirstResidue && location == 1 && mods.ContainsKey(2);
         string? reason = Resolve(identifier, baseSequence, location, mods, lookup);
         if (reason != null && firstResidueTaken && Resolve(identifier, baseSequence, 0, mods, lookup) == null)
         {
@@ -202,45 +207,137 @@ internal static class MzTabModifications
             : formulaReason;
     }
 
-    private static void AddFixedModifications(MzTabMetadata metadata, string baseSequence,
+    /// <summary>
+    /// Adds each declared fixed modification at every location of <paramref name="baseSequence"/> it applies to that
+    /// the row leaves unmodified. A declaration that cannot be applied is reported, so the PSM is not taken for
+    /// fully resolved without it.
+    /// </summary>
+    private static void AddFixedModifications(MzTabMetadata metadata, string baseSequence, bool nTerminusAtFirstResidue,
         Dictionary<int, Modification> mods, List<MzTabUnresolvedModification> unresolved, UnimodModificationLookup lookup)
     {
         foreach (var declaration in metadata.FixedModifications)
         {
-            // Only residue sites. No MaxQuant file seen declares a terminal fixed modification.
-            if (declaration.Param == null || declaration.Site is not { Length: 1 } site || !char.IsLetter(site[0]))
+            if (declaration.Param?.Accession == NoFixedModificationsAccession)
             {
                 continue;
             }
 
-            if (declaration.Position != null && !declaration.Position.Equals("Anywhere", StringComparison.OrdinalIgnoreCase))
+            string name = $"fixed_mod[{declaration.Index}]";
+            var locations = new List<int>();
+            if (FixedModificationLocations(declaration, baseSequence, locations) is { } siteReason)
+            {
+                unresolved.Add(new MzTabUnresolvedModification(name, siteReason));
+                continue;
+            }
+
+            locations.RemoveAll(location => mods.ContainsKey(location + 1));
+            if (locations.Count == 0)
             {
                 continue;
             }
 
             // MaxQuant writes its CHEMMOD in the param's name: "[, , CHEMMOD:57.0214637236,]"
-            string identifier = new[] { declaration.Param.Accession, declaration.Param.Name }
-                .FirstOrDefault(s => s.StartsWith("UNIMOD:", StringComparison.OrdinalIgnoreCase)
-                                     || s.StartsWith("CHEMMOD:", StringComparison.OrdinalIgnoreCase)) ?? "";
+            string identifier = new[] { declaration.Param?.Accession, declaration.Param?.Name }
+                .FirstOrDefault(s => s != null && (s.StartsWith("UNIMOD:", StringComparison.OrdinalIgnoreCase)
+                                                   || s.StartsWith("CHEMMOD:", StringComparison.OrdinalIgnoreCase))) ?? "";
             if (identifier.Length == 0)
             {
+                string declared = declaration.Param is { } param
+                    ? (param.Accession.Length > 0 ? param.Accession : param.Name)
+                    : "";
+                unresolved.Add(new MzTabUnresolvedModification(name, declared.Length == 0
+                    ? "the declaration names no modification"
+                    : $"{declared} is not a UNIMOD or CHEMMOD modification"));
                 continue;
             }
 
-            for (int i = 0; i < baseSequence.Length; i++)
+            foreach (int location in locations)
             {
-                int location = i + 1;
-                if (char.ToUpperInvariant(baseSequence[i]) != char.ToUpperInvariant(site[0]) || mods.ContainsKey(location + 1))
+                if (PlaceEntry($"{location}-{identifier}", baseSequence, nTerminusAtFirstResidue, mods, lookup) is { } reason)
                 {
-                    continue;
-                }
-
-                if (PlaceEntry($"{location}-{identifier}", baseSequence, mods, lookup) is { } reason)
-                {
-                    unresolved.Add(new MzTabUnresolvedModification($"fixed_mod[{declaration.Index}] at location {location}", reason));
+                    unresolved.Add(new MzTabUnresolvedModification($"{name} at location {location}", reason));
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Null when <paramref name="declaration"/>'s site and position are understood, with the PSI locations on
+    /// <paramref name="baseSequence"/> it applies to added to <paramref name="locations"/>; otherwise why they are not.
+    /// </summary>
+    /// <remarks>
+    /// mzTab names a terminus in the site ("N-term", "C-term") or a residue, and qualifies it in the position:
+    /// "Anywhere", "Any N-term", "Any C-term", "Protein N-term" or "Protein C-term". A residue at "Any N-term" applies
+    /// only when the peptide starts with it, and is placed at the N-terminus. A protein terminus is reported: whether a
+    /// peptide starts or ends its protein is not in the modifications, and a PSM can lie in several proteins.
+    /// </remarks>
+    private static string? FixedModificationLocations(MzTabModificationDeclaration declaration, string baseSequence,
+        List<int> locations)
+    {
+        string site = declaration.Site?.Trim() ?? "";
+        string position = declaration.Position?.Trim() ?? "";
+
+        char terminus;
+        if (position.Length == 0 || position.Equals("Anywhere", StringComparison.OrdinalIgnoreCase))
+        {
+            terminus = ' ';
+        }
+        else if (position.Equals("Any N-term", StringComparison.OrdinalIgnoreCase))
+        {
+            terminus = 'N';
+        }
+        else if (position.Equals("Any C-term", StringComparison.OrdinalIgnoreCase))
+        {
+            terminus = 'C';
+        }
+        else if (position.StartsWith("Protein ", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"the position {position} depends on where the peptide lies in its protein, which this reader does not check";
+        }
+        else
+        {
+            return $"the position {position} is not one mzTab defines";
+        }
+
+        if (site.Equals("N-term", StringComparison.OrdinalIgnoreCase) || site.Equals("C-term", StringComparison.OrdinalIgnoreCase))
+        {
+            char siteTerminus = char.ToUpperInvariant(site[0]);
+            if (terminus != ' ' && terminus != siteTerminus)
+            {
+                return $"the site {site} does not lie at the position {position}";
+            }
+
+            locations.Add(siteTerminus == 'N' ? 0 : baseSequence.Length + 1);
+            return null;
+        }
+
+        if (site.Length != 1 || !char.IsLetter(site[0]))
+        {
+            return site.Length == 0 ? "the declaration has no site" : $"the site {site} is not a residue, N-term or C-term";
+        }
+
+        char residue = char.ToUpperInvariant(site[0]);
+        switch (terminus)
+        {
+            case 'N' when char.ToUpperInvariant(baseSequence[0]) == residue:
+                locations.Add(0);
+                break;
+            case 'C' when char.ToUpperInvariant(baseSequence[^1]) == residue:
+                locations.Add(baseSequence.Length + 1);
+                break;
+            case ' ':
+                for (int i = 0; i < baseSequence.Length; i++)
+                {
+                    if (char.ToUpperInvariant(baseSequence[i]) == residue)
+                    {
+                        locations.Add(i + 1);
+                    }
+                }
+
+                break;
+        }
+
+        return null;
     }
 
     /// <summary>

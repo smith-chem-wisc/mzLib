@@ -117,23 +117,52 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             Assert.That(placed.Unresolved.Single().Reason, Is.EqualTo("more than one modification at location 4"));
         }
 
+        private static readonly MzTabMetadata ProteomeDiscoverer = Metadata(("software[1]", "[PSI-MS, MS:1000650, Proteome Discoverer, 2.5.0.400]"));
+        private static readonly MzTabMetadata OpenMs = Metadata(("software[1]", "[MS, MS:1000752, TOPP software, 3.7.0]"));
+
         /// <summary>
-        /// Proteome Discoverer 2.5 writes the N-terminal TMT at location 1, and twice at 1 on a K-start peptide.
+        /// An entry at location 1 that resolves only to an N-terminal modification is the N-terminus, from any producer:
+        /// mzLib keys such a modification there.
         /// </summary>
         [Test]
-        public void AnNTerminalModificationWrittenAtTheFirstResidueGoesToTheNTerminus()
+        public void AnNTerminalOnlyModificationWrittenAtTheFirstResidueGoesToTheNTerminus()
         {
-            var aStart = Place("9-UNIMOD:737,1-UNIMOD:737", "AEPTIDEPK");
+            var aStart = Place("9-UNIMOD:737,1-UNIMOD:737", "AEPTIDEPK", OpenMs);
+            Assert.That(aStart.Unresolved, Is.Empty);
             Assert.That(aStart.Mods.Keys, Is.EquivalentTo(new[] { 1, 10 }));
             Assert.That(aStart.Mods[1].LocationRestriction, Is.EqualTo("Peptide N-terminal."));
 
-            var kStart = Place("1-UNIMOD:737,1-UNIMOD:737", "KPEPTIDE");
+            // a modification allowed anywhere stays on the first residue
+            Assert.That(Place("1-UNIMOD:35", "MPEPTIDE", ProteomeDiscoverer).Mods.Keys, Is.EqualTo(new[] { 2 }));
+        }
+
+        /// <summary>
+        /// Proteome Discoverer 2.5 writes the N-terminal TMT at location 1, so a K-start peptide has two entries at 1:
+        /// the second is the N-terminus.
+        /// </summary>
+        [Test]
+        public void ProteomeDiscoverersSecondEntryAtTheFirstResidueIsTheNTerminus()
+        {
+            var kStart = Place("1-UNIMOD:737,1-UNIMOD:737", "KPEPTIDE", ProteomeDiscoverer);
             Assert.That(kStart.Unresolved, Is.Empty);
             Assert.That(kStart.Mods.Keys, Is.EquivalentTo(new[] { 1, 2 }));
             Assert.That(kStart.Mods[2].IdWithMotif, Is.EqualTo("TMT11 on K"));
+            Assert.That(kStart.Mods[1].LocationRestriction, Is.EqualTo("Peptide N-terminal."));
+        }
 
-            // a modification allowed anywhere stays on the first residue
-            Assert.That(Place("1-UNIMOD:35", "MPEPTIDE").Mods.Keys, Is.EqualTo(new[] { 2 }));
+        /// <summary>
+        /// From a producer that numbers the N-terminus 0, two entries at 1 are two modifications of the first residue.
+        /// mzLib cannot hold both, so the second is reported rather than moved to the N-terminus.
+        /// </summary>
+        [Test]
+        public void AnotherProducersSecondEntryAtTheFirstResidueIsReported()
+        {
+            var placed = Place("1-UNIMOD:121,1-UNIMOD:737", "KPEPTIDE", OpenMs);
+
+            Assert.That(placed.Mods.Keys, Is.EqualTo(new[] { 2 }));
+            Assert.That(placed.Mods[2].IdWithMotif, Is.EqualTo("GG on K"));
+            Assert.That(placed.Unresolved.Single(),
+                Is.EqualTo(new MzTabUnresolvedModification("1-UNIMOD:737", "more than one modification at location 1")));
         }
 
         private static readonly (string, string)[] MaxQuantFixedCarbamidomethyl =
@@ -176,6 +205,100 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             var placed = Place("null", "PEPCTIDE", metadata);
 
             Assert.That(placed.Unresolved.Single().Entry, Is.EqualTo("fixed_mod[1] at location 4"));
+        }
+
+        private static MzTabMetadata MaxQuantFixed(string param, string site, string position)
+        {
+            var entries = new List<(string, string)> { ("software[1]", "[MS, MS:1001583, MaxQuant,1.6.3.1]") };
+            if (param != null)
+            {
+                entries.Add(("fixed_mod[1]", param));
+            }
+
+            if (site != null)
+            {
+                entries.Add(("fixed_mod[1]-site", site));
+            }
+
+            if (position != null)
+            {
+                entries.Add(("fixed_mod[1]-position", position));
+            }
+
+            return Metadata(entries.ToArray());
+        }
+
+        /// <summary>
+        /// A terminal fixed modification is placed at its terminus. SYNTHETIC declarations: no MaxQuant file seen
+        /// declares one.
+        /// </summary>
+        [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Any N-term", "PEPCTIDEK", 1, "Acetyl on X")]
+        [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", null, "PEPCTIDEK", 1, "Acetyl on X")]
+        [TestCase("[UNIMOD, UNIMOD:2, Amidated, ]", "C-term", "Any C-term", "PEPCTIDEK", 11, "Amidated on X")]
+        [TestCase("[UNIMOD, UNIMOD:28, Gln->pyro-Glu, ]", "Q", "Any N-term", "QEPCTIDEK", 1, "Gln->pyro-Glu on Q")]
+        [TestCase("[UNIMOD, UNIMOD:2, Amidated, ]", "K", "Any C-term", "PEPCTIDEK", 11, "Amidated on X")]
+        public void ATerminalFixedModificationIsPlacedAtItsTerminus(string param, string site, string position,
+            string sequence, int key, string idWithMotif)
+        {
+            var placed = Place("null", sequence, MaxQuantFixed(param, site, position));
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, Is.EqualTo(new[] { key }));
+            Assert.That(placed.Mods[key].IdWithMotif, Is.EqualTo(idWithMotif));
+        }
+
+        [Test]
+        public void ATerminalFixedModificationLeavesARowsOwnTerminalModificationAndOtherPeptides()
+        {
+            var acetyl = MaxQuantFixed("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Any N-term");
+            var carried = Place("0-UNIMOD:737", "PEPCTIDEK", acetyl);
+            Assert.That(carried.Unresolved, Is.Empty);
+            Assert.That(carried.Mods.Keys, Is.EqualTo(new[] { 1 }));
+            Assert.That(carried.Mods[1].IdWithMotif, Does.StartWith("TMT"));
+
+            // a residue at a terminus applies only where the peptide starts or ends with it
+            Assert.That(Place("null", "PEPCTIDEQ", MaxQuantFixed("[UNIMOD, UNIMOD:28, Gln->pyro-Glu, ]", "Q", "Any N-term")).Mods, Is.Empty);
+            Assert.That(Place("null", "PEPCTIDER", MaxQuantFixed("[UNIMOD, UNIMOD:2, Amidated, ]", "K", "Any C-term")).Mods, Is.Empty);
+        }
+
+        /// <summary>
+        /// A fixed modification declared where the reader cannot place it is reported, so the PSM is not taken for fully
+        /// resolved without it.
+        /// </summary>
+        [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Protein N-term",
+            "the position Protein N-term depends on where the peptide lies in its protein, which this reader does not check")]
+        [TestCase("[UNIMOD, UNIMOD:4, Carbamidomethyl, ]", "C", "Somewhere", "the position Somewhere is not one mzTab defines")]
+        [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Any C-term", "the site N-term does not lie at the position Any C-term")]
+        [TestCase("[UNIMOD, UNIMOD:4, Carbamidomethyl, ]", "CK", "Anywhere", "the site CK is not a residue, N-term or C-term")]
+        [TestCase("[UNIMOD, UNIMOD:4, Carbamidomethyl, ]", null, "Anywhere", "the declaration has no site")]
+        [TestCase("[MOD, MOD:01060, S-carboxamidomethyl-L-cysteine, ]", "C", "Anywhere", "MOD:01060 is not a UNIMOD or CHEMMOD modification")]
+        [TestCase("[, , Carbamidomethyl, ]", "C", "Anywhere", "Carbamidomethyl is not a UNIMOD or CHEMMOD modification")]
+        [TestCase(null, "C", "Anywhere", "the declaration names no modification")]
+        public void AFixedModificationThatCannotBePlacedIsReported(string param, string site, string position, string reason)
+        {
+            var placed = Place("null", "PEPCTIDEK", MaxQuantFixed(param, site, position));
+
+            Assert.That(placed.Mods, Is.Empty);
+            Assert.That(placed.Unresolved.Single(), Is.EqualTo(new MzTabUnresolvedModification("fixed_mod[1]", reason)));
+        }
+
+        [Test]
+        public void AFixedModificationNamedWithoutAnAccessionIsReportedOnlyWhereItsSiteOccurs()
+        {
+            var metadata = MaxQuantFixed("[MOD, MOD:01060, S-carboxamidomethyl-L-cysteine, ]", "C", "Anywhere");
+
+            Assert.That(Place("null", "PEPTIDEK", metadata).Unresolved, Is.Empty);
+            // the row's own modification of the only C leaves nothing for the declaration to do
+            Assert.That(Place("4-UNIMOD:39", "PEPCTIDEK", metadata).Unresolved, Is.Empty);
+        }
+
+        [Test]
+        public void NoFixedModificationsSearchedDeclaresNone()
+        {
+            var placed = Place("null", "PEPCTIDEK", MaxQuantFixed("[MS, MS:1002453, No fixed modifications searched, ]", null, null));
+
+            Assert.That(placed.Mods, Is.Empty);
+            Assert.That(placed.Unresolved, Is.Empty);
         }
     }
 
@@ -267,6 +390,15 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         public void MaxQuantIsTheProducerThatLeavesFixedModificationsOut(string software, bool omits)
         {
             Assert.That(new MzTabMetadata([("software[1]", software)]).OmitsFixedModificationsFromPsms, Is.EqualTo(omits));
+        }
+
+        [TestCase("[PSI-MS, MS:1000650, Proteome Discoverer, 2.5.0.400]", true)]
+        [TestCase("[, , Proteome Discoverer, 3.1]", true)]
+        [TestCase("[MS, MS:1000752, TOPP software, 3.7.0]", false)]
+        [TestCase("[MS, MS:1001583, MaxQuant, 2.0.3.0]", false)]
+        public void ProteomeDiscovererIsTheProducerThatWritesTheNTerminusAtTheFirstResidue(string software, bool atFirstResidue)
+        {
+            Assert.That(new MzTabMetadata([("software[1]", software)]).WritesNTerminalModificationsAtFirstResidue, Is.EqualTo(atFirstResidue));
         }
     }
 }
