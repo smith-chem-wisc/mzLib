@@ -59,14 +59,16 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         [Test]
-        public void AnXlsThatIsNotSpectronautIsRefused()
+        [TestCase(".xls", "Xls file type not supported")]
+        [TestCase(".csv", "Csv file type not supported")]
+        public void AnXlsOrCsvThatIsNotSpectronautIsRefused(string extension, string expected)
         {
-            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"not_spectronaut_{Guid.NewGuid():N}.xls");
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"not_spectronaut_{Guid.NewGuid():N}{extension}");
             File.WriteAllText(path, "Name\tValue\r\nA\t1\r\n");
             try
             {
                 var e = Assert.Throws<MzLibException>(() => path.ParseFileType());
-                Assert.That(e!.Message, Is.EqualTo("Xls file type not supported"));
+                Assert.That(e!.Message, Is.EqualTo(expected));
             }
             finally
             {
@@ -90,12 +92,15 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         [Test]
-        public void AReaderRefusesAReportOfAnotherGrain()
+        [TestCase("SpectronautPrecursor_pep_Report.tsv", "precursor report")]
+        [TestCase("Spectronaut_PG_Pivot_Report.tsv", "Run Pivot report")]
+        [TestCase("DiaNn_LongFormat_report.tsv", "file no Spectronaut reader recognizes")]
+        public void AReaderRefusesAReportOfAnotherGrain(string fixture, string grain)
         {
-            var file = new SpectronautProteinGroupReportFile(Fixture("SpectronautPrecursor_pep_Report.tsv"));
+            var file = new SpectronautProteinGroupReportFile(Fixture(fixture));
             var e = Assert.Throws<MzLibException>(() => file.LoadResults());
             Assert.That(e!.Message, Does.Contain("is not a Spectronaut protein-group report"));
-            Assert.That(e.Message, Does.Contain("precursor report"));
+            Assert.That(e.Message, Does.Contain($"its header is that of a {grain}"));
         }
 
         [Test]
@@ -115,6 +120,9 @@ namespace Test.FileReadingTests.ExternalFileReading
 
             Assert.That(SpectronautReports.ParsePercent("22.8%"), Is.EqualTo(0.228).Within(1e-12));
             Assert.That(SpectronautReports.ParsePercent("0%"), Is.EqualTo(0));
+            Assert.That(SpectronautReports.ParsePercent("NaN"), Is.Null);
+            Assert.Throws<FormatException>(() => SpectronautReports.ParsePercent("most"));
+            Assert.That(SpectronautReports.StateOf(null), Is.EqualTo(SpectronautValueState.NotMeasured));
             Assert.That(SpectronautReports.Stated("Not Defined"), Is.Null);
             Assert.That(SpectronautReports.Stated(" Old "), Is.EqualTo("Old"));
         }
@@ -142,6 +150,7 @@ namespace Test.FileReadingTests.ExternalFileReading
         {
             Assert.That(SpectronautReports.PerMember(";Krt31;", 3), Is.EqualTo(new string?[] { null, "Krt31", null }));
             Assert.That(SpectronautReports.PerMember("Akap7", 2), Is.EqualTo(new string?[] { "Akap7", "Akap7" }));
+            Assert.That(SpectronautReports.PerMember(" ", 2), Is.EqualTo(new string?[] { null, null }));
             Assert.That(SpectronautReports.PerMember("a;b", 3), Is.Null);
             Assert.That(SpectronautReports.PerMember("", 3), Is.Null);
         }

@@ -104,6 +104,53 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         [Test]
+        public void AnExportWithoutAFilenameColumnIsRefused()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"nofilename_{Guid.NewGuid():N}_TRICReport.tsv");
+            File.WriteAllText(path,
+                "transition_group_id\tPrecursorID\tm/z\tCharge\trun_id\tdecoy\trank\tRT\tm_score\r\n" +
+                "1_0\t_PEPTIDE_.2\t400.2\t2\t0\t0\t1\t10.5\t0.001\r\n");
+            try
+            {
+                var e = Assert.Throws<MzLibException>(() => new SpectronautTricReportFile(path).LoadResults());
+                Assert.That(e!.Message, Does.Contain(path).And.Contain("has no filename column"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        /// <summary>
+        /// An export with only the required columns: sequences come from PrecursorID, a record with no m/z, no charge or
+        /// charge 0 has no mass, and a record with no ProteinName has one empty protein group.
+        /// </summary>
+        [Test]
+        public void AMinimalExportFallsBackToThePrecursorId()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"minimal_{Guid.NewGuid():N}_TRICReport.tsv");
+            File.WriteAllText(path,
+                "transition_group_id\tPrecursorID\tm/z\tCharge\trun_id\tfilename\tdecoy\trank\tRT\tm_score\r\n" +
+                "1_0\t_PEPT[Phospho (STY)]IDE_.2\tNaN\t2\t0\trun1.wiff\t0\t1\t10.5\t0.001\r\n" +
+                "2_0\t_ELVISK_.2\t400.2\tNaN\t0\trun1.wiff\t0\t1\t11.5\t0.001\r\n" +
+                "3_0\t_LIVESK_.2\t400.2\t0\t0\trun1.wiff\t0\t1\t12.5\t0.001\r\n");
+            try
+            {
+                var file = new SpectronautTricReportFile(path);
+                Assert.That(file.Count(), Is.EqualTo(3));
+                SpectronautTricPrecursor phospho = file.Single(p => p.PrecursorId == "_PEPT[Phospho (STY)]IDE_.2");
+                Assert.That(phospho.FullSequence, Is.EqualTo("_PEPT[Phospho (STY)]IDE_"));
+                Assert.That(phospho.BaseSequence, Is.EqualTo("PEPTIDE"));
+                Assert.That(phospho.ProteinGroupInfos.Single(), Is.EqualTo(("", "", "")));
+                Assert.That(file.All(p => double.IsNaN(p.MonoisotopicMass)));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
         public void MakeIdentificationsCarriesEveryRankOneRecordToFlashLfq()
         {
             var file = new SpectronautTricReportFile(FixturePath);

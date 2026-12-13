@@ -56,6 +56,7 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(cells.Count(c => c.State == SpectronautValueState.Filtered), Is.EqualTo(12));
             Assert.That(cells.Count(c => c.State == SpectronautValueState.NotMeasured), Is.EqualTo(7));
             Assert.That(cells.Where(c => c.State != SpectronautValueState.Value).All(c => c.Value is null));
+            Assert.That(cells[0].Text, Is.EqualTo("6.992893218994141"));
 
             var filtered = file.First(r => r.Label("PG.ProteinGroups") == "A0A075B5N7");
             Assert.That(filtered.State(3, "PG.Quantity"), Is.EqualTo(SpectronautValueState.Filtered));
@@ -105,6 +106,41 @@ namespace Test.FileReadingTests.ExternalFileReading
             {
                 Assert.That(Assert.Throws<MzLibException>(() => new SpectronautPivotReportFile(path).LoadResults())!.Message,
                     Does.Contain("names run [1]"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void AnEmptyFileOrAnotherGrainIsRefused()
+        {
+            string empty = Path.Combine(TestContext.CurrentContext.TestDirectory, $"empty_{Guid.NewGuid():N}_Report.tsv");
+            File.WriteAllText(empty, "");
+            try
+            {
+                Assert.That(Assert.Throws<MzLibException>(() => new SpectronautPivotReportFile(empty).LoadResults())!.Message,
+                    Does.Contain("is empty"));
+            }
+            finally
+            {
+                File.Delete(empty);
+            }
+
+            var e = Assert.Throws<MzLibException>(() => new SpectronautPivotReportFile(Fixture("Spectronaut19_PG_Report.tsv")).LoadResults());
+            Assert.That(e!.Message, Does.Contain("is not a Spectronaut Run Pivot report: its header is that of a protein-group report"));
+        }
+
+        [Test]
+        public void AWhitespaceOnlyLineIsSkipped()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"blankline_{Guid.NewGuid():N}_Report.tsv");
+            File.WriteAllText(path, "PG.ProteinGroups\t[1] a.raw.PG.Quantity\r\nP1\t1\r\n   \r\nP2\t2\r\n");
+            try
+            {
+                var file = new SpectronautPivotReportFile(path);
+                Assert.That(file.Select(row => row.Label("PG.ProteinGroups")), Is.EqualTo(new[] { "P1", "P2" }));
             }
             finally
             {

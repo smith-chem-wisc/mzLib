@@ -37,6 +37,7 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(first.SiteProbability, Is.EqualTo(1));
             Assert.That(first.Multiplicity, Is.EqualTo(1));
             Assert.That(first.Quantity, Is.EqualTo(2.9687089920043945));
+            Assert.That(first.QuantityState, Is.EqualTo(SpectronautValueState.Value));
 
             var oxidation = file.Single(site => site.ModificationTitle == "Oxidation (M)");
             Assert.That(oxidation.ProteinId, Is.EqualTo("A0A087WSN6"));

@@ -94,6 +94,73 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         [Test]
+        [TestCase("", "is empty")]
+        [TestCase("Run Label\tReplicate\r\nrun1.raw\t1\r\n", "has no Condition column")]
+        [TestCase("Run Label\tCondition\tReplicate\r\nrun1.raw\tOld\tfirst\r\n", "Could not read")]
+        public void AnUnreadableSetupIsRefusedNamingTheFile(string content, string expected)
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"unreadable_{Guid.NewGuid():N}_ConditionSetup.tsv");
+            File.WriteAllText(path, content);
+            try
+            {
+                var e = Assert.Throws<MzLibException>(() => new SpectronautConditionSetupFile(path).LoadResults());
+                Assert.That(e!.Message, Does.Contain(expected).And.Contain(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        [TestCase("NA")]
+        [TestCase("0")]
+        public void ARunWithNoReplicateIsRefused(string replicate)
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"noreplicate_{Guid.NewGuid():N}_ConditionSetup.tsv");
+            File.WriteAllText(path, $"Run Label\tCondition\tReplicate\r\nrun1.raw\tOld\t{replicate}\r\n");
+            try
+            {
+                var e = Assert.Throws<MzLibException>(() => new SpectronautConditionSetupFile(path).ToExperimentalDesign());
+                Assert.That(e!.Message, Does.Contain("run1.raw").And.Contain("replicate"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        /// <summary>
+        /// Fractions are 1-based in the setup and 0-based in the design. With no File Name column a run is matched on its
+        /// Run Label alone, and a label matching two spectra files, or none, is refused.
+        /// </summary>
+        [Test]
+        public void FractionsAreZeroBasedAndARunMustMatchOneFile()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"fractions_{Guid.NewGuid():N}_ConditionSetup.tsv");
+            File.WriteAllText(path, "Run Label\tCondition\tReplicate\tFraction\r\nrunA_F1.raw\tOld\t1\t1\r\nrunA_F2.raw\tOld\t1\t2\r\n");
+            try
+            {
+                var file = new SpectronautConditionSetupFile(path);
+                var design = file.ToExperimentalDesign(new List<string> { @"D:\Data\runA_F1.raw", @"D:\Data\runA_F2.raw" });
+                var files = design.FileNameSampleInfoDictionary.Values.SelectMany(s => s).Cast<SpectraFileInfo>().ToList();
+                Assert.That(files.Single(f => f.FilenameWithoutExtension == "runA_F1").Fraction, Is.EqualTo(0));
+                Assert.That(files.Single(f => f.FilenameWithoutExtension == "runA_F2").Fraction, Is.EqualTo(1));
+
+                var twice = Assert.Throws<MzLibException>(() => file.ToExperimentalDesign(
+                    new List<string> { @"D:\Data\runA_F1.raw", @"E:\Copy\runA_F1.mzML", @"D:\Data\runA_F2.raw" }));
+                Assert.That(twice!.Message, Does.Contain("runA_F1.raw").And.Contain("matches 2 spectra files"));
+
+                var none = Assert.Throws<MzLibException>(() => file.ToExperimentalDesign(new List<string> { @"D:\Data\other.raw" }));
+                Assert.That(none!.Message, Does.Contain("runA_F1.raw").And.Contain("matches none"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
         public void FactoryBuiltFileReportsSpectronautAndWritingIsNotSupported()
         {
             Assert.That(new SpectronautConditionSetupFile().Software, Is.EqualTo(Software.Spectronaut));

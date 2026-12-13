@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
@@ -144,11 +145,57 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(e!.FileName, Does.EndWith("no_such_Report.tsv"));
         }
 
+        /// <summary>
+        /// Every optional column is read under the name Spectronaut writes. The columns are [Optional], so a misspelled name
+        /// would read as null rather than fail. With no PG.ProteinGroups column, the members come from PG.ProteinAccessions.
+        /// </summary>
         [Test]
-        public void ACorruptValueThrowsMzLibExceptionNamingTheFile()
+        public void EveryOptionalColumnIsReadUnderItsSpectronautName()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"optional_{Guid.NewGuid():N}_Report.tsv");
+            File.WriteAllText(path,
+                "R.FileName\tR.Fraction\tPG.ProteinAccessions\tPG.UniProtIds\tPG.Organisms\tPG.OrganismId\tPG.Qvalue\tPG.QValue (Run-Wise)\tPG.Coverage\tPG.IsSingleHit\tPG.Quantity\r\n" +
+                "run1\t2\tP12345;Q67890\tP12345;Q67890\tHomo sapiens\t9606\t0.001\t0.0005\t22.8%\tFalse\t1000.5\r\n" +
+                "run1\tNA\tP99999\tP99999\tHomo sapiens\t9606\t0.002\t0.001\tNaN\t\t20\r\n");
+            try
+            {
+                var file = new SpectronautProteinGroupReportFile(path);
+                SpectronautProteinGroup first = file.First();
+                Assert.That(first.Fraction, Is.EqualTo(2));
+                Assert.That(first.ProteinGroups, Is.Null);
+                Assert.That(first.Members, Is.EqualTo(new[] { "P12345", "Q67890" }));
+                Assert.That(first.UniProtIds, Is.EqualTo("P12345;Q67890"));
+                Assert.That(first.Organisms, Is.EqualTo("Homo sapiens"));
+                Assert.That(first.OrganismId, Is.EqualTo("9606"));
+                Assert.That(first.QValue, Is.EqualTo(0.001));
+                Assert.That(first.RunWiseQValue, Is.EqualTo(0.0005));
+                Assert.That(first.Coverage, Is.EqualTo(0.228).Within(1e-12));
+                Assert.That(first.IsSingleHit, Is.False);
+
+                SpectronautProteinGroup last = file.Last();
+                Assert.That(last.Fraction, Is.Null);
+                Assert.That(last.Coverage, Is.Null);
+                Assert.That(last.IsSingleHit, Is.Null);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        /// <summary>A cell that is neither a value nor a Spectronaut token fails the load, whatever the column's type.</summary>
+        [Test]
+        [TestCase("PG.Quantity", "not-a-number")]
+        [TestCase("PG.Qvalue", "low")]
+        [TestCase("PG.NrOfPrecursorsUsedForQuantification", "three")]
+        [TestCase("PG.IsSingleHit", "maybe")]
+        public void ACorruptValueThrowsMzLibExceptionNamingTheFile(string column, string value)
         {
             string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"corrupt_{Guid.NewGuid():N}_Report.tsv");
-            File.WriteAllText(path, "R.FileName\tPG.ProteinGroups\tPG.Quantity\r\nrun1\tP1\tnot-a-number\r\n");
+            var cells = new List<(string Column, string Value)> { ("R.FileName", "run1"), ("PG.ProteinGroups", "P1"), ("PG.Quantity", "1") };
+            cells.RemoveAll(cell => cell.Column == column);
+            cells.Add((column, value));
+            File.WriteAllText(path, string.Join("\t", cells.Select(c => c.Column)) + "\r\n" + string.Join("\t", cells.Select(c => c.Value)) + "\r\n");
             try
             {
                 var e = Assert.Throws<MzLibException>(() => new SpectronautProteinGroupReportFile(path).LoadResults());

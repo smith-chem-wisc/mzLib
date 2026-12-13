@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using FlashLFQ;
+using MassSpectrometry;
 using MzLibUtil;
 using NUnit.Framework;
+using Quantification;
 using Readers;
 
 namespace Test.FileReadingTests.ExternalFileReading
@@ -136,6 +139,85 @@ namespace Test.FileReadingTests.ExternalFileReading
             e = Assert.Throws<MzLibException>(() => fragments.GetQuantifiableResults());
             Assert.That(e!.Message, Does.Contain("retention time"));
             Assert.That(e.Message, Does.Not.Contain("FG.PrecMz"));
+        }
+
+        /// <summary>
+        /// A report exported with a retention time and m/z reaches FlashLFQ. No deposited export had both, so the report is
+        /// written here: a target at q 0.001 with one member and one gene, a target at q 0.2 with a Filtered quantity, and a
+        /// decoy at q 0.005 with no protein group.
+        /// </summary>
+        [Test]
+        public void AReportWithRetentionTimeAndMzIsQuantifiedOnEgQvalue()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"flashlfq_{Guid.NewGuid():N}_Report.tsv");
+            File.WriteAllText(path,
+                "R.FileName\tPG.ProteinGroups\tPG.Genes\tEG.PrecursorId\tFG.Charge\tFG.PrecMz\tEG.ApexRT\tEG.Qvalue\tEG.PEP\tEG.Cscore\tEG.IsDecoy\tFG.Quantity\r\n" +
+                "run1\tP12345\tGENE1\t_PEPTIDEK_.2\t2\t500.25\t12.5\t0.001\t0.01\t3.5\tFalse\t1000\r\n" +
+                "run1\tP12345;Q67890\tGENE1;GENE2\t_ELVISLIVESK_.3\t3\t400.5\t20.1\t0.2\t0.6\t0.5\tFalse\tFiltered\r\n" +
+                "run1\t\t\t_KEDILSIVLE_.2\t2\t600.3\t30.2\t0.005\t0.05\t1.2\tTrue\t200\r\n");
+            var spectraFiles = new List<SpectraFileInfo> { new(@"D:\Data\run1.raw", "A", 0, 0, 0) };
+            try
+            {
+                var file = new SpectronautPrecursorReportFile(path);
+                Assert.That(file.Single(r => r.PrecursorId == "_ELVISLIVESK_.3").QuantityState, Is.EqualTo(SpectronautValueState.Filtered));
+
+                List<Identification> identifications = file.MakeIdentifications(spectraFiles);
+                Assert.That(identifications, Has.Count.EqualTo(3));
+
+                Identification target = identifications.Single(id => id.ModifiedSequence == "_PEPTIDEK_");
+                Assert.That(target.QValue, Is.EqualTo(0.001)); // EG.Qvalue
+                Assert.That(target.PsmScore, Is.EqualTo(3.5)); // EG.Cscore
+                Assert.That(target.Ms2RetentionTimeInMinutes, Is.EqualTo(12.5));
+                Assert.That(target.PrecursorChargeState, Is.EqualTo(2));
+                Assert.That(target.MonoisotopicMass, Is.EqualTo(500.25 * 2 - 2 * 1.007276466812).Within(1e-6));
+                Assert.That(target.FileInfo.FullFilePathWithExtension, Is.EqualTo(@"D:\Data\run1.raw"));
+                Assert.That(target.ProteinGroups.Single().GeneName, Is.EqualTo("GENE1")); // one member, one gene
+
+                // two members and two genes: neither gene is tied to a member. P12345 is the group the first record made,
+                // shared, so it keeps GENE1; Q67890 is new and gets no gene.
+                Identification twoMembers = identifications.Single(id => id.ModifiedSequence == "_ELVISLIVESK_");
+                Assert.That(twoMembers.ProteinGroups.Select(pg => pg.ProteinGroupName), Is.EquivalentTo(new[] { "P12345", "Q67890" }));
+                Assert.That(twoMembers.ProteinGroups.Single(pg => pg.ProteinGroupName == "P12345"), Is.SameAs(target.ProteinGroups.Single()));
+                Assert.That(twoMembers.ProteinGroups.Single(pg => pg.ProteinGroupName == "Q67890").GeneName, Is.EqualTo(""));
+
+                Identification decoy = identifications.Single(id => id.IsDecoy);
+                Assert.That(decoy.UseForProteinQuant, Is.False);
+                Assert.That(decoy.ProteinGroups.Single().ProteinGroupName, Is.EqualTo(""));
+
+                // filtered on EG.Qvalue: the q 0.2 target goes, the decoy below 1% stays for match-between-runs
+                var kept = file.MakeQuantifiedIdentifications(spectraFiles, out QuantifiedPsmTier? tier);
+                Assert.That(tier, Is.EqualTo(QuantifiedPsmTier.QValue));
+                Assert.That(kept.Select(id => id.ModifiedSequence), Is.EquivalentTo(new[] { "_PEPTIDEK_", "_KEDILSIVLE_" }));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        /// <summary>A report with neither EG.PrecursorId nor FG.Id, and no charge, keys its precursors on EG.ModifiedSequence.</summary>
+        [Test]
+        public void AReportWithOnlyEgModifiedSequenceKeysOnIt()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"modseq_{Guid.NewGuid():N}_Report.tsv");
+            File.WriteAllText(path,
+                "R.FileName\tEG.ModifiedSequence\tFG.Quantity\r\n" +
+                "run1\t_PEPT[Phospho (STY)]IDE_\t5\r\n" +
+                "run1\t_PEPT[Phospho (STY)]IDE_\t5\r\n");
+            try
+            {
+                var file = new SpectronautPrecursorReportFile(path);
+                SpectronautPrecursor only = file.Single(); // the repeated row has the same key, so it collapses
+                Assert.That(only.PrecursorKey, Is.EqualTo("_PEPT[Phospho (STY)]IDE_."));
+                Assert.That(only.ModifiedSequence, Is.EqualTo("_PEPT[Phospho (STY)]IDE_"));
+                Assert.That(only.BaseSequence, Is.EqualTo("PEPTIDE"));
+                Assert.That(only.PrecursorCharge, Is.Null);
+                Assert.That(only.ChargeState, Is.EqualTo(0));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
 
         [Test]
