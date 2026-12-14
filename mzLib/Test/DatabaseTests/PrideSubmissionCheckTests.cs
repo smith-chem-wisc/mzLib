@@ -134,7 +134,7 @@ public class PrideSubmissionCheckTests
     }
 
     /// <summary>
-    /// PRIDE's rules give Thermo the OLE2 signature, which no Orbitrap-era file has: they start 01 A1 "Finnigan". The
+    /// PRIDE's rules give Thermo the OLE2 signature, which no Thermo file checked starts with: they start 01 A1 "Finnigan". The
     /// trials' slicedMouse.raw did, and PRIDE's portal accepted it, so mzLib accepts both.
     /// </summary>
     [Test]

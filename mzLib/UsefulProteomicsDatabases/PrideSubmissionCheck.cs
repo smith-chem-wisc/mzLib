@@ -150,9 +150,11 @@ namespace UsefulProteomicsDatabases
 
         /// <summary>
         /// Signatures mzLib also accepts for a raw format, where PRIDE's published one is wrong. PRIDE's rules (2.4.7) give
-        /// a Thermo .raw the OLE2 signature D0CF11E0A1B11AE1, which only the oldest Xcalibur files have. Every Orbitrap-era
-        /// file starts 01 A1 then "Finnigan" in UTF-16: all five Thermo files in mzLib's tests, and the trials' Q Exactive
-        /// HF file, which PRIDE's portal accepted (2026-11-17 and 11-18). Read literally, the rule rejects them all.
+        /// a Thermo .raw the OLE2 signature D0CF11E0A1B11AE1 at offset 0. Thermo files start 01 A1 then "Finnigan" in
+        /// UTF-16LE; an OLE2 container, when a file has one, sits a few KB in. That held for all ten Thermo files checked,
+        /// from an LTQ FT to an Orbitrap Exploris: the six in mzLib's tests, three full-size runs, and the
+        /// trials' Q Exactive HF file, which PRIDE's portal accepted (2026-11-17 and 11-18). Read literally, the rule
+        /// rejects them all. Reported as PRIDE-Archive/pride-resources#119; drop this entry once PRIDE's rule is fixed.
         /// </summary>
         internal static readonly IReadOnlyDictionary<string, string[]> CorrectedSignatures = new Dictionary<string, string[]>
         {
