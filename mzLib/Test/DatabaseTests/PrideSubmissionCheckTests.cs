@@ -133,6 +133,21 @@ public class PrideSubmissionCheckTests
         Assert.That(report.Findings[0].FileName, Is.EqualTo("slicedMouse.raw"));
     }
 
+    /// <summary>
+    /// PRIDE's rules give Thermo the OLE2 signature, which no Orbitrap-era file has: they start 01 A1 "Finnigan". The
+    /// trials' slicedMouse.raw did, and PRIDE's portal accepted it, so mzLib accepts both.
+    /// </summary>
+    [Test]
+    public void AnOrbitrapEraRawFilePassesThoughPridesPublishedSignatureIsOle2()
+    {
+        WriteTrialPackage();
+        File.Copy(Path.Combine(TestContext.CurrentContext.TestDirectory, "DataFiles", "small.RAW"), Path.Combine(folder, "slicedMouse.raw"), overwrite: true);
+        WriteChecksums();
+        var rules = PrideSubmissionRules.Pinned.RawFormats.Single(f => f.Id == "thermo");
+        Assert.That((string)rules.Verification["hex_value"], Is.EqualTo("D0CF11E0A1B11AE1"), "PRIDE has fixed its rule: drop the correction");
+        Assert.That(PrideSubmissionCheck.Check(folder).HasErrors, Is.False);
+    }
+
     [Test]
     public void ARawFileShorterThanItsSignatureIsAnError()
     {
@@ -394,5 +409,54 @@ public class PrideSubmissionCheckTests
         string text = report.ToString();
         Assert.That(text, Does.StartWith("PRIDE rules 2.4.7, profile generic: 6 files, 3 errors, 1 warning."));
         Assert.That(text, Does.Contain("Error: "));
+    }
+
+    /// <summary>MaxQuant's profile checks its tables' headers and cross-references, which mzLib reports it does not check.</summary>
+    [Test]
+    public void AnotherProfilesUncheckedRulesAreReported()
+    {
+        WriteTrialPackage();
+        Write("evidence.txt", "Sequence\tRaw file\nPEPTIDE\tslicedMouse\n");
+        WriteChecksums();
+        var report = PrideSubmissionCheck.Check(folder, new PrideSubmissionCheckOptions { ProfileId = "maxquant" });
+        Assert.That(report.ProfileId, Is.EqualTo("maxquant"));
+        Assert.That(report.Files.Single(f => f.Name == "evidence.txt").Entry, Is.EqualTo("evidence.txt"));
+        var info = report.Findings.Where(f => f.Severity == PrideCheckSeverity.Info).Select(f => f.RuleId).ToList();
+        Assert.That(info, Does.Contain("files.evidence.txt"), "its tsv_header check");
+        Assert.That(info, Does.Contain("mq_raw_sdrf_match").And.Contain("mq_evidence_raw_match"));
+        Assert.That(Rules(report, PrideCheckSeverity.Error), Does.Contain("files.peptides.txt"), "MaxQuant's mandatory tables");
+    }
+
+    /// <summary>Limits and a maximum count, which no pinned profile has, from rules of the same shape.</summary>
+    [Test]
+    public void LimitsAndAMaximumCountApply()
+    {
+        const string json = @"{
+          ""version"": ""test"",
+          ""compression"": { ""rejected_formats"": [""rar""], ""recommended_max_archive_size_gb"": 1e-9 },
+          ""limits"": { ""max_single_raw_file_size_gb"": 1e-9 },
+          ""raw_formats"": [ { ""id"": ""thermo"", ""category"": ""RAW"", ""extensions"": ["".raw""],
+                              ""format_verification"": { ""method"": ""magic_bytes"", ""offset"": 0, ""length"": 2, ""hex_value"": ""01a1"" } } ],
+          ""tools"": [ { ""id"": ""t"", ""files"": [
+              { ""name"": ""raw_files"", ""status"": ""mandatory"", ""category"": ""RAW"", ""filename_patterns"": [""{prefix}.raw""] },
+              { ""name"": ""tables"", ""status"": ""optional"", ""category"": ""ANALYSIS"", ""filename_patterns"": [""{prefix}.tsv""],
+                ""content_verification"": { ""method"": ""file_not_empty"", ""severity_on_empty"": ""warning"" } } ],
+            ""cross_file_rules"": [ { ""id"": ""at_most_one_raw"", ""rule_type"": ""file_count"", ""category"": ""RAW"", ""max"": 1, ""severity"": ""warning"" } ] } ]
+        }";
+        WriteRaw("a.raw", new byte[] { 0x01, 0xA1 });
+        WriteRaw("b.raw", new byte[] { 0x01, 0xA1 });
+        WriteZip("analysis.zip", ("t.tsv", ""));
+        WriteChecksums();
+        var report = PrideSubmissionCheck.Check(folder, new PrideSubmissionCheckOptions
+            { Rules = PrideSubmissionRules.Parse(json), ProfileId = "t" });
+        Assert.That(report.RulesVersion, Is.EqualTo("test"));
+        Assert.That(report.Findings.Select(f => (f.Severity, f.RuleId, f.FileName)), Is.EquivalentTo(new[]
+        {
+            (PrideCheckSeverity.Error, "limits.max_single_raw_file_size_gb", "a.raw"),
+            (PrideCheckSeverity.Error, "limits.max_single_raw_file_size_gb", "b.raw"),
+            (PrideCheckSeverity.Warning, "compression.recommended_max_archive_size_gb", "analysis.zip"),
+            (PrideCheckSeverity.Warning, "at_most_one_raw", (string)null),
+            (PrideCheckSeverity.Warning, "files.tables", "t.tsv"),
+        }), report.ToString());
     }
 }

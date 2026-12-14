@@ -148,6 +148,17 @@ namespace UsefulProteomicsDatabases
             return (first, offered);
         }
 
+        /// <summary>
+        /// Signatures mzLib also accepts for a raw format, where PRIDE's published one is wrong. PRIDE's rules (2.4.7) give
+        /// a Thermo .raw the OLE2 signature D0CF11E0A1B11AE1, which only the oldest Xcalibur files have. Every Orbitrap-era
+        /// file starts 01 A1 then "Finnigan" in UTF-16: all five Thermo files in mzLib's tests, and the trials' Q Exactive
+        /// HF file, which PRIDE's portal accepted (2026-11-17 and 11-18). Read literally, the rule rejects them all.
+        /// </summary>
+        internal static readonly IReadOnlyDictionary<string, string[]> CorrectedSignatures = new Dictionary<string, string[]>
+        {
+            ["thermo"] = new[] { "01A1460069006E006E006900670061006E00" },
+        };
+
         internal static bool IsArchive(string fileName) =>
             fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
             || fileName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase);
@@ -313,23 +324,25 @@ namespace UsefulProteomicsDatabases
             {
                 var v = format.Verification;
                 long offset = (long?)v["offset"] ?? 0;
-                int length = (int?)v["length"] ?? 0;
                 string expected = ((string)v["hex_value"] ?? "").ToUpperInvariant();
                 var severity = Severity((string)v["severity_on_fail"], PrideCheckSeverity.Error);
 
-                var buffer = new byte[length];
-                int read = 0;
-                using (var stream = File.OpenRead(path))
-                {
-                    if (stream.Length >= offset + length)
-                    {
-                        stream.Position = offset;
-                        read = stream.ReadAtLeast(buffer, length, throwOnEndOfStream: false);
-                    }
-                }
-                if (read < length || Convert.ToHexString(buffer) != expected)
+                var accepted = new List<string> { expected };
+                if (CorrectedSignatures.TryGetValue(format.Id, out var corrected)) accepted.AddRange(corrected);
+                if (!accepted.Any(signature => StartsWith(path, offset, signature)))
                     Add(severity, "raw_formats." + format.Id, name,
                         $"'{name}' does not start with the {format.Id} signature PRIDE checks for, so it is not a real {format.Id} file or it is damaged.");
+            }
+
+            private static bool StartsWith(string path, long offset, string hex)
+            {
+                int length = hex.Length / 2;
+                var buffer = new byte[length];
+                using var stream = File.OpenRead(path);
+                if (stream.Length < offset + length) return false;
+                stream.Position = offset;
+                return stream.ReadAtLeast(buffer, length, throwOnEndOfStream: false) == length
+                    && Convert.ToHexString(buffer) == hex.ToUpperInvariant();
             }
 
             private void CheckXmlRoot(string path, string name, PrideRawFormatRule format)
@@ -397,9 +410,11 @@ namespace UsefulProteomicsDatabases
                         "recommended" => PrideCheckSeverity.Warning,
                         _ => PrideCheckSeverity.Info,
                     };
-                    string what = entry.Patterns.Count > 0 ? string.Join(", ", entry.Patterns) : string.Join(", ", entry.Extensions);
+                    string what = entry.Patterns.Count > 0
+                        ? "looks for " + string.Join(", ", entry.Patterns)
+                        : $"files one by its ending ({string.Join(", ", entry.Extensions)}) only when no name pattern took it first";
                     Add(severity, "files." + entry.Name, null,
-                        $"No {entry.Name} file ({status}, {entry.Category}): PRIDE's '{profile.Id}' profile looks for {what}.");
+                        $"No {entry.Name} file ({status}, {entry.Category}): PRIDE's '{profile.Id}' profile {what}.");
                 }
             }
 
