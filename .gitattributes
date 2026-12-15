@@ -96,6 +96,15 @@ mzLib/Test/DataFiles/PXD*.mzid -text
 mzLib/Test/DataFiles/PXD*.mzid.gz binary
 
 ###############################################################################
+# mzTab fixtures from public deposits and test suites, cut to whole original
+# lines, see mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/MZTAB_PROVENANCE.md.
+# The MaxQuant excerpt is CRLF and the others LF, as published; the mzML is the
+# OpenMS input, whole.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzTab -text
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzML -text
+
+###############################################################################
 # EBI's public Aspera key for anonymous PRIDE downloads, embedded in
 # UsefulProteomicsDatabases.dll (see that folder's PROVENANCE.md). Kept as the
 # published bytes so the SHA-256 recorded there is the SHA-256 that ships.
