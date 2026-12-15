@@ -55,8 +55,9 @@ namespace UsefulProteomicsDatabases.Pathways
     /// <item>Species. An entry's organism is its NCBI taxon. An organism's code is the id prefix ("HSA" of R-HSA-70171)
     /// carried by a strict majority of its references, counted once per entry and pathway, when it has at least
     /// <see cref="MinimumReferencesForSpeciesCode"/>. With a code, a reference with another prefix is dropped and
-    /// counted. Without one, the organism's references are kept unfiltered and it is listed as unvalidated. Entries
-    /// that name no taxon are one organism, <see cref="UnknownOrganism"/>.</item>
+    /// counted, per organism, and an entry that loses every reference is listed. Without one, the organism's
+    /// references are kept unfiltered and it is listed as unvalidated. Entries that name no taxon are one organism,
+    /// <see cref="UnknownOrganism"/>.</item>
     /// <item>Isoform scope. A reference scoped to an isoform gives one row per isoform; see
     /// <see cref="ReactomeMembershipRow.SequenceAccession"/>.</item>
     /// <item>Inheritance (as GO's). A UniProt isoform with no Reactome reference of its own, whose entry is in the
@@ -146,16 +147,26 @@ namespace UsefulProteomicsDatabases.Pathways
             UnvalidatedOrganisms = unvalidated;
 
             int dropped = 0;
+            var droppedByOrganism = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            var allDropped = new List<string>();
             foreach (var entry in entries.Values)
             {
                 entry.KeptPathways = entry.OwnPathways;
                 if (codes.TryGetValue(entry.SpeciesKey, out string code))
                 {
                     entry.KeptPathways = entry.OwnPathways.Where(p => PrefixOf(p.Id) == code).ToList();
-                    dropped += entry.OwnPathways.Count - entry.KeptPathways.Count;
+                    int entryDropped = entry.OwnPathways.Count - entry.KeptPathways.Count;
+                    dropped += entryDropped;
+                    droppedByOrganism[entry.SpeciesKey] = droppedByOrganism.GetValueOrDefault(entry.SpeciesKey) + entryDropped;
+                    if (entryDropped > 0 && entry.KeptPathways.Count == 0)
+                    {
+                        allDropped.Add(entry.Accession);
+                    }
                 }
             }
             DroppedForeignReferences = dropped;
+            DroppedForeignReferencesByOrganism = droppedByOrganism;
+            AccessionsWithAllReferencesDropped = allDropped;
 
             _rows = entries.Values
                 .SelectMany(entry => RowsOf(entry, entries, counts[entry.SpeciesKey].Count > 0))
@@ -178,6 +189,17 @@ namespace UsefulProteomicsDatabases.Pathways
 
         /// <summary>The references dropped because their prefix is not their organism's code.</summary>
         public int DroppedForeignReferences { get; }
+
+        /// <summary>Each organism whose code was read, and how many of its references were dropped (0 when none). In
+        /// ordinal order; the values sum to <see cref="DroppedForeignReferences"/>. A set built from several databases'
+        /// tables needs the count per organism, because a database's total mixes its organisms.</summary>
+        public IReadOnlyDictionary<string, int> DroppedForeignReferencesByOrganism { get; }
+
+        /// <summary>Each entry with Reactome references of its own that kept none, every one dropped by the species
+        /// check, in ordinal order. Its single pathway-less row is the same as that of an entry with no reference, but as
+        /// a UniProt isoform it inherits nothing, because inheritance reads references before the check. A set built
+        /// from several databases' tables cannot tell the two apart from the rows.</summary>
+        public IReadOnlyList<string> AccessionsWithAllReferencesDropped { get; }
 
         /// <summary>Every row: entries in ordinal order, then pathway id, then molecule (whole-entry first).</summary>
         public IReadOnlyList<ReactomeMembershipRow> Rows() => _rows;

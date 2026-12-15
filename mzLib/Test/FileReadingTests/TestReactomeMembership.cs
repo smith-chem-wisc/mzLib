@@ -197,6 +197,7 @@ namespace Test.FileReadingTests
 
             Assert.That(annotation.SpeciesCodes["NCBITaxon:9606"], Is.EqualTo("HSA"));
             Assert.That(annotation.DroppedForeignReferences, Is.EqualTo(1));
+            Assert.That(annotation.AccessionsWithAllReferencesDropped, Is.EqualTo(new[] { "P70000-2" }));
             Assert.That(annotation.Rows().Where(r => r.Accession == "P70000-2"), Is.EqualTo(new[]
             {
                 new ReactomeMembershipRow("P70000-2", "NCBITaxon:9606", null, null, null, null, ReactomeMembershipStatus.NoReference)
@@ -274,6 +275,78 @@ namespace Test.FileReadingTests
 
             Assert.That(PathwaysOf("P33333"), Is.EqualTo(new[] { "R-HSA-3001" }));
             Assert.That(annotation.DroppedForeignReferences, Is.EqualTo(1));
+            Assert.That(annotation.DroppedForeignReferencesByOrganism, Is.EqualTo(new Dictionary<string, int> { ["NCBITaxon:9606"] = 1 }));
+            Assert.That(annotation.AccessionsWithAllReferencesDropped, Is.Empty, "P33333 keeps R-HSA-3001");
+        }
+
+        [Test]
+        public void Species_DroppedReferences_AreCountedPerOrganism()
+        {
+            // One database, two organisms. Human has 30 R-HSA and 20 R-MMU references: HSA holds 30 of 50, so it is the
+            // code and the 20 are dropped. Mouse has 12 R-MMU: MMU, nothing dropped. The database's total is human's
+            // alone, which a set built from several databases' tables cannot tell without the count per organism.
+            var proteins = Enumerable.Range(1, 30).Select(i => P($"P{80000 + i}", Human, Reactome($"R-HSA-{i}")))
+                .Concat(Enumerable.Range(1, 20).Select(i => P($"P{81000 + i}", Human, Reactome($"R-MMU-{i}"))))
+                .Concat(Enumerable.Range(1, 12).Select(i => P($"Q{82000 + i}", Mouse, Reactome($"R-MMU-{i}"))))
+                .ToList();
+            var annotation = new ReactomeAccessionAnnotation(proteins, DbSha);
+
+            Assert.That(annotation.SpeciesCodes,
+                Is.EqualTo(new Dictionary<string, string> { ["NCBITaxon:10090"] = "MMU", ["NCBITaxon:9606"] = "HSA" }));
+            Assert.That(annotation.DroppedForeignReferencesByOrganism,
+                Is.EqualTo(new Dictionary<string, int> { ["NCBITaxon:10090"] = 0, ["NCBITaxon:9606"] = 20 }));
+            Assert.That(annotation.DroppedForeignReferencesByOrganism.Keys, Is.EqualTo(new[] { "NCBITaxon:10090", "NCBITaxon:9606" }),
+                "every organism with a code, in ordinal order");
+            Assert.That(annotation.DroppedForeignReferences, Is.EqualTo(20));
+            Assert.That(annotation.AccessionsWithAllReferencesDropped,
+                Is.EqualTo(Enumerable.Range(1, 20).Select(i => $"P{81000 + i}")));
+        }
+
+        [Test]
+        public void Species_DroppedPerOrganism_EntriesWithoutATaxonAreUnknown()
+        {
+            // Ten entries that name no taxon carry R-HSA, one carries R-MMU: the unknown organism's code is HSA.
+            var proteins = Enumerable.Range(1, 10)
+                .Select(i => new Protein("PEPTIDEK", $"X{i}", databaseReferences: new List<DatabaseReference> { Reactome($"R-HSA-{i}") }))
+                .Append(new Protein("PEPTIDEK", "X99", databaseReferences: new List<DatabaseReference> { Reactome("R-MMU-1") }))
+                .ToList();
+            var annotation = new ReactomeAccessionAnnotation(proteins, DbSha);
+
+            Assert.That(annotation.SpeciesCodes, Is.EqualTo(new Dictionary<string, string> { ["unknown"] = "HSA" }));
+            Assert.That(annotation.DroppedForeignReferencesByOrganism, Is.EqualTo(new Dictionary<string, int> { ["unknown"] = 1 }));
+            Assert.That(annotation.AccessionsWithAllReferencesDropped, Is.EqualTo(new[] { "X99" }));
+        }
+
+        [Test]
+        public void Species_EntryThatKeptNoneOfItsReferences_IsListed_SoASetOfDatabasesCanTellItFromOneWithNone()
+        {
+            // File A: P10001 with no reference, P10001-2 whose one reference (R-MMU-9001) A's HSA code drops, P10001-3 with
+            // no reference, and 12 R-HSA references elsewhere. File B: P10001 with two whole-entry pathways. Over both,
+            // P10001-3 inherits them, and P10001-2 does not, since it has a reference of its own (D21 (1)). In A's rows
+            // the two isoforms look the same, one pathway-less no_reference row each; only the list tells them apart.
+            var fileA = Enumerable.Range(1, 12).Select(i => P($"Q{83000 + i}", Human, Reactome($"R-HSA-{i}"))).ToList();
+            fileA.Add(P("P10001", Human));
+            fileA.Add(P("P10001-2", Human, Reactome("R-MMU-9001")));
+            fileA.Add(P("P10001-3", Human));
+            var fileB = new List<Protein> { P("P10001", Human, Reactome("R-HSA-9001"), Reactome("R-HSA-9002")) };
+
+            var a = new ReactomeAccessionAnnotation(fileA, DbSha);
+            var set = new ReactomeAccessionAnnotation(fileA.Concat(fileB), DbSha);
+
+            Assert.That(a.AccessionsWithAllReferencesDropped, Is.EqualTo(new[] { "P10001-2" }));
+            foreach (var isoform in new[] { "P10001-2", "P10001-3" })
+            {
+                Assert.That(a.Rows().Where(r => r.Accession == isoform), Is.EqualTo(new[]
+                {
+                    new ReactomeMembershipRow(isoform, "NCBITaxon:9606", null, null, null, null, ReactomeMembershipStatus.NoReference)
+                }), isoform);
+            }
+            Assert.That(set.Rows().Where(r => r.Accession == "P10001-2"), Is.EqualTo(new[]
+            {
+                new ReactomeMembershipRow("P10001-2", "NCBITaxon:9606", null, null, null, null, ReactomeMembershipStatus.NoReference)
+            }));
+            Assert.That(set.Rows().Where(r => r.Accession == "P10001-3").Select(r => (r.PathwayId, r.Inherited)),
+                Is.EqualTo(new[] { ("R-HSA-9001", (bool?)true), ("R-HSA-9002", (bool?)true) }));
         }
 
         [Test]
