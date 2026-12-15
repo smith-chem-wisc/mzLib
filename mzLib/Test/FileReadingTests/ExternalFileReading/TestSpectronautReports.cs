@@ -76,6 +76,43 @@ namespace Test.FileReadingTests.ExternalFileReading
             }
         }
 
+        /// <summary>
+        /// Detection reads the first line of files that are not Spectronaut's. Broken quoting, a blank line or binary content
+        /// means "not ours", never an error from the CSV parser.
+        /// </summary>
+        [Test]
+        public void AFirstLineThatIsNotAHeaderIsNotSpectronauts(
+            [Values(".csv", ".xls", ".tsv")] string extension,
+            [Values("\"never closed,a\tb", "a\"b,\"c\"d\te,\"", "\"\"\"", "   ", "\t\t", ",", "\u0000\u0001\"\u0002,\t\"\u0003")] string firstLine)
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"strange_{Guid.NewGuid():N}{extension}");
+            File.WriteAllText(path, firstLine + "\r\nA,1\tB\r\n");
+            try
+            {
+                var e = Assert.Throws<MzLibException>(() => path.ParseFileType());
+                Assert.That(e!.Message, Does.EndWith("file type not supported"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        [TestCase("R.FileName\tPG.Quantity", '\t', new[] { "R.FileName", "PG.Quantity" })]
+        [TestCase("R.FileName,PG.Quantity", ',', new[] { "R.FileName", "PG.Quantity" })]
+        [TestCase("\"a,b\"\t c ", '\t', new[] { "a,b", "c" })]
+        [TestCase("\"a\tb\",c", ',', new[] { "a\tb", "c" })]
+        [TestCase("\"a \"\"b\tc\"\" d\",e", ',', new[] { "a \"b\tc\" d", "e" })]
+        [TestCase("5\" column\t6\" column", '\t', new[] { "5\" column", "6\" column" })]   // a quote inside a name opens nothing
+        [TestCase("a, \"b,c\"", ',', new[] { "a", "b,c" })]
+        [TestCase("", ',', new string[0])]
+        public void AHeaderIsSplitOutsideItsQuotes(string line, char expectedDelimiter, string[] expected)
+        {
+            Assert.That(SpectronautReports.SplitHeader(line, out char delimiter), Is.EqualTo(expected));
+            Assert.That(delimiter, Is.EqualTo(expectedDelimiter));
+        }
+
         [Test]
         public void AMissingXlsOrCsvSaysNotSupported()
         {

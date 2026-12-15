@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Text;
 using MzLibUtil;
 using NUnit.Framework;
 using Readers;
@@ -79,6 +80,61 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(first.Value(1, "PG.NrOfPrecursorsIdentified"), Is.EqualTo(3));
             Assert.That(first.Value(1, "PG.Quantity"), Is.EqualTo(6.992893218994141));
             Assert.That(file.ToLong().Count(), Is.EqualTo(10 * 8 * 3));
+        }
+
+        /// <summary>
+        /// A quoted column name can hold the delimiter, the other delimiter or a doubled quote, and the header is split as the
+        /// rows are: one column, one run, whose name is what the quotes hold. Written here, as no deposited pivot has one.
+        /// </summary>
+        [Test]
+        [TestCase(".csv", "PG.ProteinGroups,\"[1] sample,one.raw.PG.Quantity\"\r\nP1,42\r\n", "sample,one.raw")]
+        [TestCase(".csv", "\"PG.ProteinGroups\",\"[1] sample,one.raw.PG.Quantity\"\r\n\"P1\",42\r\n", "sample,one.raw")]
+        [TestCase(".csv", "PG.ProteinGroups,\"[1] sample\tone.raw.PG.Quantity\"\r\nP1,42\r\n", "sample\tone.raw")]
+        [TestCase(".csv", "PG.ProteinGroups,\"[1] the \"\"A\"\", one.raw.PG.Quantity\"\r\nP1,42\r\n", "the \"A\", one.raw")]
+        [TestCase(".tsv", "PG.ProteinGroups\t\"[1] sample\tone.raw.PG.Quantity\"\r\nP1\t42\r\n", "sample\tone.raw")]
+        [TestCase(".xls", "PG.ProteinGroups\t\"[1] sample,one.raw.PG.Quantity\"\r\nP1\t42\r\n", "sample,one.raw")]
+        public void AQuotedRunNameCanHoldADelimiter(string extension, string content, string runName)
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"quotedname_{Guid.NewGuid():N}_Report{extension}");
+            try
+            {
+                foreach (bool byteOrderMark in new[] { false, true })
+                {
+                    File.WriteAllText(path, content, new UTF8Encoding(byteOrderMark));
+
+                    Assert.That(path.ParseFileType(), Is.EqualTo(SupportedFileType.SpectronautPivotReport));
+                    foreach (var file in new[] { new SpectronautPivotReportFile(path), FileReader.ReadFile<SpectronautPivotReportFile>(path) })
+                    {
+                        SpectronautPivotRow only = file.Single();
+                        Assert.That(file.Layout!.RowLabelColumns, Is.EqualTo(new[] { "PG.ProteinGroups" }));
+                        Assert.That(file.Layout.Runs.Single().FileName, Is.EqualTo(runName));
+                        Assert.That(only.Label("PG.ProteinGroups"), Is.EqualTo("P1"));
+                        Assert.That(only.Value(1, "PG.Quantity"), Is.EqualTo(42));
+                    }
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void AHeaderWithNoRowsStillGivesItsLayout()
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"headeronly_{Guid.NewGuid():N}_Report.csv");
+            File.WriteAllText(path, "PG.ProteinGroups,\"[1] sample,one.raw.PG.Quantity\"");
+            try
+            {
+                Assert.That(path.ParseFileType(), Is.EqualTo(SupportedFileType.SpectronautPivotReport));
+                var file = new SpectronautPivotReportFile(path);
+                Assert.That(file.Results, Is.Empty);
+                Assert.That(file.Layout!.Runs.Single().FileName, Is.EqualTo("sample,one.raw"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
 
         [Test]

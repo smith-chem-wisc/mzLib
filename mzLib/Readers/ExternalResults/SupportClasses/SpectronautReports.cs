@@ -74,8 +74,9 @@ namespace Readers
         };
 
         /// <summary>
-        /// The first line's column names and the delimiter: a tab when the line holds one, otherwise a comma. Quotes are
-        /// removed. Empty when the file is empty.
+        /// The first line's column names, split as <see cref="SplitHeader"/> does. Empty when the file is empty. Only the first
+        /// line is read: detection calls this on files that are not Spectronaut's, where a quote that is never closed would
+        /// otherwise take in the whole file.
         /// </summary>
         internal static string[] ReadHeader(string filePath, out char delimiter)
         {
@@ -85,11 +86,38 @@ namespace Readers
             return SplitHeader(line, out delimiter);
         }
 
+        /// <summary>
+        /// A header line's column names and its delimiter: a tab when the line holds one outside quotes, otherwise a comma. The
+        /// line is parsed as the rows are, so a quoted name can hold the delimiter: the run of a pivot column such as
+        /// <c>"[1] sample,one.raw.PG.Quantity"</c>.
+        /// </summary>
         internal static string[] SplitHeader(string line, out char delimiter)
         {
-            delimiter = line.Contains('\t') ? '\t' : ',';
-            if (line.Length == 0) return Array.Empty<string>();
-            return line.Split(delimiter).Select(name => name.Trim().Trim('"')).ToArray();
+            delimiter = HasTabOutsideQuotes(line) ? '\t' : ',';
+            // The buffer holds the whole line at once; from its default size it would grow by doubling
+            using var parser = new CsvParser(new StringReader(line), Configuration(delimiter) with { BufferSize = line.Length + 1 });
+            return parser.Read() ? parser.Record! : Array.Empty<string>();
+        }
+
+        /// <summary>Quotes count only around a whole name, as in CSV; a quote inside an unquoted name opens nothing.</summary>
+        private static bool HasTabOutsideQuotes(string line)
+        {
+            bool quoted = false, canOpen = true;
+            foreach (char c in line)
+            {
+                if (c == '"' && (quoted || canOpen))
+                {
+                    quoted = !quoted;
+                    canOpen = true; // a doubled quote closes and reopens
+                }
+                else if (!quoted)
+                {
+                    if (c == '\t')
+                        return true;
+                    canOpen = c == ',' || (canOpen && c == ' ');
+                }
+            }
+            return false;
         }
 
         /// <summary>
