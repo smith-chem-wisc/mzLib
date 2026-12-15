@@ -51,7 +51,7 @@ namespace UsefulProteomicsDatabases.Pathways
 
     /// <summary>
     /// The Reactome membership of one annotation database, independent of any search
-    /// (kegg:DEF-REACTOME-MEMBERSHIP v1). For every entry: the pathways UniProt lists on it, each scoped to the whole
+    /// (kegg:DEF-REACTOME-MEMBERSHIP v2). For every entry: the pathways UniProt lists on it, each scoped to the whole
     /// entry or to one isoform, after a species check. Ancestors are not here; they are a property of the Reactome
     /// release (the per-release Reactome tables). Which entry a protein-group member takes is
     /// <see cref="Annotation.MemberResolver"/>'s.
