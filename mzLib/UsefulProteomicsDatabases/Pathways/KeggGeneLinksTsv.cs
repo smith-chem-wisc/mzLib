@@ -43,7 +43,8 @@ namespace UsefulProteomicsDatabases.Pathways
         /// (<see cref="ReactomeAccessionAnnotation.OwnsNoReferences"/>).
         /// </summary>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
-        public static IReadOnlyList<KeggGeneLinkRow> Links(IEnumerable<Protein> annotationProteins)
+        public static IReadOnlyList<KeggGeneLinkRow> Links(IEnumerable<Protein> annotationProteins,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(annotationProteins);
             return annotationProteins

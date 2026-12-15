@@ -76,6 +76,27 @@ namespace Test.FileReadingTests
             Assert.That(links, Is.EqualTo(new[] { new KeggGeneLinkRow("Random_foreign_Q99999", "sce:YGR192C") }));
         }
 
+        [TestCase("Random")]
+        [TestCase("Trap")]
+        [TestCase("Trap_foreign")] // its shuffled partner is Trap_foreign_P10000_f0, which must not read as a foreign entry
+        public void Links_OfAGeneratedDatabase_ForeignKeepsItsIdUnderTheDatabasesIdentifier(string identifier)
+        {
+            var links = KeggGeneLinksTsv.Links(GeneratedDatabase(identifier), identifier);
+
+            Assert.That(links, Is.EqualTo(new[]
+            {
+                new KeggGeneLinkRow("P10000", "hsa:1000"),
+                new KeggGeneLinkRow($"{identifier}_foreign_Q99999", "sce:YGR192C"),
+            }));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void Links_RefuseAMissingEntrapmentIdentifier(string identifier)
+        {
+            Assert.Throws<ArgumentException>(() => KeggGeneLinksTsv.Links(GeneratedDatabase("Trap"), identifier));
+        }
+
         [Test]
         public void Links_HaveNoStatusRows()
         {

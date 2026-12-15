@@ -108,7 +108,8 @@ namespace UsefulProteomicsDatabases.Pathways
         /// <param name="annotationDbSha256">The target-set hash the artefact is keyed by.</param>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
         /// <exception cref="ArgumentException">annotationDbSha256 is null or empty: the table is per database.</exception>
-        public ReactomeAccessionAnnotation(IEnumerable<Protein> annotationProteins, string annotationDbSha256)
+        public ReactomeAccessionAnnotation(IEnumerable<Protein> annotationProteins, string annotationDbSha256,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(annotationProteins);
             if (string.IsNullOrEmpty(annotationDbSha256))

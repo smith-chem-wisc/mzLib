@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Omics.Modifications;
 using Proteomics;
+using Proteomics.ProteolyticDigestion;
+using UsefulProteomicsDatabases;
+using UsefulProteomicsDatabases.EntrapmentGeneration;
 using UsefulProteomicsDatabases.Pathways;
 
 namespace Test.FileReadingTests
@@ -99,6 +104,35 @@ namespace Test.FileReadingTests
                 proteins.RemoveAll(p => p.Accession == "P22222-3");
             }
             return proteins.ToArray();
+        }
+
+        /// <summary>
+        /// A database the entrapment generator wrote and the loader read back, both given
+        /// <paramref name="entrapmentIdentifier"/>: P10000, a human target; its shuffled partner, with P10000's references
+        /// copied onto it as older generators did; and yeast Q99999, taken as a foreign-proteome entry.
+        /// </summary>
+        internal static List<Protein> GeneratedDatabase(string entrapmentIdentifier)
+        {
+            var target = new Protein("SYKALADQMNLLLSKGGVDTTPFAWENDRQISTLGGYK", "P10000",
+                databaseReferences: new List<DatabaseReference> { Taxon(Human), Reactome("R-HSA-1001"), Kegg("hsa:1000") });
+            var yeast = new Protein("MVRVAINGFGRIGRLVMRIALSRPNVEVVALNDPFITNDYAAYMFK", "Q99999",
+                databaseReferences: new List<DatabaseReference> { Taxon(Yeast), Reactome("R-SCE-7001"), Kegg("sce:YGR192C") });
+            var shuffled = new Protein(EntrapmentProteinGenerator.Create(target, new DigestionParams("trypsin"),
+                    new HashSet<string>(), entrapmentIdentifier: entrapmentIdentifier),
+                databaseReferences: target.DatabaseReferences.ToList());
+            var foreign = EntrapmentProteinGenerator.CreateForeign(yeast, entrapmentIdentifier);
+
+            string path = Path.Combine(TestContext.CurrentContext.WorkDirectory, $"GeneratedEntrapment_{Guid.NewGuid():N}.xml");
+            try
+            {
+                ProteinDbWriter.WriteXmlDatabase(null, new List<Protein> { target, shuffled, foreign }, path);
+                return ProteinDbLoader.LoadProteinXML(path, true, DecoyType.None, new List<Modification>(), false,
+                    new List<string>(), out _, entrapmentIdentifier: entrapmentIdentifier);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
 
         private static ReactomeAccessionAnnotation Build() => new(Fixture(), DbSha);
@@ -564,6 +598,35 @@ namespace Test.FileReadingTests
             }));
         }
 
+        [TestCase("Random")]
+        [TestCase("Trap")]
+        [TestCase("Trap_foreign")] // its shuffled partner is Trap_foreign_P10000_f0, which must not read as a foreign entry
+        public void EntrapmentIdentifier_OfTheGeneratedDatabase_ForeignKeepsItsOwnReferences_ShuffledHasNone(string identifier)
+        {
+            var rows = new ReactomeAccessionAnnotation(GeneratedDatabase(identifier), DbSha, identifier).Rows();
+
+            Assert.That(rows.Select(r => (r.Accession, r.PathwayId, r.Status)), Is.EquivalentTo(new[]
+            {
+                ("P10000", "R-HSA-1001", ReactomeMembershipStatus.Annotated),
+                ($"{identifier}_P10000_f0", (string)null, ReactomeMembershipStatus.ShuffledEntrapment),
+                ($"{identifier}_foreign_Q99999", "R-SCE-7001", ReactomeMembershipStatus.Annotated),
+            }));
+        }
+
+        [TestCase("Trap_X_foreign_1_f0", "Trap", false)] // a shuffled partner whose target's accession holds the marker
+        [TestCase("trap_foreign_Q99999", "Trap", false)] // not as the generator spells it
+        [TestCase("Trap_foreign_Q99999", "Random", true)] // marked by the loader, under an identifier the caller did not give
+        [TestCase("Random_P10000_f0", "Trap", false)] // the default identifier still marks entrapment when another is given
+        public void EntrapmentIdentifier_EntryNotShownToBeForeignUnderIt_OwnsNoReferences(string accession, string identifier, bool marked)
+        {
+            var protein = new Protein("PEPTIDEK", accession, isEntrapment: marked,
+                databaseReferences: new List<DatabaseReference> { Taxon(Human), Reactome("R-HSA-1001") });
+            var rows = new ReactomeAccessionAnnotation(new[] { protein }, DbSha, identifier).Rows();
+
+            Assert.That(rows.Select(r => (r.PathwayId, r.Status)),
+                Is.EqualTo(new[] { ((string)null, ReactomeMembershipStatus.ShuffledEntrapment) }));
+        }
+
         [Test]
         public void Rows_AreInOrdinalOrder()
         {
@@ -593,6 +656,13 @@ namespace Test.FileReadingTests
         public void Constructor_RefusesMissingAnnotationDbSha(string sha)
         {
             Assert.Throws<ArgumentException>(() => new ReactomeAccessionAnnotation(Fixture(), sha));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void Constructor_RefusesAMissingEntrapmentIdentifier(string identifier)
+        {
+            Assert.Throws<ArgumentException>(() => new ReactomeAccessionAnnotation(GeneratedDatabase("Trap"), DbSha, identifier));
         }
 
         [Test]
