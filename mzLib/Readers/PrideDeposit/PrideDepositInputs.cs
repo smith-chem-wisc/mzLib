@@ -14,7 +14,7 @@ namespace Readers
         /// <summary>
         /// The instrument files the deposit carries (PRIDE's Raw category), as acquired: Thermo <c>.raw</c> today. A
         /// <c>.raw</c> that an mzID names directly also gets an mzML peak list, unless <see cref="WritePeakListsForRawFiles"/>
-        /// is off.
+        /// is off. A vendor format that is a folder (a Bruker <c>.d</c>) is given zipped, as <c>run1.d.zip</c>.
         /// </summary>
         public List<string> RawFiles { get; } = new();
 

@@ -428,26 +428,35 @@ public class PrideDepositPackageTests
         Assert.That(Rules(result.Check.Findings, PrideCheckSeverity.Warning), Does.Contain("files.standard_format"));
     }
 
-    [Test]
-    public void AnMzidOfAnotherVendorFormatIsLeftOut()
+    [TestCase("run2.wiff", "run2.wiff")]
+    [TestCase("run2.d.zip", "run2.d")]          // a Bruker folder: the search read it, PRIDE takes it zipped
+    [TestCase("run2.d.tar.gz", "run2.d")]
+    [TestCase("run2.d.7z", "run2.d")]
+    [TestCase("run2.raw.zip", "run2.raw")]      // a Waters folder, or a Thermo file zipped
+    [TestCase("run2.mzML.gz", "run2.mzML")]
+    public void AnMzidOfAnotherVendorFormatIsLeftOut(string deposited, string searched)
     {
         var given = RawSearch();
-        given.RawFiles.Add(Input("run2.wiff", "not really a wiff"));
-        given.MzIdentMLFiles.Add(RawMzid(name: "run2.mzID", raw: "run2.wiff"));
+        given.RawFiles.Add(Input(deposited, "not really spectra"));
+        given.MzIdentMLFiles.Add(RawMzid(name: "run2.mzID", raw: searched));
         var result = PrideDepositPackage.Build(given, Package);
-        Assert.That(File.Exists(Path.Combine(Package, "run2.wiff")), Is.True, "the raw file still goes in");
+        Assert.That(File.Exists(Path.Combine(Package, deposited)), Is.True, "the raw file still goes in");
         Assert.That(File.Exists(Path.Combine(Package, "run2.mzid")), Is.False);
-        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.mzid_left_out").Message, Does.Contain("only Thermo .raw"));
+        string message = result.Findings.Single(f => f.RuleId == "mzlib.deposit.mzid_left_out").Message;
+        Assert.That(message, Does.Contain($"'{searched}'").And.Contain("only Thermo .raw").And.Not.Contain("not in the deposit"));
+        if (deposited != searched) Assert.That(message, Does.Contain($"'{deposited}'"), "the name the deposit holds it by");
     }
 
     [Test]
     public void AnMzidNamingSpectraNotGivenIsLeftOut()
     {
         var given = RawSearch();
-        given.MzIdentMLFiles.Add(RawMzid(name: "missing.mzID", raw: "missing.raw"));
+        given.MzIdentMLFiles.Add(RawMzid(name: "missing.mzID", raw: "missing.wiff"));
+        given.RawFiles.Add(Input("missing.wiff.scan", "a .wiff's companion, not the .wiff"));
         var result = PrideDepositPackage.Build(given, Package);
         Assert.That(File.Exists(Path.Combine(Package, "missing.mzid")), Is.False);
-        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.mzid_left_out").Message, Does.Contain("'missing.raw'"));
+        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.mzid_left_out").Message,
+            Does.Contain("'missing.wiff', which is not in the deposit"));
     }
 
     // ---- databases ---------------------------------------------------------------------------------------------------
@@ -489,7 +498,18 @@ public class PrideDepositPackageTests
         var result = PrideDepositPackage.Build(given, Package);
         var warnings = Rules(result.Findings, PrideCheckSeverity.Warning);
         Assert.That(warnings, Does.Contain("mzlib.deposit.sdrf_not_a_release"));
-        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file").Message, Does.Contain("'other.raw'"));
+        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file").Message, Does.Contain("'other.raw'."));
+    }
+
+    [Test]
+    public void AnSdrfNamingABrukerFolderIsToldTheNameTheDepositHoldsItBy()
+    {
+        var given = RawSearch();
+        given.RawFiles.Add(Input("run1.d.zip", "not really spectra"));
+        given.SdrfFile = Sdrf(dataFile: "run1.d");
+        var result = PrideDepositPackage.Build(given, Package);
+        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file").Message,
+            Does.Contain("'run1.d' (it holds 'run1.d.zip')"));
     }
 
     // ---- refusals ----------------------------------------------------------------------------------------------------
@@ -547,6 +567,22 @@ public class PrideDepositPackageTests
         var missing = RawSearch();
         missing.PeakListFiles.Add(Path.Combine(inputs, "gone.mzML"));
         Assert.Throws<FileNotFoundException>(() => PrideDepositPackage.Build(missing, Package));
+
+        // A folder exists, but a deposit takes files: a vendor's raw folder is told the name PRIDE files its zip by.
+        foreach (string name in new[] { "run1.d", "run1.d" + Path.DirectorySeparatorChar, "waters.raw" })
+        {
+            var folder = RawSearch();
+            folder.RawFiles.Add(Path.Combine(inputs, name));
+            Directory.CreateDirectory(folder.RawFiles[^1]);
+            string plain = name.TrimEnd(Path.DirectorySeparatorChar);
+            Assert.That(Assert.Throws<ArgumentException>(() => PrideDepositPackage.Build(folder, Package))!.Message,
+                Does.Contain($"'{plain}' is a folder").And.Contain($"zip it as '{plain}.zip'"));
+        }
+        var sdrfFolder = RawSearch();
+        sdrfFolder.SdrfFile = Path.Combine(inputs, "folder.sdrf.tsv");
+        Directory.CreateDirectory(sdrfFolder.SdrfFile);
+        Assert.That(Assert.Throws<ArgumentException>(() => PrideDepositPackage.Build(sdrfFolder, Package))!.Message,
+            Does.Contain("'folder.sdrf.tsv' is a folder").And.Not.Contain("zip it"));
 
         var noFolder = RawSearch();
         noFolder.AnalysisFolders.Add(Path.Combine(inputs, "nowhere"));

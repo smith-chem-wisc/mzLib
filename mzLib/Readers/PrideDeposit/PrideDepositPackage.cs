@@ -34,7 +34,7 @@ namespace Readers
         /// <summary>
         /// Builds the deposit in <paramref name="packageFolder"/>, which must not exist or must be empty. Throws
         /// <see cref="ArgumentException"/> for inputs PRIDE's rules would not file as their role says (a raw file PRIDE does
-        /// not know, an SDRF not named <c>*.sdrf.tsv</c>, two files of one name), <see cref="FileNotFoundException"/> or
+        /// not know, a folder, an SDRF not named <c>*.sdrf.tsv</c>, two files of one name), <see cref="FileNotFoundException"/> or
         /// <see cref="DirectoryNotFoundException"/> for a missing input, and <see cref="IOException"/> when the package
         /// folder holds anything. What the package lacks or leaves out is reported in the result, not thrown.
         /// </summary>
@@ -73,6 +73,9 @@ namespace Readers
             ".raw", ".mzml", ".mzxml", ".mgf", ".mzml.gz", ".mgf.gz", ".wiff", ".wiff2", ".wiff.scan", ".baf", ".tdf", ".tdf_bin",
             ".tsf", ".tsf_bin", ".d.zip", ".raw.zip", ".msalign", ".ms2", ".dta", ".pkl",
         };
+
+        /// <summary>What a compressed raw file or folder's name gains, in PRIDE's patterns: a Bruker run1.d is deposited as run1.d.zip.</summary>
+        private static readonly string[] CompressedEndings = { ".zip", ".tar.gz", ".7z", ".gz" };
 
         /// <summary>Settings, logs and prose, which name local folders: scanned for them before they are archived.</summary>
         private static readonly string[] TextExtensions =
@@ -185,6 +188,13 @@ namespace Readers
             private void RequireFile(string path)
             {
                 if (string.IsNullOrEmpty(path)) throw new ArgumentException("An input path is empty.", nameof(inputs));
+                if (Directory.Exists(path))
+                {
+                    string folder = Path.GetFileName(path.TrimEnd('\\', '/'));
+                    bool rawZipped = PrideSubmissionCheck.CategoryOf(folder + ".zip") == PrideFileCategory.Raw;
+                    throw new ArgumentException($"The input '{folder}' is a folder, and a deposit takes files only"
+                        + (rawZipped ? $": zip it as '{folder}.zip' first, and give that as a raw file." : "."), nameof(inputs));
+                }
                 if (!File.Exists(path)) throw new FileNotFoundException($"The input '{Path.GetFileName(path)}' does not exist.");
                 ownPaths.Add(Path.GetFullPath(path));
             }
@@ -289,9 +299,15 @@ namespace Readers
                         return new(mzml, AsMzml: true);
                     }
                 }
-                reason = "which is not in the deposit (neither a raw file nor a peak list given), so";
+                reason = CompressedRawOf(fileName) is { } held
+                    ? $"which the deposit holds as '{held.DepositedName}', a form mzLib does not write as mzML for a deposit yet (only Thermo .raw), so"
+                    : "which is not in the deposit (neither a raw file nor a peak list given), so";
                 return null;
             }
+
+            /// <summary>The raw input that is this spectra file or folder compressed (run1.d.zip for run1.d), or null.</summary>
+            private Planned? CompressedRawOf(string fileName) =>
+                CompressedEndings.Select(x => byInputName.GetValueOrDefault(fileName + x)).FirstOrDefault(p => p?.Role == Role.Raw);
 
             private string DatabaseNameOf(string fileName)
             {
@@ -441,10 +457,11 @@ namespace Readers
                         + "deposit a search by a release, which readers can get and run.");
                 var deposited = new HashSet<string>(files.Select(f => f.Name), StringComparer.Ordinal);
                 var absent = sdrf.DataFiles.Where(n => !deposited.Contains(n)).ToList();
+                string Named(string n) => $"'{n}'" + (CompressedRawOf(n) is { } held ? $" (it holds '{held.DepositedName}')" : "");
                 if (absent.Count > 0)
                     Add(PrideCheckSeverity.Warning, "sdrf_data_file", sdrf.FileName,
                         $"The SDRF's {SdrfFacts.DataFileColumn} names {absent.Count} file{(absent.Count == 1 ? "" : "s")} the deposit "
-                        + $"does not hold: {string.Join(", ", absent.Take(5).Select(n => $"'{n}'"))}{(absent.Count > 5 ? ", ..." : "")}.");
+                        + $"does not hold: {string.Join(", ", absent.Take(5).Select(Named))}{(absent.Count > 5 ? ", ..." : "")}.");
             }
 
             // ---- the analysis archive -------------------------------------------------------------------------------
