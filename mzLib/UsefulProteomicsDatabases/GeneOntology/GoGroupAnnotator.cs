@@ -56,7 +56,10 @@ namespace UsefulProteomicsDatabases.GeneOntology
         /// from its protein and lists it in <see cref="UnresolvedGoIds"/>, so one term newer than a pinned go.obo
         /// does not cost the whole run. A protein whose only terms were dropped then reads no_go_terms.
         /// </param>
+        /// <param name="entrapmentIdentifier">The entrapment identifier the database was written and loaded with. Under
+        /// any other, a foreign-proteome entry loses its GO and a member absent from the database is not labelled.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        /// <exception cref="ArgumentException">entrapmentIdentifier is null or empty.</exception>
         /// <exception cref="InvalidDataException">
         /// Unless <paramref name="skipUnknownGoIds"/>, a protein cites a GO id absent from the ontology release --
         /// usually a UniProt release newer than the pinned go.obo. Every missing id is named. A term that is
@@ -70,14 +73,14 @@ namespace UsefulProteomicsDatabases.GeneOntology
             var proteins = annotationProteins as IReadOnlyCollection<Protein> ?? annotationProteins.ToList();
             _ontology = ontology;
             _annotationDbSha256 = annotationDbSha256;
-            _annotation = new GoAccessionAnnotation(ontology, proteins, annotationDbSha256, skipUnknownGoIds);
-            _resolver = new MemberResolver(proteins);
+            _annotation = new GoAccessionAnnotation(ontology, proteins, annotationDbSha256, skipUnknownGoIds, entrapmentIdentifier);
+            _resolver = new MemberResolver(proteins, entrapmentIdentifier);
         }
 
         /// <summary>
         /// Builds the annotator from a database's annotation and its member resolver, so a caller that also
         /// writes the per-database and per-deposit tables reads the database once. Both must be built from the
-        /// same database's proteins.
+        /// same database's proteins, with the same entrapment identifier.
         /// </summary>
         /// <exception cref="ArgumentNullException">Either argument is null.</exception>
         public GoGroupAnnotator(GoAccessionAnnotation annotation, MemberResolver resolver)

@@ -61,14 +61,21 @@ namespace UsefulProteomicsDatabases.Annotation
     {
         private readonly HashSet<string> _accessions = new(StringComparer.Ordinal);
         private readonly HashSet<string> _entrapment = new(StringComparer.Ordinal);
+        private readonly string _entrapmentIdentifier;
 
         /// <param name="databaseProteins">The annotation database's proteins, typically every target protein of
         /// the searched UniProt XML. Decoys are ignored: they are not entries.</param>
+        /// <param name="entrapmentIdentifier">The entrapment identifier the database was written and loaded with. A
+        /// member the database does not hold is labelled entrapment by its name alone, under this identifier or the
+        /// default one. It decides the label only, never which entry a member takes.</param>
         /// <exception cref="ArgumentNullException">databaseProteins is null.</exception>
+        /// <exception cref="ArgumentException">entrapmentIdentifier is null or empty.</exception>
         public MemberResolver(IEnumerable<Protein> databaseProteins,
             string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(databaseProteins);
+            ArgumentException.ThrowIfNullOrEmpty(entrapmentIdentifier);
+            _entrapmentIdentifier = entrapmentIdentifier;
             foreach (var protein in databaseProteins)
             {
                 if (protein == null || protein.IsDecoy)
@@ -86,9 +93,15 @@ namespace UsefulProteomicsDatabases.Annotation
         /// <summary>True when the database holds this accession as an entry.</summary>
         public bool Contains(string accession) => accession != null && _accessions.Contains(accession);
 
-        /// <summary>True when the member is entrapment by the loader's accession rule or the database's mark.</summary>
+        /// <summary>
+        /// True when the member is entrapment by the loader's accession rule, under the resolver's entrapment identifier
+        /// or the default one, or by the database's mark.
+        /// </summary>
         public bool IsEntrapment(string accession) =>
-            accession != null && (ProteinDbLoader.IsEntrapmentAccession(accession) || _entrapment.Contains(accession));
+            accession != null
+            && (ProteinDbLoader.IsEntrapmentAccession(accession, _entrapmentIdentifier)
+                || ProteinDbLoader.IsEntrapmentAccession(accession)
+                || _entrapment.Contains(accession));
 
         /// <summary>
         /// Resolves one member. A member in the database is itself. Otherwise a sequence variant takes the
