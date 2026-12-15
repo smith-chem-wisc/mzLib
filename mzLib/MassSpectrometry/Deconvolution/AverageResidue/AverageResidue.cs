@@ -50,4 +50,31 @@ public abstract class AverageResidue : IEquatable<AverageResidue>
     protected virtual void AddHashCodes(HashCode hash) { }
 
     #endregion
+
+    /// <summary>
+    /// The theoretical isotopic envelope this model predicts for a species of the given monoisotopic mass:
+    /// the precomputed entry whose most-intense mass is closest to <paramref name="monoisotopicMass"/>, in
+    /// ascending mass order, shifted so the entry's monoisotopic mass sits at <paramref name="monoisotopicMass"/>.
+    /// </summary>
+    /// <param name="monoisotopicMass">A monoisotopic mass, in daltons.</param>
+    /// <returns>New arrays the caller may modify. They start at the lightest isotopologue the model kept, which
+    /// is not the monoisotopic peak for large species (above about 31 kDa for <see cref="Averagine"/>), so do
+    /// not read index 0 as monoisotopic there.</returns>
+    public (double[] Masses, double[] Intensities) GetTheoreticalEnvelope(double monoisotopicMass)
+    {
+        int index = GetMostIntenseMassIndex(monoisotopicMass);
+        double[] modelMasses = GetAllTheoreticalMasses(index);
+        double[] masses = (double[])modelMasses.Clone();
+        double[] intensities = (double[])GetAllTheoreticalIntensities(index).Clone();
+
+        // The model arrays are most intense first, so modelMasses[0] is the apex.
+        double shift = monoisotopicMass - (modelMasses[0] - GetDiffToMonoisotopic(index));
+        Array.Sort(masses, intensities);
+        for (int i = 0; i < masses.Length; i++)
+        {
+            masses[i] += shift;
+        }
+
+        return (masses, intensities);
+    }
 }
