@@ -30,7 +30,8 @@ public sealed record RetentionTimeObservation(
 /// <summary>
 /// One observation's prediction error after its run's calibration: observed time mapped onto iRT, minus the predicted
 /// iRT. Positive means the peptidoform eluted later than predicted. Null when the model refused it.
-/// <see cref="PredictedIrt"/> places it on the gradient, for matching the reference by elution position.
+/// <see cref="PredictedIrt"/> places it on the gradient, for matching the reference by elution position, and
+/// <see cref="CalibrationFold"/> says which of its run's calibrations scored it, for matching the reference by calibration.
 /// </summary>
 public sealed record RetentionTimeResidual(
     string Peptidoform,
@@ -39,7 +40,8 @@ public sealed record RetentionTimeResidual(
     string LabelClass,
     string ModificationClass,
     double? ResidualIrt,
-    double? PredictedIrt = null);
+    double? PredictedIrt = null,
+    int CalibrationFold = 0);
 
 /// <param name="ParityMargin">The most a class's spread or P90 may exceed the reference's, as a ratio (the upper bound).</param>
 /// <param name="BiasMargin">The most a class's bias may differ from the reference's, as a fraction of the reference spread.</param>
@@ -61,8 +63,8 @@ public sealed record RetentionTimeResidual(
 /// <param name="Calibration">How each run is calibrated; <see cref="IrtCalibration"/>'s defaults when null.</param>
 /// <param name="ElutionStrata">
 /// Quantile bands of predicted retention (over a label class's unmodified rows) the reference is matched in, as well as
-/// by run: prediction error grows along the gradient, so a class is compared with reference rows that elute where it
-/// does. 1 matches by run alone; rows without a prediction count as one band.
+/// by run and calibration: prediction error grows along the gradient, so a class is compared with reference rows that
+/// elute where it does. 1 matches by run and calibration alone; rows without a prediction count as one band.
 /// </param>
 public sealed record RetentionTimeParityOptions(
     double ParityMargin = 1.10,
@@ -140,7 +142,8 @@ public sealed record RetentionTimeParityReport(
 /// modified or not, is scored cross-fitted, by a calibration that never saw its base sequence. So the reference is not
 /// flattered by its own fit, nor a class by more anchors than the reference had.</item>
 /// <item>A class's bias is its median residual. Its spread is 1.4826 × the median absolute deviation, and its P90 is the
-/// 90th percentile of absolute deviation. Both are compared with the reference, weighted run by run as the class is.</item>
+/// 90th percentile of absolute deviation. Both are compared with the reference, weighted as the class is: by run, by which
+/// of the run's calibrations scored the row, and by elution position.</item>
 /// <item>Intervals come from a seeded bootstrap of peptidoforms within each deposit. The deposits themselves are held
 /// fixed, so a verdict is about the deposits judged (see <see cref="Judge"/>).</item>
 /// </list>
@@ -321,10 +324,12 @@ public static class RetentionTimeParity
 
         return run.Select(o =>
         {
+            int fold = Fold(o.BaseSequence, options);
             double? residual = null;
             if (o.PredictedIrt is { } predicted)
-                residual = withoutFold[Fold(o.BaseSequence, options)].ToIrt(o.ObservedRt).Value - predicted.Value;
-            return new RetentionTimeResidual(o.Peptidoform, o.Run, o.Deposit, o.LabelClass, o.ModificationClass, residual, o.PredictedIrt?.Value);
+                residual = withoutFold[fold].ToIrt(o.ObservedRt).Value - predicted.Value;
+            return new RetentionTimeResidual(o.Peptidoform, o.Run, o.Deposit, o.LabelClass, o.ModificationClass, residual,
+                o.PredictedIrt?.Value, fold);
         }).ToList();
     }
 
@@ -368,17 +373,23 @@ public static class RetentionTimeParity
             && all.Select(r => r.Deposit).Distinct().Count() >= options.MinimumDeposits;
         int runCount = scored.Select(r => (r.Deposit, r.Run)).Distinct().Count();
 
-        // Cells (a run and a band of predicted retention, contract v1.4) are numbered so a resample can count them; only
-        // reference rows in the class's deposits can carry weight
+        // Cells (one of a run's calibrations and a band of predicted retention) are numbered so a resample can count them;
+        // only reference rows in the class's deposits can carry weight. Matched by run and band alone (contract v1.4), a
+        // cell's few reference rows would each count for many, though each was left out of its own calibration and so had
+        // fewer neighbours there than the class's rows: in runs of 50 anchors the reference looked 2 to 4% worse than it is
         int bands = cuts.Length + 1;
-        var runIndex = new Dictionary<(string Deposit, string Run), int>();
-        int CellOf(RetentionTimeResidual r) =>
-            (runIndex.TryGetValue((r.Deposit, r.Run), out int i) ? i : runIndex[(r.Deposit, r.Run)] = runIndex.Count) * bands
-            + ElutionBand(r.PredictedIrt, cuts);
+        var calibrationIndex = new Dictionary<(string Deposit, string Run, int Fold), int>();
+        int CellOf(RetentionTimeResidual r)
+        {
+            var calibration = (r.Deposit, r.Run, r.CalibrationFold);
+            if (!calibrationIndex.TryGetValue(calibration, out int i))
+                calibrationIndex[calibration] = i = calibrationIndex.Count;
+            return i * bands + ElutionBand(r.PredictedIrt, cuts);
+        }
         var classDeposits = scored.Select(r => r.Deposit).ToHashSet();
         var classGroups = PeptidoformGroups(scored, CellOf);
         var referenceGroups = PeptidoformGroups(reference.Where(r => classDeposits.Contains(r.Deposit)), CellOf);
-        int cells = runIndex.Count * bands;
+        int cells = calibrationIndex.Count * bands;
 
         var estimate = Compare(Flatten(classGroups), Flatten(referenceGroups), cells);
         bool referenceInClassRuns = !double.IsNaN(estimate.Reference.Bias);

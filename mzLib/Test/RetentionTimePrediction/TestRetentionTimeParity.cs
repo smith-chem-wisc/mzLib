@@ -197,6 +197,31 @@ public class TestRetentionTimeParity
     }
 
     /// <summary>
+    /// The folds of one run have calibrations of their own, so the reference is matched to the class by fold too: a class row
+    /// is compared with reference rows the same calibration scored.
+    /// </summary>
+    [Test]
+    public void TheReferenceIsAlsoWeightedByCalibrationFoldAsTheClassIs()
+    {
+        // As above, with two folds of one run for the two runs: fold 0 scored 3 class rows and fold 1 scored 1.
+        RetentionTimeResidual Scored(string modification, int fold, string peptidoform, double residual) =>
+            Row(modification, 1, 0, peptidoform, residual) with { CalibrationFold = fold };
+        var rows = new List<RetentionTimeResidual>
+        {
+            Scored(Phospho, 0, "M1", 0), Scored(Phospho, 0, "M2", 0), Scored(Phospho, 0, "M3", 0), Scored(Phospho, 1, "M4", 0),
+            Scored(RetentionTimeParity.Unmodified, 0, "R1", 1), Scored(RetentionTimeParity.Unmodified, 0, "R2", 2),
+            Scored(RetentionTimeParity.Unmodified, 1, "R3", 10), Scored(RetentionTimeParity.Unmodified, 1, "R4", 20),
+            Scored(RetentionTimeParity.Unmodified, 1, "R5", 30), Scored(RetentionTimeParity.Unmodified, 1, "R6", 40),
+        };
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows));
+
+        Assert.That(row.ReferenceBias, Is.EqualTo(2), "unmatched by fold it would be 10");
+        Assert.That(row.ReferenceSpread, Is.EqualTo(1.4826).Within(1e-12));
+        Assert.That(row.Runs, Is.EqualTo(1), "a fold is not a run");
+    }
+
+    /// <summary>
     /// Contract v1.4 (iRT D19): prediction error grows along the gradient, so the reference is matched to the class by
     /// decile of predicted retention as well as by run. A class that elutes late, with the late reference's own error, is
     /// at parity matched that way; matched by run alone it looks worse than it is.
@@ -679,9 +704,12 @@ public class TestRetentionTimeParity
         Assert.Throws<ArgumentOutOfRangeException>(() => RetentionTimeParity.Residuals([], options));
     }
 
-    /// <summary>Each residual carries its observation's prediction, so the reference can be matched by elution position.</summary>
+    /// <summary>
+    /// Each residual carries its observation's prediction and the fold whose calibration scored it, so the reference can be
+    /// matched by elution position and by calibration.
+    /// </summary>
     [Test]
-    public void ResidualsCarryTheirPrediction()
+    public void ResidualsCarryTheirPredictionAndFold()
     {
         var observations = Run(new Random(5), "r", "PXD000001", unmodified: 80, modified: 20, noiseSd: 0.5);
 
@@ -690,6 +718,7 @@ public class TestRetentionTimeParity
         var predicted = observations.ToDictionary(o => o.Peptidoform, o => o.PredictedIrt?.Value);
         Assert.That(residuals.Where(r => r.ResidualIrt.HasValue), Is.Not.Empty);
         Assert.That(residuals.All(r => r.PredictedIrt == predicted[r.Peptidoform]), Is.True);
+        Assert.That(residuals.Select(r => r.CalibrationFold).Distinct(), Is.EquivalentTo(new[] { 0, 1, 2, 3, 4 }));
     }
 
     [Test]
