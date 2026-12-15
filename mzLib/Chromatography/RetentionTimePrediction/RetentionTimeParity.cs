@@ -497,7 +497,10 @@ public static class RetentionTimeParity
             Groups = order.Select(i => members[i]).ToArray();
         }
 
-        /// <summary>Within every deposit, draws as many peptidoforms as it has, with replacement (the draws <see cref="Draw"/> makes).</summary>
+        /// <summary>
+        /// Within every deposit, draws as many peptidoforms as it has, with replacement. The count applies to all of a
+        /// peptidoform's rows.
+        /// </summary>
         public void Draw(Random random, int[] counts)
         {
             Array.Clear(counts);
@@ -509,15 +512,6 @@ public static class RetentionTimeParity
 
     private static List<(int Run, double Value)> Flatten((int Run, double Value)[][][] groups) =>
         groups.SelectMany(d => d.SelectMany(g => g)).ToList();
-
-    /// <summary>Draws, within every deposit, as many peptidoforms as it has, with replacement, carrying all their rows.</summary>
-    private static void Draw((int Run, double Value)[][][] groups, Random random, List<(int Run, double Value)> drawn)
-    {
-        drawn.Clear();
-        foreach (var deposit in groups)
-            for (int k = 0; k < deposit.Length; k++)
-                drawn.AddRange(deposit[random.Next(deposit.Length)]);
-    }
 
     internal readonly record struct Summary(double Bias, double Spread, double P90);
 
