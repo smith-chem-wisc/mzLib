@@ -40,6 +40,28 @@ public class TestChronologerPtm
         Assert.That(ptm.PredictRetentionTimeEquivalent(peptide, out _), Is.Not.Null.And.Matches<double?>(v => double.IsFinite(v!.Value)));
     }
 
+    /// <summary>
+    /// The ubiquitin remnant labelled after digestion, named as mzLib's Mods.txt names it, encodes to its own slot in either
+    /// mode. Without the name, RemoveIncompatibleElements (the mode MetaMorpheus uses) would drop the remnant and encode a
+    /// bare K, with no error.
+    /// </summary>
+    [TestCase("TMT18-GG", "-PEPTIDEhGR_")]
+    [TestCase("TMT10-GG", "-PEPTIDEiGR_")]
+    public void ItEncodesTheLabelledUbiquitinRemnantToItsSlot(string remnant, string expected)
+    {
+        var peptide = new SequenceOnly($"PEPTIDEK[Trypsin Digested:{remnant} (Ubiquitination Site) on K]GR", "PEPTIDEKGR");
+        Assert.Multiple(() =>
+        {
+            foreach (var mode in new[] { SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements })
+            {
+                using var ptm = ChronologerRetentionTimePredictor.CreatePtm(mode);
+
+                Assert.That(ptm.GetFormattedSequence(peptide, out var failureReason), Is.EqualTo(expected), mode.ToString());
+                Assert.That(failureReason, Is.Null, mode.ToString());
+            }
+        });
+    }
+
     [Test]
     public void ItPredictsUnmodifiedPeptidesAsThePublishedWeightsDo()
     {

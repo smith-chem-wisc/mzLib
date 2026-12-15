@@ -96,6 +96,15 @@ mzLib/Test/DataFiles/PXD*.mzid -text
 mzLib/Test/DataFiles/PXD*.mzid.gz binary
 
 ###############################################################################
+# mzTab fixtures from public deposits and test suites, cut to whole original
+# lines, see mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/MZTAB_PROVENANCE.md.
+# The MaxQuant excerpt is CRLF and the others LF, as published; the mzML is the
+# OpenMS input, whole.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzTab -text
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzML -text
+
+###############################################################################
 # Spectronaut exports cut from public MassIVE deposits, see
 # mzLib/Test/FileReadingTests/ExternalFileTypes/SPECTRONAUT_PROVENANCE.md. Every kept
 # line is the deposited bytes, CRLF included, so the readers are tested against what

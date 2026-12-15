@@ -49,6 +49,8 @@ namespace Readers
         DiaPeptideTsv,
         DenovoMappingResult,
         SiteOccupancyTsv,
+        MzTab,
+        MzTabGz,
         SpectronautProteinGroupReport,
         SpectronautPrecursorReport,
         SpectronautTricReport,
@@ -132,6 +134,9 @@ namespace Readers
                 // The site-occupancy table, under either of MetaMorpheus's names for it: AllSiteOccupancy.tsv (DDA)
                 // and AllDiaSiteOccupancy.tsv (DIA).
                 SupportedFileType.SiteOccupancyTsv => "SiteOccupancy.tsv",
+                // The same extension as CasanovoMzTab: ParseFileType tells them apart by content
+                SupportedFileType.MzTab => ".mztab",
+                SupportedFileType.MzTabGz => ".mztab.gz",
                 // Spectronaut writes several report grains under the same "_Report.tsv" name (and as tab-text .xls or,
                 // from Spectronaut 10, comma .csv), so like DIA-NN's these are conventional names only: the grain is
                 // recognized by the header, never by the name. The TRIC, PTM site and condition setup names are
@@ -336,6 +341,14 @@ namespace Readers
                     // what precedes it. PRIDE serves most mzIdentML compressed.
                     if (filePath.EndsWith(SupportedFileType.MzIdentMLGz.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.MzIdentMLGz;
+                    // PRIDE serves mzTab compressed too. Its version is read through the gzip, as for a plain .mztab.
+                    if (filePath.EndsWith(SupportedFileType.MzTabGz.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                    {
+                        // CasanovoMzTabFile reads only uncompressed files, and MzTabFile would misread its sequences
+                        if (MzTabFile.IsCasanovo(filePath))
+                            throw new MzLibException($"MzTab file type not supported: '{filePath}' is a compressed Casanovo file. Decompress it first: its reader takes only uncompressed files.");
+                        return MzTabFile.DetectFileType(filePath);
+                    }
                     throw new MzLibException("Gz file type not supported");
 
                 case ".parquet":
@@ -346,16 +359,10 @@ namespace Readers
                     throw new MzLibException("Parquet file type not supported");
 
                 case ".mztab":
-                    using (var reader = new StreamReader(filePath))
-                    {
-                        for (int i = 0; i < 5 && !reader.EndOfStream; i++)
-                        {
-                            var line = reader.ReadLine();
-                            if (line != null && line.Contains("casanovo", StringComparison.InvariantCultureIgnoreCase))
-                                return SupportedFileType.CasanovoMzTab;
-                        }
-                    }
-                    throw new MzLibException("MzTab file type not supported");
+                    if (MzTabFile.IsCasanovo(filePath))
+                        return SupportedFileType.CasanovoMzTab;
+                    // Any other mzTab 1.0 file, from its mzTab-version; mzTab-M and pre-1.0 files throw
+                    return MzTabFile.DetectFileType(filePath);
 
                 default:
                     throw new MzLibException("File type not supported");
@@ -416,6 +423,8 @@ namespace Readers
                 SupportedFileType.DiaPeptideTsv => typeof(DiaPeptideFile),
                 SupportedFileType.DenovoMappingResult => typeof(DeNovoMappingResultFile),
                 SupportedFileType.SiteOccupancyTsv => typeof(SiteOccupancyFile),
+                SupportedFileType.MzTab => typeof(MzTabFile),
+                SupportedFileType.MzTabGz => typeof(MzTabFile),
                 SupportedFileType.SpectronautProteinGroupReport => typeof(SpectronautProteinGroupReportFile),
                 SupportedFileType.SpectronautPrecursorReport => typeof(SpectronautPrecursorReportFile),
                 SupportedFileType.SpectronautTricReport => typeof(SpectronautTricReportFile),
