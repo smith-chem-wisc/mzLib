@@ -69,7 +69,7 @@ namespace Test.FileReadingTests.ExternalFileReading
 
         private string Gzipped(string name)
         {
-            string path = Path.Combine(_outputDirectory, name + ".gz");
+            string path = Path.Combine(_outputDirectory, Path.GetFileName(name) + ".gz");
             using var source = File.OpenRead(Fixture(name));
             using var target = File.Create(path);
             using var gzip = new GZipStream(target, CompressionLevel.Optimal);
@@ -481,6 +481,24 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(compressed.Results.Select(p => (p.PsmId, p.FullSequence, p.Accession, p.OneBasedScanNumber)),
                 Is.EqualTo(plain.Select(p => (p.PsmId, p.FullSequence, p.Accession, p.OneBasedScanNumber))));
             Assert.That(FileReader.ReadResultFile(gz), Is.TypeOf<MzTabFile>());
+        }
+
+        /// <summary>
+        /// CasanovoMzTabFile reads only uncompressed files, and MzTabFile would take Casanovo 5.0's "M[Oxidation]" for
+        /// base sequence, so detection refuses the compressed file. Uncompressed, the same files are CasanovoMzTab.
+        /// </summary>
+        [TestCase("Casanovo_5.0.0.mztab")]
+        [TestCase("Casanovo_5.2.2.mztab")]
+        [TestCase("Casanovo_5.2.2_mzML.mztab")]
+        public void AGzippedCasanovoFileIsRefused(string name)
+        {
+            string plain = Path.Combine("..", name);
+            string gz = Gzipped(plain);
+
+            Assert.That(Fixture(plain).ParseFileType(), Is.EqualTo(SupportedFileType.CasanovoMzTab));
+            var e = Assert.Throws<MzLibException>(() => gz.ParseFileType());
+            Assert.That(e!.Message, Does.Contain("Casanovo").And.Contain("Decompress it first").And.Contain(gz));
+            Assert.Throws<MzLibException>(() => FileReader.ReadResultFile(gz));
         }
 
         /// <summary>

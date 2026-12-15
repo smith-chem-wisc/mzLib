@@ -17,7 +17,8 @@ namespace Readers.ExternalResults.ResultFiles;
 /// <remarks>
 /// <para>
 /// mzTab-M (metabolomics, 2.0.0-M) is a different format and is refused, as is a pre-1.0 file with no mzTab-version.
-/// Casanovo's de novo dialect has its own reader, <see cref="CasanovoMzTabFile"/>, which file-type detection picks.
+/// Casanovo's de novo dialect has its own reader, <see cref="CasanovoMzTabFile"/>, which file-type detection picks. That
+/// reader takes only uncompressed files, so detection refuses a compressed one.
 /// </para>
 /// <para>
 /// One PSM is the rows that share PSM_ID, spectra_ref, sequence and modifications. <see cref="ResultFile{TResult}.Results"/>
@@ -157,6 +158,25 @@ public class MzTabFile : ResultFile<MzTabPsm>, IResultFile
     /// <exception cref="NotSupportedException">Always.</exception>
     public override void WriteResults(string outputPath) =>
         throw new NotSupportedException("Writing mzTab is not supported; MzTabFile only reads it.");
+
+    /// <summary>
+    /// True when one of the first five lines of an .mztab or .mztab.gz file names Casanovo, whose de novo dialect
+    /// <see cref="CasanovoMzTabFile"/> reads.
+    /// </summary>
+    /// <exception cref="MzLibException">The file could not be read.</exception>
+    internal static bool IsCasanovo(string path)
+    {
+        using var reader = Open(path);
+        for (int i = 0; i < 5 && ReadLine(reader, path) is { } line; i++)
+        {
+            if (line.Contains("casanovo", StringComparison.InvariantCultureIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The file type of an .mztab or .mztab.gz file that is not Casanovo's, from its mzTab-version.
