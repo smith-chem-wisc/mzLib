@@ -44,9 +44,12 @@ public sealed record RetentionTimeResidual(
 /// <param name="ParityMargin">The most a class's spread or P90 may exceed the reference's, as a ratio (the upper bound).</param>
 /// <param name="BiasMargin">The most a class's bias may differ from the reference's, as a fraction of the reference spread.</param>
 /// <param name="NonInferiorityMargin">The most a candidate model's reference spread or P90 may exceed a baseline's.</param>
-/// <param name="MinimumPeptidoforms">Fewer scored peptidoforms than this leave a class insufficient.</param>
-/// <param name="MinimumDeposits">Fewer deposits than this leave a class insufficient.</param>
-/// <param name="MinimumCoverage">A smaller share of a class's peptidoforms predicted leaves it at partial coverage.</param>
+/// <param name="MinimumPeptidoforms">Fewer scored peptidoforms than this leave a class insufficient, or at partial coverage (below).</param>
+/// <param name="MinimumDeposits">Fewer scored deposits than this leave a class insufficient, or at partial coverage (below).</param>
+/// <param name="MinimumCoverage">
+/// A smaller share of a class's peptidoforms predicted leaves it at partial coverage, if the peptidoforms seen, refused
+/// ones included, meet both minimums. If they do not, the class is insufficient whatever the model predicts.
+/// </param>
 /// <param name="MinimumAnchors">A run with fewer reference anchors than this is not calibrated, so not scored.</param>
 /// <param name="CrossFitFolds">Folds over base sequences: each anchor is scored by a calibration fitted without its fold.</param>
 /// <param name="BootstrapResamples">Resamples behind each interval.</param>
@@ -85,7 +88,7 @@ public enum ParityVerdict
     /// <summary>At least one bound did not hold.</summary>
     Fail,
 
-    /// <summary>Too few peptidoforms or deposits to judge; never a pass.</summary>
+    /// <summary>Too few peptidoforms or deposits to judge, unless too many refusals are why (<see cref="PartialCoverage"/>); never a pass.</summary>
     Insufficient,
 
     /// <summary>The model refused too many of the class's peptidoforms to judge; never a pass.</summary>
@@ -367,6 +370,9 @@ public static class RetentionTimeParity
         int seenPeptidoforms = all.Select(r => r.Peptidoform).Distinct().Count();
         double coverage = seenPeptidoforms == 0 ? 0 : peptidoforms / (double)seenPeptidoforms;
         int deposits = scored.Select(r => r.Deposit).Distinct().Count();
+        // Refusals are the reason a class cannot be judged only when the data hold enough of it without them
+        bool refusedTooMany = coverage < options.MinimumCoverage && seenPeptidoforms >= options.MinimumPeptidoforms
+            && all.Select(r => r.Deposit).Distinct().Count() >= options.MinimumDeposits;
         int runCount = scored.Select(r => (r.Deposit, r.Run)).Distinct().Count();
 
         // Cells (a run and a band of predicted retention, contract v1.4) are numbered so a resample can count them; only
@@ -384,8 +390,8 @@ public static class RetentionTimeParity
         var estimate = Compare(Flatten(classGroups), Flatten(referenceGroups), cells);
         bool referenceInClassRuns = !double.IsNaN(estimate.Reference.Bias);
         if (peptidoforms < options.MinimumPeptidoforms || deposits < options.MinimumDeposits || !referenceInClassRuns)
-            return Row(ParityVerdict.Insufficient, Unresampled(estimate.SpreadRatio), Unresampled(estimate.P90Ratio),
-                Unresampled(estimate.BiasDifference));
+            return Row(refusedTooMany ? ParityVerdict.PartialCoverage : ParityVerdict.Insufficient, Unresampled(estimate.SpreadRatio),
+                Unresampled(estimate.P90Ratio), Unresampled(estimate.BiasDifference));
 
         // Each resample draws peptidoforms within deposits, as Compare would see the drawn rows, but as counts over rows
         // sorted once: a scan per resample instead of a copy and two sorts of the whole reference
@@ -429,7 +435,7 @@ public static class RetentionTimeParity
         var spreadRatio = Interval(estimate.SpreadRatio, spreadRatios, options.IntervalLevel);
         var p90Ratio = Interval(estimate.P90Ratio, p90Ratios, options.IntervalLevel);
         var biasDifference = Interval(estimate.BiasDifference, biasDifferences, options.IntervalLevel);
-        ParityVerdict verdict = coverage < options.MinimumCoverage ? ParityVerdict.PartialCoverage
+        ParityVerdict verdict = refusedTooMany ? ParityVerdict.PartialCoverage
             : spreadRatio.Upper <= options.ParityMargin && p90Ratio.Upper <= options.ParityMargin
               && biasDifference.Upper <= options.BiasMargin * estimate.Reference.Spread ? ParityVerdict.Pass
             : ParityVerdict.Fail;

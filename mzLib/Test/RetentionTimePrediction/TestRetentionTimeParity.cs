@@ -442,6 +442,30 @@ public class TestRetentionTimeParity
     }
 
     /// <summary>
+    /// A class the data hold enough of, left short by the model's refusals, is at partial coverage: the model is what is
+    /// missing. One with too little data whatever the model predicts stays insufficient.
+    /// </summary>
+    [TestCase(0, 1500, 4, ParityVerdict.PartialCoverage)]   // every peptidoform refused
+    [TestCase(900, 1100, 4, ParityVerdict.PartialCoverage)] // 2,000 seen, 900 left to score
+    [TestCase(600, 200, 4, ParityVerdict.Insufficient)]     // 800 seen: too few had none been refused
+    [TestCase(0, 1500, 2, ParityVerdict.Insufficient)]      // 2 deposits: too few had none been refused
+    [TestCase(980, 40, 4, ParityVerdict.Insufficient)]      // 96% predicted, so coverage holds, but 980 are too few
+    public void RefusalsThatLeaveAClassShortArePartialCoverage(int predicted, int refused, int deposits, ParityVerdict expected)
+    {
+        var random = new Random(15);
+        var rows = Study(random, Gaussian, deposits, classPerDeposit: 0, referencePerDeposit: 100);
+        for (int i = 0; i < predicted + refused; i++)
+            rows.Add(Row(Phospho, i % deposits, 0, $"MOD{i}", i < predicted ? Gaussian(random) : null));
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows, new RetentionTimeParityOptions(BootstrapResamples: 20)));
+
+        Assert.That(row.Verdict, Is.EqualTo(expected));
+        Assert.That(row.Coverage, Is.EqualTo(predicted / (double)(predicted + refused)));
+        Assert.That(row.Peptidoforms, Is.EqualTo(predicted), "the peptidoforms scored, not those seen");
+        Assert.That(row.SpreadRatio.Upper, Is.NaN, "nothing is resampled below the minimum");
+    }
+
+    /// <summary>
     /// Coverage counts peptidoforms, not observations: a predicted peptidoform seen in 40 runs weighs no more than a
     /// refused one seen once, and the reverse.
     /// </summary>
