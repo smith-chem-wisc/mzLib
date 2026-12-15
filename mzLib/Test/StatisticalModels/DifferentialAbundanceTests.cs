@@ -133,6 +133,24 @@ public class DifferentialAbundanceTests
     }
 
     [Test]
+    public void LinearModel_HasFullColumnRankIsTheTestFitApplies()
+    {
+        var y = ToMatrix(1, 4, (_, s) => s);
+        var full = InterceptAndSlope(new[] { 1.0, 2, 3, 5 });
+        var redundant = ToMatrix(4, 2, (i, j) => j == 0 ? 1 : 3);
+        double[] tic = Enumerable.Range(0, 4).Select(i => 1e8 * (1 + 0.1 * i)).ToArray();
+
+        Assert.That(LinearModel.HasFullColumnRank(full), Is.True);
+        Assert.DoesNotThrow(() => LinearModel.Fit(y, full));
+        Assert.That(LinearModel.HasFullColumnRank(redundant), Is.False);
+        Assert.Throws<ArgumentException>(() => LinearModel.Fit(y, redundant));
+        Assert.That(LinearModel.HasFullColumnRank(InterceptAndSlope(tic)), Is.True, "independent of column units");
+        Assert.That(LinearModel.HasFullColumnRank(ToMatrix(2, 3, (i, j) => i == j ? 1 : 0)), Is.False, "fewer rows than columns");
+        Assert.Throws<ArgumentException>(() => LinearModel.HasFullColumnRank(new double[3, 0]));
+        Assert.Throws<ArgumentException>(() => LinearModel.HasFullColumnRank(ToMatrix(3, 1, (i, _) => i == 0 ? double.NaN : 1)));
+    }
+
+    [Test]
     public void LinearModel_RankTestIsIndependentOfColumnUnits()
     {
         // An intercept beside a covariate on a raw-intensity scale (about 1e8, e.g. total ion current). R[0,0] is
@@ -225,6 +243,46 @@ public class DifferentialAbundanceTests
         Assert.That(q.All(v => v <= 1));
     }
 
+    /// <summary>
+    /// Two of three families selected, so the level is 0.05·2/3. A selected family is adjusted within itself, as
+    /// <see cref="MultipleTesting.BenjaminiHochberg"/> alone would; the one not selected gets NaN throughout.
+    /// </summary>
+    [Test]
+    public void BenjaminiBogomolov_AdjustsOnlySelectedFamilies_AtTheShrunkenLevel()
+    {
+        var r = MultipleTesting.BenjaminiBogomolov(
+            new[] { new[] { 0.01, 0.04 }, new[] { 0.2 }, new[] { 0.03, 0.002, 0.5 } },
+            new[] { true, false, true });
+        Assert.That(r.Families, Is.EqualTo(3));
+        Assert.That(r.Selected, Is.EqualTo(2));
+        Assert.That(r.Level, Is.EqualTo(0.05 * 2 / 3).Within(1e-17));
+        Assert.That(r.Adjusted[0], Is.EqualTo(new[] { 0.02, 0.04 }).Within(1e-15));
+        Assert.That(r.Adjusted[1].All(double.IsNaN));
+        Assert.That(r.Adjusted[2], Is.EqualTo(new[] { 0.045, 0.006, 0.5 }).Within(1e-15));
+    }
+
+    [Test]
+    public void BenjaminiBogomolov_WithNoFamilySelected_HasNoLevel()
+    {
+        var r = MultipleTesting.BenjaminiBogomolov(new[] { new[] { 0.01 }, new[] { 0.02 } }, new[] { false, false });
+        Assert.That(r.Selected, Is.EqualTo(0));
+        Assert.That(double.IsNaN(r.Level));
+        Assert.That(r.Adjusted.SelectMany(a => a).All(double.IsNaN));
+    }
+
+    [Test]
+    public void BenjaminiBogomolov_MismatchedFlagsOrALevelOutsideZeroAndOne_IsRefused()
+    {
+        Assert.That(() => MultipleTesting.BenjaminiBogomolov(new[] { new[] { 0.01 } }, new[] { true, false }),
+            Throws.ArgumentException.With.Message.Contains("2 selection flags for 1 families"));
+        Assert.That(() => MultipleTesting.BenjaminiBogomolov(new[] { new[] { 0.01 } }, new[] { true }, 1.0),
+            Throws.TypeOf<ArgumentOutOfRangeException>());
+        Assert.That(() => MultipleTesting.BenjaminiBogomolov(new[] { new[] { 0.01 } }, new[] { true }, 0.0),
+            Throws.TypeOf<ArgumentOutOfRangeException>());
+        Assert.That(() => MultipleTesting.BenjaminiBogomolov(new double[][] { null! }, new[] { true }),
+            Throws.ArgumentNullException.With.Message.Contains("Family 0 is null"));
+    }
+
     // ---- RandomEffectsMeta ----------------------------------------------------------------------
 
     [Test]
@@ -257,6 +315,77 @@ public class DifferentialAbundanceTests
         Assert.That(r.Estimate, Is.EqualTo(0.4).Within(1e-15));
         Assert.That(r.StandardError, Is.EqualTo(0.1).Within(1e-15));
         Assert.That(double.IsNaN(r.ISquared) && double.IsNaN(r.LeaveOneOutMaxDelta));
+    }
+
+    /// <summary>
+    /// Two studies, 1 and 2, each with standard error 1: Q = 0.5 &lt; k − 1, so τ² = 0 and the pooled estimate is 1.5.
+    /// DerSimonian–Laird's standard error is √(1/2); Hartung–Knapp's is √((0.25 + 0.25) / (1 · 2)) = 0.5, narrower, but
+    /// referred to t(1), the Cauchy: p = 1 − 2·atan(3)/π and the 95% half-width is 0.5·tan(0.475π).
+    /// </summary>
+    [Test]
+    public void RandomEffectsMeta_HartungKnappWorkedExample()
+    {
+        var r = RandomEffectsMeta.Pool(new[] { 1.0, 2.0 }, new[] { 1.0, 1.0 }, inference: RandomEffectsInference.HartungKnapp);
+        Assert.That(r.Inference, Is.EqualTo(RandomEffectsInference.HartungKnapp));
+        Assert.That(r.DegreesOfFreedom, Is.EqualTo(1));
+        Assert.That(r.Tau2, Is.EqualTo(0));
+        Assert.That(r.Estimate, Is.EqualTo(1.5).Within(1e-15));
+        Assert.That(r.StandardError, Is.EqualTo(0.5).Within(1e-15));
+        Assert.That(r.PValue, Is.EqualTo(1 - 2 * Math.Atan(3) / Math.PI).Within(1e-13));
+        Assert.That(r.ConfidenceHigh - r.Estimate, Is.EqualTo(0.5 * Math.Tan(0.475 * Math.PI)).Within(1e-11));
+        Assert.That(r.Estimate - r.ConfidenceLow, Is.EqualTo(0.5 * Math.Tan(0.475 * Math.PI)).Within(1e-11));
+    }
+
+    /// <summary>
+    /// The same two studies under Knapp and Hartung's ad hoc correction: Hartung–Knapp's 0.5 is below DerSimonian–Laird's
+    /// √(1/2), so the standard error is √(1/2), still on t(1): p = 1 − 2·atan(1.5/√(1/2))/π and the 95% half-width is
+    /// √(1/2)·tan(0.475π).
+    /// </summary>
+    [Test]
+    public void RandomEffectsMeta_HartungKnappAdHocWorkedExample()
+    {
+        var r = RandomEffectsMeta.Pool(new[] { 1.0, 2.0 }, new[] { 1.0, 1.0 }, inference: RandomEffectsInference.HartungKnappAdHoc);
+        Assert.That(r.Inference, Is.EqualTo(RandomEffectsInference.HartungKnappAdHoc));
+        Assert.That(r.DegreesOfFreedom, Is.EqualTo(1));
+        Assert.That(r.Estimate, Is.EqualTo(1.5).Within(1e-15));
+        Assert.That(r.StandardError, Is.EqualTo(Math.Sqrt(0.5)).Within(1e-15));
+        Assert.That(r.PValue, Is.EqualTo(1 - 2 * Math.Atan(1.5 / Math.Sqrt(0.5)) / Math.PI).Within(1e-13));
+        Assert.That(r.ConfidenceHigh - r.Estimate, Is.EqualTo(Math.Sqrt(0.5) * Math.Tan(0.475 * Math.PI)).Within(1e-11));
+    }
+
+    [Test]
+    public void RandomEffectsMeta_TheNormalReferenceIsTheDefault()
+    {
+        var byDefault = RandomEffectsMeta.Pool(new[] { 1.0, 2.0 }, new[] { 1.0, 1.0 });
+        Assert.That(byDefault.Inference, Is.EqualTo(RandomEffectsInference.Normal));
+        Assert.That(byDefault.DegreesOfFreedom, Is.EqualTo(double.PositiveInfinity));
+        Assert.That(byDefault.StandardError, Is.EqualTo(Math.Sqrt(0.5)).Within(1e-15));
+        Assert.That(byDefault.PValue, Is.EqualTo(2 * Normal.CDF(0, 1, -1.5 / Math.Sqrt(0.5))).Within(1e-15));
+    }
+
+    [Test]
+    public void RandomEffectsMeta_HartungKnappWithOneStudy_IsRefused()
+    {
+        Assert.That(() => RandomEffectsMeta.Pool(new[] { 0.4 }, new[] { 0.1 }, inference: RandomEffectsInference.HartungKnapp),
+            Throws.ArgumentException.With.Message.Contains("at least two studies"));
+        Assert.That(() => RandomEffectsMeta.Pool(new[] { 0.4 }, new[] { 0.1 }, inference: RandomEffectsInference.HartungKnappAdHoc),
+            Throws.ArgumentException.With.Message.Contains("at least two studies"));
+        Assert.That(() => RandomEffectsMeta.Pool(new[] { 0.4 }, new[] { 0.1 }, inference: (RandomEffectsInference)7),
+            Throws.TypeOf<ArgumentOutOfRangeException>());
+    }
+
+    /// <summary>
+    /// Standard errors of 1e-160 are finite and positive, but each weight 1/se² overflows, so the estimate is NaN. The
+    /// result says so instead of throwing (<c>Math.Sign</c> of NaN did), and agrees and disagrees with no study; the
+    /// caller decides (mzLib #1616 review).
+    /// </summary>
+    [Test]
+    public void RandomEffectsMeta_WeightsThatOverflow_GiveANaNEstimate_NotAThrow()
+    {
+        var r = RandomEffectsMeta.Pool(new[] { 0.8, 0.9 }, new[] { 1e-160, 1e-160 }, inference: RandomEffectsInference.HartungKnappAdHoc);
+        Assert.That(r.Estimate, Is.NaN);
+        Assert.That(r.StandardError, Is.NaN);
+        Assert.That((r.DirectionAgree, r.DirectionDisagree), Is.EqualTo((0, 0)));
     }
 
     // ---- EmpiricalBayes -------------------------------------------------------------------------
@@ -343,17 +472,21 @@ public class DifferentialAbundanceTests
     /// Tied covariate values can put two knots on one value, or an interior knot on the upper boundary.
     /// Either used to give 0/0 or a rank-deficient design and NaN everywhere; the knots are now merged.
     /// </summary>
-    [TestCase(0.9, 30.0)]    // tied at the top: interior knots land on the upper boundary
-    [TestCase(0.6, 24.0)]    // tied in the middle: both interior knots coincide
-    [TestCase(0.45, 18.0)]   // tied at the bottom: an interior knot lands on the lower boundary
-    public void FitPrior_TiedCovariatesMergeKnotsInsteadOfGivingNaN(double tiedFraction, double tiedValue)
+    [TestCase(0.9, 30.0, VariancePriorEstimator.MomentsLegacy)]    // tied at the top: interior knots land on the upper boundary
+    [TestCase(0.6, 24.0, VariancePriorEstimator.MomentsLegacy)]    // tied in the middle: both interior knots coincide
+    [TestCase(0.45, 18.0, VariancePriorEstimator.MomentsLegacy)]   // tied at the bottom: an interior knot lands on the lower boundary
+    [TestCase(0.9, 30.0, VariancePriorEstimator.MarginalLikelihood)]
+    [TestCase(0.6, 24.0, VariancePriorEstimator.MarginalLikelihood)]
+    [TestCase(0.45, 18.0, VariancePriorEstimator.MarginalLikelihood)]
+    public void FitPrior_TiedCovariatesMergeKnotsInsteadOfGivingNaN(double tiedFraction, double tiedValue,
+        VariancePriorEstimator estimator)
     {
         var rng = new MersenneTwister(23);
         var chi = new ChiSquared(5, rng);
         int n = 200, tied = (int)(tiedFraction * n);
         var amean = Enumerable.Range(0, n).Select(g => g < tied ? tiedValue : 18 + 12.0 * rng.NextDouble()).ToArray();
         var s2 = amean.Select(_ => 0.05 * chi.Sample() / 5).ToArray();
-        var prior = EmpiricalBayes.FitPrior(s2, Enumerable.Repeat(5.0, n).ToArray(), amean);
+        var prior = EmpiricalBayes.FitPrior(s2, Enumerable.Repeat(5.0, n).ToArray(), amean, estimator: estimator);
 
         Assert.That(prior.Scale.All(double.IsFinite), "every feature gets a finite prior variance");
         Assert.That(double.IsNaN(prior.Df), Is.False);

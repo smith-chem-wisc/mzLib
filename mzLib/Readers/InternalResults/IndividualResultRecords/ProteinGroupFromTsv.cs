@@ -1,5 +1,6 @@
 using CsvHelper.Configuration;
 using CsvHelper.Configuration.Attributes;
+using Omics.BioPolymer;
 using Omics.BioPolymerGroup;
 using System.Globalization;
 
@@ -93,9 +94,9 @@ public class ProteinGroupFromTsv
         }
     }
 
-    [Ignore] public bool IsDecoy => DecoyContaminantTarget.Contains('D');
-    [Ignore] public bool IsContaminant => DecoyContaminantTarget == "C";
-    [Ignore] public bool IsEntrapment => DecoyContaminantTarget.StartsWith('E');
+    [Ignore] public bool IsDecoy => DecoyContaminantTargetLabel.IsDecoy(DecoyContaminantTarget);
+    [Ignore] public bool IsContaminant => DecoyContaminantTargetLabel.IsContaminant(DecoyContaminantTarget);
+    [Ignore] public bool IsEntrapment => DecoyContaminantTargetLabel.IsEntrapment(DecoyContaminantTarget);
 
     /// <summary>
     /// The per-sample-group measurements, keyed by the label that follows the column prefix, verbatim
@@ -150,8 +151,9 @@ public sealed class SampleGroupMeasurement
     public ModificationOccupancyCell CountOccupancy =>
         _countOccupancy ??= ModificationOccupancyCell.Parse(CountOccupancyText);
 
-    /// <summary>The intensity cell, parsed on first read and kept. Trust its fraction; the pair is rounded
-    /// to four significant digits. Throws <see cref="FormatException"/>, on every read, if the cell is malformed.</summary>
+    /// <summary>The intensity cell, parsed on first read and kept. Its pair is exact, except in a file written by
+    /// an older mzLib, which rounded it to four significant digits: there, trust its fraction. Throws
+    /// <see cref="FormatException"/>, on every read, if the cell is malformed.</summary>
     public ModificationOccupancyCell IntensityOccupancy =>
         _intensityOccupancy ??= ModificationOccupancyCell.Parse(IntensityOccupancyText);
 }

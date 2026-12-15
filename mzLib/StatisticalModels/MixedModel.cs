@@ -156,6 +156,16 @@ namespace StatisticalModels
     /// </remarks>
     public static class MixedModel
     {
+        /// <summary>
+        /// Every <see cref="FeatureFitStatus"/> that <see cref="Fit"/> can report, in enum order. A caller that summarises
+        /// outcomes, e.g. one count per status, reads this instead of the whole enum.
+        /// </summary>
+        public static IReadOnlyList<FeatureFitStatus> ReportedStatuses { get; } = Array.AsReadOnly(new[]
+        {
+            FeatureFitStatus.Fitted, FeatureFitStatus.TooFewObservations, FeatureFitStatus.RankDeficient,
+            FeatureFitStatus.NotConverged, FeatureFitStatus.TooFewGroups, FeatureFitStatus.VarianceRatioAtLimit,
+        });
+
         /// <summary>Fits one design and one grouping against every feature (row) of <paramref name="responses"/>.</summary>
         /// <param name="responses">[feature, sample]. Any non-finite value is missing and omitted.</param>
         /// <param name="design">[sample, coefficient]. Must be finite and of full column rank.</param>
@@ -416,7 +426,7 @@ namespace StatisticalModels
         }
 
         /// <summary>nlme's containment degrees of freedom for one grouping level (see the class remarks).</summary>
-        private static (double within, double between, bool[] isBetween) ContainmentDf(Matrix<double> x, int[] rowGroup, int G, int m)
+        internal static (double within, double between, bool[] isBetween) ContainmentDf(Matrix<double> x, int[] rowGroup, int G, int m)
         {
             int p = x.ColumnCount;
             var isBetween = new bool[p];

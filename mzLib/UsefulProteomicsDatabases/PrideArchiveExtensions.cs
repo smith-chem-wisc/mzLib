@@ -91,6 +91,68 @@ namespace UsefulProteomicsDatabases
             return httpsUrl;
         }
 
+        /// <summary>EBI's Aspera host ("fasp.ebi.ac.uk"), the only one the bundled public key opens.</summary>
+        public const string PrideAsperaHost = "fasp.ebi.ac.uk";
+
+        /// <summary>
+        /// Resolves <paramref name="file"/>'s Aspera location to the source argument <c>ascp</c> takes,
+        /// <c>user@fasp.ebi.ac.uk:/path</c>, if it has a usable one.
+        /// </summary>
+        /// <remarks>
+        /// PRIDE writes the location as <c>prd_ascp@fasp.ebi.ac.uk:pride/data/archive/...</c>, without the slash
+        /// after the colon that EBI's own examples use. ascp accepts both, and the slash is added so the source
+        /// reads as EBI documents it. Only <see cref="PrideAsperaHost"/> is accepted, as only it is known to serve
+        /// PRIDE with the key mzLib bundles; the user must be a plain name, so the value can never be read as one
+        /// of ascp's own options; and the path must be relative to the server's root with no <c>..</c> segment.
+        /// A location that fails any of these is skipped, as a mislabelled FTP location is by
+        /// <see cref="TryGetHttpsDownloadUrl"/>.
+        /// </remarks>
+        /// <param name="file">The file whose <see cref="PrideArchiveFile.PublicFileLocations"/> are examined.</param>
+        /// <param name="source">On success, the ascp source; otherwise null.</param>
+        /// <returns>True if an Aspera source was resolved; otherwise false.</returns>
+        /// <exception cref="ArgumentNullException">The file is null.</exception>
+        public static bool TryGetAsperaSource(this PrideArchiveFile file, out string source)
+        {
+            if (file == null)
+                throw new ArgumentNullException(nameof(file));
+
+            source = null;
+            IReadOnlyList<CvParam> locations = file.PublicFileLocations;
+            if (locations == null)
+                return false;
+
+            foreach (CvParam location in locations)
+            {
+                if (location == null || !string.Equals(location.Accession, AsperaLocationAccession, StringComparison.Ordinal)
+                    || string.IsNullOrWhiteSpace(location.Value))
+                    continue;
+
+                string[] parts = location.Value.Trim().Split(':', 2);
+                if (parts.Length != 2)
+                    continue;
+                string[] userHost = parts[0].Split('@');
+                if (userHost.Length != 2
+                    || !IsPlainAsperaUser(userHost[0])
+                    || !string.Equals(userHost[1], PrideAsperaHost, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string path = parts[1].TrimStart('/');
+                if (path.Length == 0 || path.Any(char.IsControl) || path.Contains('\\')
+                    || path.Split('/').Any(segment => segment.Length == 0 || segment == "." || segment == ".."))
+                    continue;
+
+                source = $"{userHost[0]}@{PrideAsperaHost}:/{path}";
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>A user name ascp can only read as one: letters, digits, '.', '_' and '-', not starting with '-'.</summary>
+        private static bool IsPlainAsperaUser(string user) =>
+            user.Length > 0 && user[0] != '-'
+            && user.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '.' or '_' or '-');
+
         /// <summary>
         /// Filters a manifest to files whose <see cref="PrideArchiveFile.FileCategory"/> value equals
         /// <paramref name="category"/> (case-insensitive), e.g. "RAW", "SEARCH", "PEAK", "RESULT".
@@ -237,8 +299,9 @@ namespace UsefulProteomicsDatabases
         /// Retention time is normalized to <b>minutes</b>, mzLib's convention everywhere. "MS:1000016" is
         /// interpreted per its unit term when one is present, and as seconds when it is absent — which is what
         /// PRIDE serves (a live scan reports 4662.32, i.e. 77.7 min, not 4662 min).
-        /// Ms level defaults to 2 and the scan number to 1 when the respective term is absent; a USI addresses a
-        /// fragment spectrum, so 2 is the meaningful default (the same one <c>Mgf</c> hardcodes).
+        /// Ms level defaults to 2 when its term is absent; a USI addresses a fragment spectrum, so 2 is the
+        /// meaningful default (the same one <c>Mgf</c> hardcodes). An absent scan-number term is read from the
+        /// USI's <c>:scan:N</c> index (PRIDE stopped sending the term in 2026-11), and is 1 only when neither has it.
         /// </remarks>
         /// <param name="spectrum">The PROXI spectrum to convert.</param>
         /// <returns>An <see cref="MsDataScan"/> wrapping <paramref name="spectrum"/> and its CV metadata.</returns>
@@ -248,7 +311,7 @@ namespace UsefulProteomicsDatabases
             if (spectrum == null)
                 throw new ArgumentNullException(nameof(spectrum));
 
-            int scanNumber = GetInt(spectrum, ScanNumberAccession) ?? 1;
+            int scanNumber = GetInt(spectrum, ScanNumberAccession) ?? GetUsiScanNumber(spectrum.Usi) ?? 1;
             double? selectedIonMz = GetDouble(spectrum, SelectedIonMzAccession);
 
             // PROXI states the isolation window as a target m/z plus offsets; MsDataScan wants a centre and a
@@ -318,6 +381,20 @@ namespace UsefulProteomicsDatabases
             int.TryParse(GetValue(spectrum, accession), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
                 ? value
                 : null;
+
+        /// <summary>
+        /// The scan number a USI names (<c>mzspec:PXD...:run:scan:17555:...</c>), or null when its index type is
+        /// not <c>scan</c> or the number does not parse.
+        /// </summary>
+        private static int? GetUsiScanNumber(string usi)
+        {
+            string[] parts = usi.Split(':');
+            int i = Array.IndexOf(parts, "scan");
+            return i >= 0 && i + 1 < parts.Length
+                && int.TryParse(parts[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
+                ? value
+                : null;
+        }
 
         /// <summary>
         /// The scan's polarity. PRIDE states it as "MS:1000465" carrying the value "positive scan"/"negative

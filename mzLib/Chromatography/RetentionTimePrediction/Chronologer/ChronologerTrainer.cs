@@ -1,0 +1,260 @@
+using Omics.SequenceConversion;
+using TorchSharp;
+using static TorchSharp.torch;
+
+namespace Chromatography.RetentionTimePrediction.Chronologer;
+
+/// <summary>One peptide and the retention time it should be predicted at, in Chronologer's units (% acetonitrile).</summary>
+public sealed record ChronologerTrainingExample(IRetentionPredictable Peptide, double TargetPercentAcetonitrile);
+
+/// <param name="Epochs">Passes over the examples.</param>
+/// <param name="BatchSize">Examples per optimizer step.</param>
+/// <param name="LearningRate">Adam's step size.</param>
+/// <param name="Seed">Fixes the shuffling and libtorch's random state, so the same input gives the same weights.</param>
+/// <param name="OutlierQuantile">
+/// Each epoch, examples whose current error lies beyond this quantile of all errors are left out of the loss, as
+/// Chronologer's authors masked likely wrong identifications. 1 keeps every example.
+/// </param>
+/// <param name="FrozenParameterPrefixes">Parameters whose names start with one of these are not trained (for example "seq_embed").</param>
+/// <param name="Threads">libtorch's intra-op threads.</param>
+/// <param name="Device">
+/// Where to train: "cpu", or "cuda" (or "cuda:N") on a GPU. CUDA needs the application to reference a CUDA build of
+/// libtorch in place of the CPU build mzLib ships. The saved weights load on any device.
+/// </param>
+public sealed record ChronologerTrainingOptions(
+    int Epochs = 10,
+    int BatchSize = 256,
+    double LearningRate = 1e-4,
+    int Seed = 20261203,
+    double OutlierQuantile = 0.99,
+    IReadOnlyList<string>? FrozenParameterPrefixes = null,
+    int Threads = 8,
+    string Device = "cpu");
+
+/// <summary>What training did: examples used and refused, each epoch's mean absolute error, and where the weights went.</summary>
+public sealed record ChronologerTrainingResult(int Examples, int Refused, IReadOnlyList<double> EpochMeanAbsoluteError, string WeightsPath);
+
+/// <summary>
+/// Fine-tunes Chronologer's weights on peptides with known retention times, starting from the published weights or a
+/// given file, and saves the result where <see cref="ChronologerRetentionTimePredictor"/> can load it. The loss is the mean
+/// absolute error (Chronologer's Laplace loss at a fixed scale).
+/// </summary>
+public static class ChronologerTrainer
+{
+    /// <summary>Where <see cref="FineTune(IReadOnlyList{ChronologerTrainingExample}, string, ChronologerTrainingOptions?, string?, ChronologerUserSlots?)"/> saves the slot map of these weights.</summary>
+    public static string SlotsPathFor(string weightsPath) => Path.ChangeExtension(weightsPath, ".slots.tsv");
+
+    /// <summary>Fine-tunes on <paramref name="examples"/> and writes the weights to <paramref name="outputWeightsPath"/>.</summary>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An option is out of range.</exception>
+    /// <param name="userSlots">
+    /// Tokens for modifications the published alphabet lacks. Examples are encoded with them; from the published weights each
+    /// slot starts as its base residue; and the map is saved at <see cref="SlotsPathFor"/>, so a predictor built from the
+    /// weights and the map predicts what was learned.
+    /// </param>
+    /// <exception cref="ArgumentException">No example can be encoded.</exception>
+    public static ChronologerTrainingResult FineTune(IReadOnlyList<ChronologerTrainingExample> examples, string outputWeightsPath,
+        ChronologerTrainingOptions? options = null, string? startWeightsPath = null, ChronologerUserSlots? userSlots = null)
+    {
+        ArgumentNullException.ThrowIfNull(examples);
+        ArgumentNullException.ThrowIfNull(outputWeightsPath);
+        options ??= new ChronologerTrainingOptions();
+        ValidateOptions(options);
+
+        // The predictor's own path from a peptide to tokens, so training sees exactly what prediction will
+        using var encoder = userSlots is null
+            ? new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath)
+            : new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath, userSlots);
+        var encoded = new List<(long[] Tokens, double Target)>(examples.Count);
+        int refused = 0;
+        foreach (var example in examples)
+        {
+            var tokens = encoder.Encode(example.Peptide, out _);
+            if (tokens is null || !double.IsFinite(example.TargetPercentAcetonitrile)) { refused++; continue; }
+            encoded.Add((tokens, example.TargetPercentAcetonitrile));
+        }
+        if (encoded.Count == 0)
+            throw new ArgumentException("No example could be encoded for Chronologer.", nameof(examples));
+        var result = FineTune(encoded, refused, outputWeightsPath, options, startWeightsPath, userSlots);
+        // The slots belong with the weights that learned them
+        if (userSlots is not null)
+            File.WriteAllText(SlotsPathFor(outputWeightsPath), userSlots.ToTsv());
+        return result;
+    }
+
+    /// <summary>Fine-tunes on examples already encoded as token ids (see <see cref="ChronologerRetentionTimePredictor.Encode(string)"/>).</summary>
+    internal static ChronologerTrainingResult FineTune(IReadOnlyList<(long[] Tokens, double Target)> encoded, int refused,
+        string outputWeightsPath, ChronologerTrainingOptions options, string? startWeightsPath, ChronologerUserSlots? userSlots = null)
+    {
+        ArgumentNullException.ThrowIfNull(encoded);
+        ArgumentNullException.ThrowIfNull(outputWeightsPath);
+        ValidateOptions(options);
+        var device = DeviceOf(options.Device);
+        if (encoded.Count == 0)
+            throw new ArgumentException("No example to train on.", nameof(encoded));
+
+        torch.set_num_threads(options.Threads);
+        torch.manual_seed(options.Seed);
+        var random = new Random(options.Seed);
+        int n = encoded.Count, length = ChronologerSequenceFormatSchema.EncodedLength;
+
+        using var model = StartModel(startWeightsPath, userSlots, evalMode: false);
+        model.to(device); // before the parameters are collected: moving replaces them
+        model.train();
+        var frozen = options.FrozenParameterPrefixes ?? [];
+        var trainable = new List<TorchSharp.Modules.Parameter>();
+        foreach (var (name, parameter) in model.named_parameters())
+        {
+            if (frozen.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)))
+                parameter.requires_grad = false;
+            else
+                trainable.Add(parameter);
+        }
+        if (trainable.Count == 0)
+            throw new ArgumentException("Every parameter is frozen; nothing would train.", nameof(options));
+        var optimizer = torch.optim.Adam(trainable, options.LearningRate);
+
+        var tokens = encoded.Select(e => e.Tokens).ToArray();
+        var targets = encoded.Select(e => e.Target).ToArray();
+        var epochError = new List<double>(options.Epochs);
+        for (int epoch = 0; epoch < options.Epochs; epoch++)
+        {
+            // Leave out examples whose current error is beyond the outlier quantile: likely wrong identifications
+            var kept = Enumerable.Range(0, n).ToArray();
+            if (options.OutlierQuantile < 1)
+            {
+                model.eval();
+                var current = PredictWith(model, tokens);
+                model.train();
+                var error = current.Select((p, i) => Math.Abs(p - targets[i])).ToArray();
+                var sorted = error.Order().ToArray();
+                double cutoff = sorted[Math.Clamp((int)Math.Ceiling(options.OutlierQuantile * n) - 1, 0, n - 1)];
+                kept = kept.Where(i => error[i] <= cutoff).ToArray();
+            }
+            for (int i = kept.Length - 1; i > 0; i--) // Fisher-Yates, seeded
+            {
+                int j = random.Next(i + 1);
+                (kept[i], kept[j]) = (kept[j], kept[i]);
+            }
+
+            double sumAbsolute = 0;
+            int counted = 0;
+            for (int offset = 0; offset < kept.Length; offset += options.BatchSize)
+            {
+                int m = Math.Min(options.BatchSize, kept.Length - offset);
+                if (m < 2)
+                    continue; // batch normalisation cannot train on one example
+                using var scope = NewDisposeScope();
+                var flat = new long[(long)m * length];
+                var target = new float[m];
+                for (int k = 0; k < m; k++)
+                {
+                    int i = kept[offset + k];
+                    Array.Copy(tokens[i], 0, flat, (long)k * length, length);
+                    target[k] = (float)targets[i];
+                }
+                using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length).to(device);
+                using var expected = tensor(target).to(device);
+                using var output = model.call(input).reshape(m);
+                using var loss = torch.nn.functional.l1_loss(output, expected);
+                optimizer.zero_grad();
+                loss.backward();
+                optimizer.step();
+                sumAbsolute += loss.item<float>() * m;
+                counted += m;
+            }
+            epochError.Add(counted == 0 ? double.NaN : sumAbsolute / counted);
+        }
+
+        model.eval();
+        model.to(CPU); // the weights load on any device
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(outputWeightsPath));
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        model.save(outputWeightsPath);
+        return new ChronologerTrainingResult(n, refused, epochError, outputWeightsPath);
+    }
+
+    /// <summary>
+    /// The model training starts from: the published weights or a given file, in the vocabulary the slot map needs. From
+    /// the published weights, each slot's row starts as its base residue's (the free N-terminus for an N-terminal slot), so
+    /// a new modification starts as its unmodified peptide. Weights trained before keep the slots they learned.
+    /// </summary>
+    internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode)
+    {
+        var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots));
+        if (startWeightsPath is null && userSlots is not null)
+            foreach (var (_, residue, slot) in userSlots.Entries)
+                model.CopyEmbeddingRow(
+                    ChronologerRetentionTimePredictor.TokenOf(residue == ChronologerUserSlots.NTerminus ? ChronologerSequenceFormatSchema.FreeNTerminus : residue),
+                    ChronologerRetentionTimePredictor.TokenOf(slot));
+        return model;
+    }
+
+    /// <summary>Batched predictions for encoded peptides from the published weights or a given file.</summary>
+    internal static double[] Predict(IReadOnlyList<long[]> tokens, string? weightsPath, ChronologerUserSlots? userSlots = null)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        using var model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots));
+        return PredictWith(model, tokens);
+    }
+
+    /// <summary>
+    /// The model's predictions without gradients, on the model's device, in chunks, each in its own dispose scope (as the
+    /// predictor does).
+    /// </summary>
+    internal static double[] PredictWith(Chronologer model, IReadOnlyList<long[]> tokens)
+    {
+        const int chunk = 2048;
+        int length = ChronologerSequenceFormatSchema.EncodedLength;
+        var device = model.parameters().First().device;
+        var result = new double[tokens.Count];
+        using var noGrad = torch.no_grad();
+        for (int offset = 0; offset < tokens.Count; offset += chunk)
+        {
+            using var scope = NewDisposeScope();
+            int m = Math.Min(chunk, tokens.Count - offset);
+            var flat = new long[(long)m * length];
+            for (int k = 0; k < m; k++)
+                Array.Copy(tokens[offset + k], 0, flat, (long)k * length, length);
+            using var input = tensor(flat, dtype: ScalarType.Int64).reshape(m, length).to(device);
+            using var output = model.call(input);
+            Array.Copy(output.reshape(m).to(ScalarType.Float64).cpu().data<double>().ToArray(), 0, result, offset, m);
+        }
+        return result;
+    }
+
+    /// <summary>The device the options name: refused when it is not one, or when it is CUDA and this libtorch has none.</summary>
+    /// <exception cref="ArgumentException">Not "cpu", "cuda" or "cuda:N".</exception>
+    /// <exception cref="InvalidOperationException">CUDA was named, and libtorch has no CUDA.</exception>
+    private static Device DeviceOf(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name, nameof(ChronologerTrainingOptions.Device));
+        string device = name.Trim().ToLowerInvariant();
+        if (device == "cpu")
+            return CPU;
+        if (device == "cuda" || device.StartsWith("cuda:", StringComparison.Ordinal) && int.TryParse(device[5..], out int index) && index >= 0)
+        {
+            if (!torch.cuda.is_available())
+                throw new InvalidOperationException($"Device '{name}' needs CUDA, and this libtorch has none. mzLib ships the CPU build; "
+                    + "an application that trains on a GPU references a CUDA build of libtorch (such as libtorch-cuda-12.1-win-x64) in its place.");
+            return new Device(device);
+        }
+        throw new ArgumentException($"'{name}' is not a training device: use \"cpu\", \"cuda\" or \"cuda:N\".", "options");
+    }
+
+    private static void ValidateOptions(ChronologerTrainingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Epochs < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.Epochs, "Epochs must be at least 1.");
+        if (options.BatchSize < 2)
+            throw new ArgumentOutOfRangeException(nameof(options), options.BatchSize, "BatchSize must be at least 2 (batch normalisation).");
+        if (!(options.LearningRate > 0) || !double.IsFinite(options.LearningRate))
+            throw new ArgumentOutOfRangeException(nameof(options), options.LearningRate, "LearningRate must be positive and finite.");
+        if (!(options.OutlierQuantile > 0 && options.OutlierQuantile <= 1))
+            throw new ArgumentOutOfRangeException(nameof(options), options.OutlierQuantile, "OutlierQuantile must be in (0, 1].");
+        if (options.Threads < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), options.Threads, "Threads must be at least 1.");
+    }
+}

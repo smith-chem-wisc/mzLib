@@ -86,7 +86,11 @@ namespace Quantification.Strategies
         /// <param name="peptideIntensities">One row per peptide, one column per sample, all rows the same length.
         /// Values are un-logged intensities; a value that is not positive means the peptide was not observed.</param>
         /// <returns>One protein intensity per sample: 0 where no peptide was observed, NaN where peptides were
-        /// observed but the protein is unquantifiable in that sample, and the median polish estimate otherwise.</returns>
+        /// observed but the protein is unquantifiable in that sample (each of its peptides was seen in it alone, while
+        /// another of the group's peptides was seen in two or more samples, so the fit cannot place it), and the median
+        /// polish estimate otherwise. When no
+        /// peptide is seen in more than one sample, each observed sample gets the value its own peptides give as a
+        /// protein seen only in that sample, scaled to the group's number of peptides.</returns>
         public static double[] QuantifyGroup(double[][] peptideIntensities)
         {
             int numPeptides = peptideIntensities.Length;
@@ -129,6 +133,34 @@ namespace Quantification.Strategies
             // if there are any peptides that have only one measurement, mark them as NaN
             // unless we have ONLY peptides with one measurement
             var peptidesWithMoreThanOneMmt = peptideIntensityMatrix.Skip(1).Count(row => row.Skip(1).Count(cell => !double.IsNaN(cell)) > 1);
+
+            // No peptide is seen in two samples, yet two or more samples are observed. Nothing links the samples, so
+            // the fit would set every column effect to 0, and the unquantifiable check below would then report every
+            // observed sample as unquantifiable. A one-peptide protein seen in one sample has a value, so adding a
+            // second peptide in a second sample would take it away. Instead, give each sample the value its own peptides
+            // get as a protein seen only in that sample (the same fit, on that sample's column), scaled to this group's
+            // number of peptides as every sample of a fitted group is. One observed sample takes the usual path below,
+            // which gives it exactly that value already.
+            if (peptidesWithMoreThanOneMmt == 0 && sampleIsObserved.Count(observed => observed) > 1)
+            {
+                for (int s = 0; s < numSamples; s++)
+                {
+                    if (!sampleIsObserved[s])
+                    {
+                        continue;
+                    }
+
+                    var sampleTable = new List<double[]> { new double[2] };
+                    sampleTable.AddRange(peptideIntensityMatrix.Skip(1)
+                        .Where(row => !double.IsNaN(row[s + 1]))
+                        .Select(row => new[] { 0, row[s + 1] }));
+                    double[][] table = sampleTable.ToArray();
+                    MedianPolish(table);
+                    proteinIntensities[s] = Math.Pow(2, table[0][0] + table[0][1]) * numPeptides;
+                }
+                return proteinIntensities;
+            }
+
             if (peptidesWithMoreThanOneMmt > 0)
             {
                 for (int i = 1; i < peptideIntensityMatrix.Length; i++)
@@ -145,6 +177,21 @@ namespace Quantification.Strategies
                 }
             }
 
+            // A sample whose peptides were all set aside above, each seen in that sample alone, has no value left in the
+            // fit. Nothing links it to the other samples: its column effect stays at its starting 0, and a value built
+            // from that would not depend on its own data at all. Such a sample is unquantifiable. This tests the fit's
+            // input directly. The test it replaces, a column effect of exactly 0 in two or more samples, gave the
+            // sample a made-up value when it was the only one in this state, and took the value away from samples
+            // whose fitted effect happened to be exactly 0.
+            bool[] sampleIsInFit = new bool[numSamples];
+            for (int p = 1; p < peptideIntensityMatrix.Length; p++)
+            {
+                for (int s = 0; s < numSamples; s++)
+                {
+                    sampleIsInFit[s] |= !double.IsNaN(peptideIntensityMatrix[p][s + 1]);
+                }
+            }
+
             // do median polish protein quantification
             // row effects in a protein can be considered ~ relative ionization efficiency
             // column effects are differences between conditions
@@ -154,18 +201,6 @@ namespace Quantification.Strategies
             double[] columnEffects = peptideIntensityMatrix[0].Skip(1).ToArray();
             double referenceProteinIntensity = Math.Pow(2, overallEffect) * numPeptides;
 
-            // check for unquantifiable proteins; these are proteins w/ quantified peptides, but
-            // the protein is still not quantifiable because there are not peptides to compare across runs.
-            // the column effect can be 0 in some cases. sometimes it's a valid value and sometimes it's not.
-            int possibleUnquantifiableSampleCount = 0;
-            for (int s = 0; s < numSamples; s++)
-            {
-                if (sampleIsObserved[s] && columnEffects[s] == 0)
-                {
-                    possibleUnquantifiableSampleCount++;
-                }
-            }
-
             for (int s = 0; s < numSamples; s++)
             {
                 if (!sampleIsObserved[s])
@@ -173,7 +208,7 @@ namespace Quantification.Strategies
                     continue;
                 }
 
-                if (possibleUnquantifiableSampleCount > 1 && columnEffects[s] == 0)
+                if (!sampleIsInFit[s])
                 {
                     proteinIntensities[s] = double.NaN;
                 }

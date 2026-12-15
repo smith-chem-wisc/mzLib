@@ -1,6 +1,7 @@
 ﻿using Easy.Common.Extensions;
 using MassSpectrometry;
 using MzLibUtil;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using ThermoFisher.CommonCore.Data.Business;
@@ -135,14 +136,7 @@ namespace Readers
 
         public override SourceFile GetSourceFile()
         {
-            string sendCheckSum;
-            using (FileStream stream = File.OpenRead(FilePath))
-            {
-                SHA1 sha = SHA1.Create();
-                byte[] checksum = sha.ComputeHash(stream);
-                sendCheckSum = BitConverter.ToString(checksum)
-                    .Replace("-", string.Empty);
-            }
+            string sendCheckSum = GetSha1Checksum(FilePath);
 
             var (instrumentModel, serialNumber, acquisitionStartTime) = GetInstrumentMetadata();
 
@@ -160,6 +154,58 @@ namespace Readers
             };
 
             return sourceFile;
+        }
+
+        /// <summary>
+        /// The file a checksum was computed for, as far as the file system can tell without reading it: a
+        /// file at the same full path, with the same length and the same last-write time, is taken to hold
+        /// the same bytes.
+        /// </summary>
+        internal readonly record struct RawFileIdentity(string FullPath, long Length, DateTime LastWriteTimeUtc);
+
+        /// <summary>
+        /// SHA-1 checksums already computed in this process. A raw file is loaded several times in one
+        /// MetaMorpheus run - by each task that reads it, a second time by calibration, again by FlashLFQ to
+        /// index its peaks - and every load used to hash all of it again: about 1.4 s a GB, and 1.9 GB
+        /// top-down files were hashed three times each. The hash is the same every time the bytes are, so it
+        /// is computed once per file. Lazy, so loads of one file that overlap hash it once between them.
+        /// </summary>
+        private static readonly ConcurrentDictionary<RawFileIdentity, Lazy<string>> Sha1ChecksumByFile = new();
+
+        /// <summary>
+        /// The SHA-1 of the whole file at <paramref name="filePath"/>, as upper-case hex, computed once per
+        /// file per process. A file whose length or last-write time has changed since is hashed again, under
+        /// a new key. A failed hash is not kept, so the next call tries again.
+        /// </summary>
+        internal static string GetSha1Checksum(string filePath)
+        {
+            var file = new FileInfo(filePath);
+            var key = new RawFileIdentity(file.FullName, file.Length, file.LastWriteTimeUtc);
+            Lazy<string> checksum = Sha1ChecksumByFile.GetOrAdd(key,
+                _ => new Lazy<string>(() => ComputeSha1Checksum(filePath), LazyThreadSafetyMode.ExecutionAndPublication));
+
+            try
+            {
+                return checksum.Value;
+            }
+            catch
+            {
+                Sha1ChecksumByFile.TryRemove(new KeyValuePair<RawFileIdentity, Lazy<string>>(key, checksum));
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// The SHA-1 of every byte of the file, as upper-case hex - the same string the reader always wrote
+        /// (BitConverter.ToString without the dashes). Read in 1 MB blocks rather than the 4 KB a default
+        /// FileStream uses, which made a 1.9 GB hash take 3.4-4.2 s instead of 2.7 s; the bytes hashed, and
+        /// so the digest, are the same.
+        /// </summary>
+        internal static string ComputeSha1Checksum(string filePath)
+        {
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                1 << 20, FileOptions.SequentialScan);
+            return Convert.ToHexString(SHA1.HashData(stream));
         }
 
         /// <summary>
@@ -524,27 +570,8 @@ namespace Readers
             }
 
             // at this point, we have the m/z value of the species that got fragmented, from the scan header
-            // this section of the code finds that peak in the spectrum (it's actual intensity and centroided m/z values)
-            // the intention is to remove any rounding issues caused by what is in the scan header and what is observable in the spectrum
-            double? selectedIonIntensity = null;
+            (isolationMz, double? selectedIonIntensity) = RefineIsolationMz(isolationMz, spectrum, filter.Dependent == TriState.On);
 
-            if (isolationMz.HasValue)
-            {
-                if (spectrum.Size != 0)
-                {
-                    int closest = spectrum.GetClosestPeakIndex(isolationMz.Value);
-
-                    double mz = spectrum.XArray[closest];
-                    double intensity = spectrum.YArray[closest];
-
-                    if (Math.Abs(mz - isolationMz.Value) < 0.1)
-                    {
-                        selectedIonIntensity = intensity;
-                        isolationMz = mz;
-                    }
-                }
-            }
-            
             
 
             return new MsDataScan(
@@ -559,7 +586,7 @@ namespace Readers
                 mzAnalyzer: GetMassAnalyzerType(filter.MassAnalyzer),
                 totalIonCurrent: spectrum.SumOfAllY,
                 injectionTime: ionInjectionTime,
-                noiseData: null, //TODO: implement reading noise data. it's unused right now, so it's just left as null
+                noiseData: GetNoiseData(rawFile, scanNumber),
                 nativeId: nativeId,
                 selectedIonMz: isolationMz,
                 selectedIonChargeStateGuess: selectedIonChargeState,
@@ -572,6 +599,56 @@ namespace Readers
                 hcdEnergy: HcdEnergy,
                 scanDescription: scanDescript, 
                 compensationVoltage: compensationVoltage);
+        }
+
+        /// <summary>
+        /// An MSn scan's isolation m/z and its selected ion's intensity, from the header's isolation m/z. A data-dependent
+        /// scan's m/z moves onto the nearest peak of its own spectrum within 0.1 m/z, which removes the rounding between
+        /// the header and what the spectrum shows, and that peak's intensity becomes the selected ion's. Any other scan
+        /// (DIA, targeted) keeps the header's m/z, as msconvert and ThermoRawFileParser do: its isolation window is fixed
+        /// by the method, and the nearest peak is only whatever fragment sits near the window's centre. Moving it splits
+        /// one DIA window into many.
+        /// </summary>
+        internal static (double? IsolationMz, double? SelectedIonIntensity) RefineIsolationMz(double? headerIsolationMz,
+            MzSpectrum spectrum, bool isDataDependent)
+        {
+            if (!isDataDependent || !headerIsolationMz.HasValue || spectrum.Size == 0)
+            {
+                return (headerIsolationMz, null);
+            }
+
+            int closest = spectrum.GetClosestPeakIndex(headerIsolationMz.Value);
+            double mz = spectrum.XArray[closest];
+            return Math.Abs(mz - headerIsolationMz.Value) < 0.1
+                ? (mz, spectrum.YArray[closest])
+                : (headerIsolationMz, null);
+        }
+
+        /// <summary>
+        /// The scan's sampled noise table (<see cref="MsDataScan.NoiseData"/>): the noise and baseline Thermo records
+        /// at a few dozen m/z across an Orbitrap scan (40 per scan in the files measured), from which it interpolates
+        /// each centroid's noise. Read whole, so the peak filtering in <see cref="GetSpectrum"/> cannot misalign it.
+        /// Null for a scan with no table (ion-trap scans have none) or when the file cannot give one, as for the
+        /// other optional values this reader reads.
+        /// </summary>
+        private static double[,] GetNoiseData(IRawDataPlus rawFile, int scanNumber)
+        {
+            try
+            {
+                var points = rawFile.GetAdvancedPacketData(scanNumber)?.NoiseData;
+                if (points == null || points.Length == 0)
+                {
+                    return null;
+                }
+                return MsDataScan.CreateNoiseData(
+                    points.Select(p => (double)p.Mass).ToArray(),
+                    points.Select(p => (double)p.Noise).ToArray(),
+                    points.Select(p => (double)p.Baseline).ToArray());
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static MzSpectrum GetSpectrum(IRawDataPlus rawFile, IFilteringParams filterParams,

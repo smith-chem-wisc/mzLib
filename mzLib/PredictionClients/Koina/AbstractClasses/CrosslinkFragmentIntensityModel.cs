@@ -105,7 +105,7 @@ namespace PredictionClients.Koina.AbstractClasses
 
             for (int i = 0; i < ModelInputs.Count; i++)
             {
-                var cleanedAlpha = TryCleanSequence(ModelInputs[i].AlphaSequence, out var apiAlpha, out var alphaWarning);
+                var cleanedAlpha = TryCleanSequence(ModelInputs[i].AlphaSequence, null, out var apiAlpha, out var alphaWarning);
 
                 string? cleanedBeta = null;
                 string? apiBeta = null;
@@ -113,7 +113,7 @@ namespace PredictionClients.Koina.AbstractClasses
                 bool betaOk = true;
                 if (RequiresBetaSequence && ModelInputs[i].BetaSequence != null)
                 {
-                    cleanedBeta = TryCleanSequence(ModelInputs[i].BetaSequence!, out apiBeta, out betaWarning);
+                    cleanedBeta = TryCleanSequence(ModelInputs[i].BetaSequence!, null, out apiBeta, out betaWarning);
                     betaOk = cleanedBeta != null && apiBeta != null;
                 }
 
@@ -147,27 +147,11 @@ namespace PredictionClients.Koina.AbstractClasses
             }
 
             var predictions = new List<CrosslinkFragmentIntensityPrediction>();
+            IReadOnlyDictionary<int, WarningException> refusedInputs = new Dictionary<int, WarningException>();
             if (validInputs.Count > 0)
             {
-                var batchedRequests = ToBatchedRequests(validInputs);
-                var batchChunks = batchedRequests.Chunk(MaxNumberOfBatchesPerRequest).ToList();
-
-                var responses = new List<string>();
-                using var cts = new CancellationTokenSource(SessionDeadline(batchedRequests.Count, batchChunks.Count));
-
-                for (int i = 0; i < batchChunks.Count; i++)
-                {
-                    var batchChunk = batchChunks[i];
-                    var responseChunk = await Task.WhenAll(batchChunk.Select(request => SendInferenceRequestAsync(ModelName, request, cts.Token)));
-                    responses.AddRange(responseChunk);
-
-                    if (i < batchChunks.Count - 1)
-                    {
-                        await Task.Delay(ThrottlingDelayInMilliseconds);
-                    }
-                }
-
-                predictions = ResponseToPredictions(responses, validInputs);
+                // An input the model refuses is set false in ValidInputsMask, and the rest keep their predictions.
+                (predictions, refusedInputs) = await RequestPredictionsAsync(validInputs, ValidInputsMask, ResponseToPredictions);
             }
 
             var realignedPredictions = new List<CrosslinkFragmentIntensityPrediction>();
@@ -194,6 +178,10 @@ namespace PredictionClients.Koina.AbstractClasses
                     ));
                 }
             }
+
+            // An input the model refused carries Koina's reason rather than a validation warning.
+            foreach (var (index, warning) in refusedInputs)
+                realignedPredictions[index] = realignedPredictions[index] with { Warning = warning };
 
             Predictions = realignedPredictions;
             return Predictions;
@@ -223,10 +211,12 @@ namespace PredictionClients.Koina.AbstractClasses
         /// position. Rather than bypass validation entirely, this override:
         ///   1. Validates the bare amino-acid sequence and length bounds.
         ///   2. Requires every bracketed annotation to be in UNIMOD:N notation.
-        ///   3. Rejects any UNIMOD id not in <see cref="AllowedUnimodIds"/>.
+        ///   3. Rejects any UNIMOD id not in <see cref="AllowedUnimodIds"/>, or on a residue the model has no token for.
         /// </summary>
+        // sourceParser is unused: crosslink sequences are inspected directly, never parsed.
         protected override string? TryCleanSequence(
             string sequence,
+            ISequenceParser? sourceParser,
             out string? apiSequence,
             out WarningException? warning)
         {
@@ -252,7 +242,8 @@ namespace PredictionClients.Koina.AbstractClasses
                 var inner = m.Value.Substring(1, m.Value.Length - 2); // strip [ and ]
                 if (!inner.StartsWith("UNIMOD:", StringComparison.OrdinalIgnoreCase)
                     || !int.TryParse(inner.AsSpan(7), out var id)
-                    || !AllowedUnimodIds.Contains(id))
+                    || !AllowedUnimodIds.Contains(id)
+                    || AllowedModificationTokens?.Contains($"{(m.Index > 0 ? sequence[m.Index - 1] : null)}[UNIMOD:{id}]") == false)
                 {
                     disallowed.Add(inner);
                 }

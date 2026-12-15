@@ -161,7 +161,7 @@ namespace Readers.SpectralLibrary
                     return true;
             }
 
-            string lookupString = sequence + "/" + charge;
+            string lookupString = sequence + "/" + charge.ToString(CultureInfo.InvariantCulture);
             return SequenceToFileAndLocation.ContainsKey(lookupString);
         }
 
@@ -184,11 +184,19 @@ namespace Readers.SpectralLibrary
                     return true;
             }
 
-            string lookupString = sequence + "/" + charge;
+            string lookupString = sequence + "/" + charge.ToString(CultureInfo.InvariantCulture);
             librarySpectrum = null;
 
-            // look up in buffer to see if this library spectrum was read in already
-            if (LibrarySpectrumBuffer.TryGetValue(lookupString, out var spectrum))
+            // look up in buffer to see if this library spectrum was read in already; under the lock every add and
+            // eviction below takes, since a Dictionary read while another thread changes it may throw or misread
+            LibrarySpectrum spectrum;
+            bool buffered;
+            lock (LibrarySpectrumBuffer)
+            {
+                buffered = LibrarySpectrumBuffer.TryGetValue(lookupString, out spectrum);
+            }
+
+            if (buffered)
             {
                 librarySpectrum = spectrum;
 
@@ -344,7 +352,8 @@ namespace Readers.SpectralLibrary
             string sequence = null;
             int z = 2;
             double precursorMz = 0;
-            double rt = 0;
+            double? rt = null;
+            bool? rtIsIrt = null; // iRT= is iRT; RT= is minutes in one run (as MetaMorpheus writes it)
             List<MatchedFragmentIon> matchedFragmentIons = new List<MatchedFragmentIon>();
 
             while (reader.Peek() > 0)
@@ -361,7 +370,7 @@ namespace Readers.SpectralLibrary
 
                     if (sequence != null)
                     {
-                        return new LibrarySpectrum(sequence, precursorMz, z, matchedFragmentIons, rt);
+                        return new LibrarySpectrum(sequence, precursorMz, z, matchedFragmentIons, rt) { RetentionTimeIsIrt = rtIsIrt };
                     }
 
                     split = line.Split(nameSplit);
@@ -370,7 +379,7 @@ namespace Readers.SpectralLibrary
                     sequence = split[0].Replace("Name:", string.Empty).Trim();
 
                     // get charge
-                    z = int.Parse(split[1].Trim());
+                    z = int.Parse(split[1].Trim(), CultureInfo.InvariantCulture);
                 }
                 else if (line.StartsWith("MW", StringComparison.InvariantCultureIgnoreCase))
                 {
@@ -398,14 +407,17 @@ namespace Readers.SpectralLibrary
                     if (indOfRt > 0)
                     {
                         rt = double.Parse(split[indOfRt + 1], CultureInfo.InvariantCulture);
+                        rtIsIrt = true;
                     }
                     else
                     {
                         indOfRt = Array.IndexOf(split, "RT");
 
-                        if (indOfRt > 0)
+                        // "RT=" with no value means the spectrum has no retention time
+                        if (indOfRt > 0 && split[indOfRt + 1].Length > 0)
                         {
                             rt = double.Parse(split[indOfRt + 1], CultureInfo.InvariantCulture);
+                            rtIsIrt = false;
                         }
                     }
 
@@ -482,7 +494,7 @@ namespace Readers.SpectralLibrary
                 {
                     if (onlyReadHeader)
                     {
-                        return new LibrarySpectrum(sequence, precursorMz, z, matchedFragmentIons, rt);
+                        return new LibrarySpectrum(sequence, precursorMz, z, matchedFragmentIons, rt) { RetentionTimeIsIrt = rtIsIrt };
                     }
 
                     // this assumes that the peaks are listed after the "Num peaks" line
@@ -494,7 +506,7 @@ namespace Readers.SpectralLibrary
                 }
             }
 
-            return new LibrarySpectrum(sequence, precursorMz, z, matchedFragmentIons, rt);
+            return new LibrarySpectrum(sequence, precursorMz, z, matchedFragmentIons, rt) { RetentionTimeIsIrt = rtIsIrt };
         }
 
         private LibrarySpectrum ReadLibrarySpectrum_pDeep(StreamReader reader, bool onlyReadHeader = false)
@@ -765,7 +777,7 @@ namespace Readers.SpectralLibrary
             {
                 alphaSequence = splitAlphaBetaSequence[0];
             }
-            int z = int.Parse(splitNameLine[1].Trim());
+            int z = int.Parse(splitNameLine[1].Trim(), CultureInfo.InvariantCulture);
             double precursorMz = 0;
             double rt = 0;
             int indOfRt = -1;
@@ -940,7 +952,7 @@ namespace Readers.SpectralLibrary
             int fragmentCharge = 1;
             if (regexMatchResult.Groups.Count > 3 && !string.IsNullOrWhiteSpace(regexMatchResult.Groups[3].Value))
             {
-                fragmentCharge = int.Parse(regexMatchResult.Groups[3].Value);
+                fragmentCharge = int.Parse(regexMatchResult.Groups[3].Value, CultureInfo.InvariantCulture);
             }
 
             // Neutral-loss mass: extracted from a trailing "-{mass}" in the annotation
@@ -948,13 +960,13 @@ namespace Readers.SpectralLibrary
             if (annotation.Contains("-") && fragmentCharge > 0)
             {
                 string[] neutralLossInformation = annotation.Split(neutralLossSplit, StringSplitOptions.RemoveEmptyEntries).ToArray();
-                neutralLoss = double.Parse(neutralLossInformation[1]);
+                neutralLoss = double.Parse(neutralLossInformation[1], CultureInfo.InvariantCulture);
             }
             if (fragmentCharge < 0)
             {
                 string[] neutralLossInformation = annotation.Split(neutralLossSplit, StringSplitOptions.RemoveEmptyEntries).ToArray();
                 if (neutralLossInformation.Length > 2)
-                    neutralLoss = double.Parse(neutralLossInformation[2]);
+                    neutralLoss = double.Parse(neutralLossInformation[2], CultureInfo.InvariantCulture);
             }
 
             ProductType peakProductType = (ProductType)Enum.Parse(typeof(ProductType), fragmentType, true);

@@ -101,9 +101,15 @@ public class PrideChecksumTests
     private string _tempDir;
     private string Destination => Path.Combine(_tempDir, "run1.raw");
 
+    /// <summary>How many responses a scripted handler has given; tests whose answers change per attempt count with it.</summary>
+    private int _responses;
+
     [SetUp]
-    public void SetUp() =>
+    public void SetUp()
+    {
         _tempDir = Path.Combine(Path.GetTempPath(), "PrideChecksumTests", Guid.NewGuid().ToString("N"));
+        _responses = 0;
+    }
 
     [TearDown]
     public void TearDown()
@@ -301,7 +307,7 @@ public class PrideChecksumTests
     }
 
     [Test]
-    public void DownloadWithChecksum_WrongSize_ThrowsAndLeavesNothing()
+    public void DownloadWithChecksum_WrongSize_IsRetriedFromZeroThenThrowsAndLeavesNothing()
     {
         // The server's own Content-Length agrees with the body, so only the checksum list can catch this.
         var handler = new StubHandler(_ => Download(Body));
@@ -314,7 +320,8 @@ public class PrideChecksumTests
         Assert.Multiple(() =>
         {
             Assert.That(exception!.Message, Does.Contain("came to 10 bytes where PRIDE's checksum list records 11"));
-            Assert.That(handler.Requests, Has.Count.EqualTo(1)); // not retried
+            Assert.That(handler.Requests, Has.Count.EqualTo(4)); // the first attempt and three retries
+            Assert.That(handler.Requests.Select(r => r.Headers.Range), Is.All.Null); // each from byte zero, never resumed
             Assert.That(File.Exists(Destination), Is.False);
             Assert.That(File.Exists(Destination + ".partial"), Is.False);
             Assert.That(File.Exists(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix), Is.False);
@@ -494,6 +501,41 @@ public class PrideChecksumTests
     }
 
     [Test]
+    public async Task DownloadWithChecksum_CompletePartialWithNoValidator_IsCheckedByItsMd5WithoutARequest()
+    {
+        // A server with no validator (PRIDE's Globus host) leaves no sidecar. With the MD5 to check, that is enough.
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllBytes(Destination + ".partial", Body);
+        var handler = new StubHandler(_ => Download(Body));
+        using var client = ClientOver(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(Body), Body.Length), verifyMd5: true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(handler.Requests, Is.Empty);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(Body));
+            Assert.That(File.Exists(Destination + ".partial"), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task DownloadWithChecksum_CompletePartialWithNoValidator_IsDownloadedAgainWithoutTheMd5()
+    {
+        // The size and the scan cannot vouch for bytes nothing else identifies, so they are not trusted.
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllBytes(Destination + ".partial", Body);
+        var handler = new StubHandler(_ => Download(Body));
+        using var client = ClientOver(handler);
+
+        await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(Body), Body.Length), verifyMd5: false);
+
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public void DownloadWithChecksum_CompletePartialWithTheWrongMd5_IsDeleted()
     {
         Directory.CreateDirectory(_tempDir);
@@ -511,6 +553,357 @@ public class PrideChecksumTests
             Assert.That(File.Exists(Destination + ".partial"), Is.False);
             Assert.That(File.Exists(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix), Is.False);
         });
+    }
+
+    // ---- EBI's error text inside a served file (2026-10-08) ---------------------
+
+    /// <summary>
+    /// The block EBI's storage wrote over bytes of PXD012307's FR1_young_11_2.raw (at offset 518,854,917 of
+    /// 2,777,280,429), copied verbatim from the damaged download PXReprise kept. The file kept its full size.
+    /// </summary>
+    private const string EbiErrorBlock =
+        "<Error><Code>ConnectionClosedException</Code><Message>Premature end of Content-Length delimited message body " +
+        "(expected: 2,284,117,933; received: 25,692,421)</Message><ErrorMessage/><RequestId/></Error>";
+
+    /// <summary>A deterministic "raw file" of <paramref name="length"/> bytes with no '&lt;' in it.</summary>
+    private static byte[] RawBytes(int length) => Enumerable.Range(0, length).Select(i => (byte)(i % 59)).ToArray();
+
+    /// <summary><paramref name="clean"/> with <see cref="EbiErrorBlock"/> written over it at <paramref name="offset"/>; same length.</summary>
+    private static byte[] Damaged(byte[] clean, int offset)
+    {
+        byte[] damaged = (byte[])clean.Clone();
+        Encoding.ASCII.GetBytes(EbiErrorBlock).CopyTo(damaged, offset);
+        return damaged;
+    }
+
+    private static PrideArchiveClient ClientWithRetries(StubHandler handler) =>
+        new(new HttpClient(handler)) { RetryDelay = (_, _) => Task.CompletedTask };
+
+    [Test]
+    public void DownloadWithChecksum_EbiErrorTextOnEveryAttempt_ThrowsAfterTheRetriesAndLeavesNothing()
+    {
+        byte[] clean = RawBytes(4096);
+        byte[] damaged = Damaged(clean, 1000);
+        var handler = new StubHandler(_ => Download(damaged));
+        using var client = ClientWithRetries(handler);
+
+        // The size matches, so before this check the damaged file was returned as complete.
+        var exception = Assert.ThrowsAsync<MzLibException>(async () =>
+            await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+                new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.Message, Is.EqualTo(
+                "The PRIDE download of 'run1.raw' from ftp.pride.ebi.ac.uk holds a server error response (\"<Error><Code>\") " +
+                "at byte 1000, written into the file in place of its own bytes."));
+            Assert.That(handler.Requests, Has.Count.EqualTo(4));
+            Assert.That(handler.Requests.Select(r => r.Headers.Range), Is.All.Null);
+            Assert.That(File.Exists(Destination), Is.False);
+            Assert.That(File.Exists(Destination + ".partial"), Is.False);
+            Assert.That(File.Exists(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task DownloadWithChecksum_EbiErrorTextOnce_IsDownloadedAgainFromZero()
+    {
+        byte[] clean = RawBytes(4096);
+        byte[] damaged = Damaged(clean, 1000);
+        var handler = new StubHandler(_ => Download(_responses++ == 0 ? damaged : clean));
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
+            Assert.That(handler.Requests, Has.Count.EqualTo(2));
+            Assert.That(handler.Requests[1].Headers.Range, Is.Null);
+            Assert.That(File.Exists(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task DownloadWithChecksum_WrongMd5Once_IsDownloadedAgainFromZero()
+    {
+        byte[] clean = RawBytes(4096);
+        byte[] damaged = Damaged(clean, 1000);
+        var handler = new StubHandler(_ => Download(_responses++ == 0 ? damaged : clean));
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length), verifyMd5: true);
+
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
+        Assert.That(handler.Requests, Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public async Task DownloadWithChecksum_MatchingMd5_OutranksTheShortMarker()
+    {
+        // PRIDE's own MD5 proves the bytes are the depositor's, even if they happen to hold "<Error><Code>". Only EBI's
+        // exact opening stops an MD5-checked download early (see the next test).
+        byte[] legitimate = RawBytes(4096);
+        Encoding.ASCII.GetBytes("<Error><Code>NoSuchKey</Code></Error>").CopyTo(legitimate, 1000);
+        var handler = new StubHandler(_ => Download(legitimate));
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(legitimate), legitimate.Length), verifyMd5: true);
+
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(legitimate));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void DownloadWithChecksum_Md5_EbisExactErrorText_IsRefusedEvenWithAMatchingMd5()
+    {
+        // The price of stopping MD5-checked downloads early (decided 2026-10-18): a file whose own bytes held EBI's
+        // exact opening, "<Error><Code>ConnectionClosedException</Code>", would be refused. All 62 error texts recorded
+        // from 2026-10-08 to 2026-10-12 open that way; no raw file has a reason to.
+        byte[] holdsEbisText = Damaged(RawBytes(4096), 1000);
+        var handler = new StubHandler(_ => Download(holdsEbisText));
+        using var client = ClientWithRetries(handler);
+
+        var exception = Assert.ThrowsAsync<MzLibException>(async () =>
+            await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+                new PrideFileChecksum("run1.raw", Md5Of(holdsEbisText), holdsEbisText.Length), verifyMd5: true));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.Message, Does.Contain("at byte 1000,"));
+            Assert.That(handler.Requests, Has.Count.EqualTo(4));
+        });
+    }
+
+    /// <summary>A body that counts how many of its bytes were read.</summary>
+    private sealed class CountingStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public long BytesRead { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            BytesRead += read;
+            return read;
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task DownloadWithChecksum_EbiErrorText_StopsTheAttemptThere_AndTheRetryStartsFromZero(bool verifyMd5)
+    {
+        // A damaged 2.3 GB copy costs 10-40 minutes when it is downloaded to the end before it is thrown away
+        // (PXReprise 019, M3). The attempt stops at the read that brings EBI's text instead.
+        byte[] clean = RawBytes(1_000_000);
+        var damaged = new CountingStream(Damaged(clean, 1000));
+        var handler = new StubHandler(_ =>
+        {
+            if (_responses++ > 0)
+                return Download(clean);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(damaged) };
+            response.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
+            return response;
+        });
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length), verifyMd5: verifyMd5);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(damaged.BytesRead, Is.LessThanOrEqualTo(81_920), "the copy loop's first read held the text, and it stopped there");
+            Assert.That(handler.Requests, Has.Count.EqualTo(2));
+            Assert.That(handler.Requests[1].Headers.Range, Is.Null, "the damaged start is never resumed");
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
+        });
+    }
+
+    [Test]
+    public void DownloadWithChecksum_EbiErrorTextInAResumedTail_IsReportedAtItsOffsetInTheFile()
+    {
+        // An earlier call left 2,048 clean bytes; the resumed rest brings EBI's text at byte 3,000 of the file.
+        byte[] clean = RawBytes(4096);
+        byte[] damaged = Damaged(clean, 3000);
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllBytes(Destination + ".partial", clean[..2048]);
+        File.WriteAllText(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix, "\"v1\"");
+        var handler = new StubHandler(_ =>
+        {
+            var rest = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(damaged[2048..]) };
+            rest.Content.Headers.ContentRange = new ContentRangeHeaderValue(2048, clean.Length - 1, clean.Length);
+            rest.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
+            return rest;
+        });
+        using var client = ClientOver(handler);
+
+        var exception = Assert.ThrowsAsync<MzLibException>(async () =>
+            await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+                new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.Message, Does.Contain("at byte 3000,"), "the offset is the file's, not the resumed stream's");
+            Assert.That(File.Exists(Destination + ".partial"), Is.False);
+        });
+    }
+
+    [Test]
+    public void DownloadWithChecksum_EbiErrorTextAcrossTwoReads_IsFound()
+    {
+        // The copy loop reads 81,920 bytes at a time; this block starts 5 bytes before the end of the first read.
+        byte[] damaged = Damaged(RawBytes(200_000), 81_915);
+        using var client = ClientOver(new StubHandler(_ => Download(damaged)));
+
+        var exception = Assert.ThrowsAsync<MzLibException>(async () =>
+            await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+                new PrideFileChecksum("run1.raw", Md5Of(damaged), damaged.Length)));
+
+        Assert.That(exception!.Message, Does.Contain("at byte 81915,"));
+    }
+
+    [Test]
+    public async Task DownloadWithoutChecksum_IsNotScanned()
+    {
+        // The overload without a checksum is unchanged: no check, no retry, the bytes as served.
+        byte[] damaged = Damaged(RawBytes(4096), 1000);
+        var handler = new StubHandler(_ => Download(damaged));
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir);
+
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(damaged));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+    }
+
+    /// <summary>A body that delivers its first <paramref name="count"/> bytes and then drops, as EBI's connections do.</summary>
+    private sealed class DroppingStream(byte[] bytes, int count) : MemoryStream(bytes, 0, count)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            return read > 0 ? read : throw new IOException("The response ended prematurely.");
+        }
+    }
+
+    [Test]
+    public async Task DownloadWithChecksum_EbiErrorTextInTheResumedStart_IsFoundAndDownloadedAgainFromZero()
+    {
+        // Attempt 1 delivers the start, which ends with the first 8 bytes of EBI's text, and drops; attempt 2 resumes
+        // with the rest of it. The scan carries attempt 1's last bytes into attempt 2, so the text is found where it
+        // straddles the drop, and attempt 3 fetches the file afresh. (Text wholly inside attempt 1 stops attempt 1.)
+        byte[] clean = RawBytes(1_000_000);
+        byte[] damaged = Damaged(clean, 2040);
+        var restStream = new CountingStream(damaged[2048..]);
+        var handler = new StubHandler(request =>
+        {
+            switch (_responses++)
+            {
+                case 0:
+                    var dropped = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new DroppingStream(damaged, 2048)) };
+                    dropped.Content.Headers.ContentLength = clean.Length;
+                    dropped.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
+                    return dropped;
+                case 1:
+                    Assert.That(request.Headers.Range!.Ranges.Single().From, Is.EqualTo(2048));
+                    var rest = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new StreamContent(restStream) };
+                    rest.Content.Headers.ContentRange = new ContentRangeHeaderValue(2048, clean.Length - 1, clean.Length);
+                    rest.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
+                    return rest;
+                default:
+                    return Download(clean);
+            }
+        });
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
+            Assert.That(handler.Requests, Has.Count.EqualTo(3));
+            Assert.That(handler.Requests[2].Headers.Range, Is.Null);
+            Assert.That(restStream.BytesRead, Is.LessThanOrEqualTo(81_920), "attempt 2 stopped at its first read, where the text was completed");
+        });
+    }
+
+    [Test]
+    public async Task DownloadWithChecksum_EbiErrorTextInAPartialFromAnEarlierCall_IsFoundAndDownloadedAgainFromZero()
+    {
+        // An earlier call left the damaged start on disk with its validator. This call resumes it, so the bytes it
+        // streams are only the rest: the file must be read again to be checked.
+        byte[] clean = RawBytes(4096);
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllBytes(Destination + ".partial", Damaged(clean, 1000)[..2048]);
+        File.WriteAllText(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix, "\"v1\"");
+        var handler = new StubHandler(_ =>
+        {
+            if (_responses++ > 0)
+                return Download(clean);
+            var rest = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(clean[2048..]) };
+            rest.Content.Headers.ContentRange = new ContentRangeHeaderValue(2048, clean.Length - 1, clean.Length);
+            rest.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
+            return rest;
+        });
+        using var client = ClientWithRetries(handler);
+
+        string path = await client.DownloadFileAsync(MakeFile("run1.raw", Url), _tempDir,
+            new PrideFileChecksum("run1.raw", Md5Of(clean), clean.Length));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
+            Assert.That(handler.Requests, Has.Count.EqualTo(2));
+            Assert.That(handler.Requests[0].Headers.Range!.Ranges.Single().From, Is.EqualTo(2048));
+            Assert.That(handler.Requests[1].Headers.Range, Is.Null);
+        });
+    }
+
+    [Test]
+    public void DownloadDigest_FindsTheMarkerWhereverTheReadsSplitIt()
+    {
+        byte[] marker = PrideArchiveClient.DownloadDigest.ServerErrorMarker;
+        byte[] damaged = Damaged(RawBytes(240), 20);
+
+        // Every split of the file into three reads, including reads shorter than the marker and empty ones.
+        for (int first = 0; first <= damaged.Length; first++)
+        for (int second = first; second <= damaged.Length; second++)
+        {
+            using var digest = new PrideArchiveClient.DownloadDigest(verifyMd5: false);
+            digest.Append(damaged.AsSpan(0, first));
+            digest.Append(damaged.AsSpan(first, second - first));
+            digest.Append(damaged.AsSpan(second));
+            Assert.That(digest.ServerErrorAt, Is.EqualTo(20), $"reads split at {first} and {second}");
+        }
+
+        using var cleanDigest = new PrideArchiveClient.DownloadDigest(verifyMd5: false);
+        foreach (byte b in RawBytes(64).Concat(marker[..^1]))
+            cleanDigest.Append(new[] { b });
+        Assert.That(cleanDigest.ServerErrorAt, Is.EqualTo(-1), "an unfinished marker at the end is not a hit");
+    }
+
+    [Test]
+    public void DownloadDigest_WithTheMd5_FindsOnlyEbisExactText_WhereverTheReadsSplitIt()
+    {
+        byte[] damaged = Damaged(RawBytes(240), 20);
+        for (int first = 0; first <= damaged.Length; first++)
+        for (int second = first; second <= damaged.Length; second++)
+        {
+            using var digest = new PrideArchiveClient.DownloadDigest(verifyMd5: true);
+            digest.Append(damaged.AsSpan(0, first));
+            digest.Append(damaged.AsSpan(first, second - first));
+            digest.Append(damaged.AsSpan(second));
+            Assert.That(digest.ServerErrorAt, Is.EqualTo(20), $"reads split at {first} and {second}");
+        }
+
+        byte[] shortMarkerOnly = RawBytes(240);
+        Encoding.ASCII.GetBytes("<Error><Code>NoSuchKey</Code>").CopyTo(shortMarkerOnly, 20);
+        using var md5Digest = new PrideArchiveClient.DownloadDigest(verifyMd5: true);
+        md5Digest.Append(shortMarkerOnly);
+        Assert.That(md5Digest.ServerErrorAt, Is.EqualTo(-1), "with the MD5, the short marker alone is not EBI's text");
     }
 
     [Test]
@@ -584,6 +977,96 @@ public class PrideChecksumLiveTests
             {
                 string path = await client.DownloadFileAsync(file, dir, checksums[SdrfName], verifyMd5: true);
                 Assert.That(new FileInfo(path).Length, Is.EqualTo(5842));
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+        });
+
+    /// <summary>Records each download response's status, the Range it answered and where it served from, over a real handler.</summary>
+    private sealed class RecordingHandler : DelegatingHandler
+    {
+        public List<(string Range, HttpStatusCode Status, long? ServedFrom, bool HasValidator)> Exchanges { get; } = new();
+
+        public RecordingHandler() : base(new HttpClientHandler()) { }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = await base.SendAsync(request, cancellationToken);
+            Exchanges.Add((request.Headers.Range?.ToString(), response.StatusCode, response.Content.Headers.ContentRange?.From,
+                response.Headers.ETag != null || response.Content.Headers.LastModified != null));
+            return response;
+        }
+    }
+
+    /// <summary>
+    /// PRIDE's Globus HTTPS host ("EMBL-EBI Public Data"), which serves the same archive paths as ftp.pride. It is the one
+    /// host known to honour Range while sending no validator (measured 2026-10-18), so it is what proves a resume with no
+    /// validator against a real server. mzLib offers no Globus route (decided 2026-10-12): the test only borrows the host.
+    /// </summary>
+    private const string GlobusHost = "g-a8b222.dd271.03c0.data.globus.org";
+
+    private static string Md5Hex(byte[] bytes) => Convert.ToHexString(MD5.HashData(bytes)).ToLowerInvariant();
+
+    [Test]
+    public Task DownloadWithChecksum_Live_ResumesFromAHostWithNoValidator() =>
+        ExternalServiceTestHelper.RunAsync("PRIDE/Globus", async () =>
+        {
+            // PRIDE's Globus host sends neither ETag nor Last-Modified, though it honours Range (measured 2026-10-18).
+            // With the MD5 checked, the first half already on disk is resumed rather than fetched again. A copy EBI
+            // damaged is EBI's failure and skips; only a splice of ours that a clean whole copy contradicts fails.
+            using var client = new PrideArchiveClient { MaxRetries = 0 };
+            var checksums = await client.GetFileChecksumsAsync("PXD010820");
+            PrideFileChecksum expected = checksums[SdrfName];
+            var file = (await client.GetProjectFilesAsync("PXD010820")).Single(f => f.FileName == SdrfName);
+
+            string dir = Path.Combine(Path.GetTempPath(), "PrideLiveGlobusResume", Guid.NewGuid().ToString("N"));
+            try
+            {
+                // The half to resume comes from a plain download, checked here, so a damaged copy skips rather than fails.
+                string whole = await client.DownloadFileAsync(file, dir);
+                byte[] bytes = await File.ReadAllBytesAsync(whole);
+                if (bytes.Length != expected.SizeBytes || !string.Equals(Md5Hex(bytes), expected.Md5, StringComparison.OrdinalIgnoreCase))
+                    throw new ExternalServiceUnavailableException("PRIDE served a damaged copy of the file to resume");
+                File.Delete(whole);
+                await File.WriteAllBytesAsync(whole + ".partial", bytes.Take(bytes.Length / 2).ToArray());
+
+                var globusUrl = new UriBuilder(file.GetHttpsDownloadUrl()) { Host = GlobusHost }.Uri.ToString();
+                var viaGlobus = new PrideArchiveFile
+                {
+                    FileName = SdrfName,
+                    FileSizeBytes = file.FileSizeBytes,
+                    FileCategory = file.FileCategory,
+                    PublicFileLocations = new List<CvParam> { new("PRIDE", "PRIDE:0000000", "location", globusUrl) }
+                };
+                var recorder = new RecordingHandler();
+                using var http = new HttpClient(recorder) { Timeout = TimeSpan.FromSeconds(100) };
+                using var resuming = new PrideArchiveClient(http) { MaxRetries = 0 };
+
+                string path;
+                try
+                {
+                    path = await resuming.DownloadFileAsync(viaGlobus, dir, expected, verifyMd5: true);
+                }
+                catch (MzLibException)
+                {
+                    // The resumed file failed its MD5. That is our splice only if the host serves the whole file intact.
+                    using var plain = new PrideArchiveClient { MaxRetries = 0 };
+                    byte[] control = await File.ReadAllBytesAsync(await plain.DownloadFileAsync(viaGlobus, Path.Combine(dir, "control")));
+                    if (!string.Equals(Md5Hex(control), expected.Md5, StringComparison.OrdinalIgnoreCase))
+                        throw new ExternalServiceUnavailableException("the Globus host served a damaged copy");
+                    throw;
+                }
+
+                Assert.That(recorder.Exchanges, Is.Not.Empty);
+                Assert.That(recorder.Exchanges[0].Range, Is.EqualTo($"bytes={bytes.Length / 2}-"), "the half on disk was resumed");
+                // Drift on the server's side is inconclusive, not a failure of ours.
+                Assume.That(recorder.Exchanges[0].HasValidator, Is.False, "the Globus host now sends a validator");
+                Assume.That(recorder.Exchanges[0].Status, Is.EqualTo(HttpStatusCode.PartialContent), "the Globus host no longer honours Range");
+                Assume.That(recorder.Exchanges[0].ServedFrom, Is.EqualTo(bytes.Length / 2), "the Globus host served another range");
+                Assert.That(recorder.Exchanges, Has.Count.EqualTo(1), "the resumed tail was appended, not fetched again");
+                Assert.That(await File.ReadAllBytesAsync(path), Is.EqualTo(bytes), "the MD5 passed, and the file is whole");
             }
             finally
             {

@@ -1,0 +1,4 @@
+generated_utc 2026-12-09 00:36:20 UTC
+R R version 4.6.1 (2026-06-24 ucrt); base R only (medpolish, lm)
+seed 20261026
+script make_settest_model_fixtures.R

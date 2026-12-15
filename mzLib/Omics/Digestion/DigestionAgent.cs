@@ -238,9 +238,10 @@ namespace Omics.Digestion
             }
         }
 
-        protected IEnumerable<DigestionProduct> FullDigestion(IBioPolymer parent, int maximumMissedCleavages, int minLength, int maxLength, bool cleaveFirstResidue, bool retainFirstResidue, CleavageSpecificity truncationSpecificity, string initialDescription)
+        protected IEnumerable<DigestionProduct> FullDigestion(IBioPolymer parent, int maximumMissedCleavages, int minLength, int maxLength, bool cleaveFirstResidue, bool retainFirstResidue, CleavageSpecificity truncationSpecificity, string initialDescription,
+            List<int> cleavageSites = null)
         {
-            List<int> cleavageIndices = GetDigestionSiteIndices(parent.BaseSequence);
+            List<int> cleavageIndices = cleavageSites ?? GetDigestionSiteIndices(parent.BaseSequence);
 
             for (int missedCleavages = 0; missedCleavages <= maximumMissedCleavages; missedCleavages++)
             {
@@ -563,6 +564,32 @@ namespace Omics.Digestion
         #region Digestion Helpers
 
         /// <summary>
+        /// True when this agent cleaves the bond C-TERMINAL to <paramref name="residue"/>, under any of
+        /// its motifs. Trypsin reports true for K and R; Glu-C reports true for E alone; Asp-N and Lys-N
+        /// report false for every residue, because they cut N-terminal to their recognition residue.
+        ///
+        /// This is what makes a cleavage-blocking modification a question about the PAIR rather than
+        /// about the modification alone: an acetylated lysine abolishes a trypsin site and abolishes
+        /// nothing at all in a Glu-C digest.
+        /// </summary>
+        /// <remarks>
+        /// Residue-level, context-free, and literal: a motif whose P1 is the wildcard (StcE, collagenase,
+        /// non-specific) reports false -- see <see cref="DigestionMotif.CleavesCTerminalTo"/>.
+        /// </remarks>
+        public bool CleavesCTerminalTo(char residue)
+        {
+            foreach (DigestionMotif motif in DigestionMotifs)
+            {
+                if (motif.CleavesCTerminalTo(residue))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Is length of given peptide okay, given minimum and maximum?
         /// </summary>
         /// <param name="length"></param>
@@ -641,6 +668,14 @@ namespace Omics.Digestion
         /// </summary>
         /// <param name="sequence"></param>
         /// <returns></returns>
+        /// <summary>
+        /// The motifs that cut <paramref name="sequence"/> after one-based residue <paramref name="cutAfterOneBasedResidue"/>,
+        /// with the frame <see cref="GetDigestionSiteIndices"/> discards.
+        /// </summary>
+        public IEnumerable<DigestionMotif> MotifsCuttingAfter(string sequence, int cutAfterOneBasedResidue) =>
+            DigestionMotifs.Where(motif => cutAfterOneBasedResidue >= motif.CutIndex
+                && motif.Fits(sequence, cutAfterOneBasedResidue - motif.CutIndex) is (true, false));
+
         public List<int> GetDigestionSiteIndices(string sequence)
         {
             var indices = HashSetPool.Get(); // use hash set to ensure no duplicates
