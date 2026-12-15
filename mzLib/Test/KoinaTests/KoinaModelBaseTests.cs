@@ -116,9 +116,9 @@ public class KoinaModelBaseTests
             return CreateUnimodConverter(UnimodSequenceFormatSchema.Instance, allowedUnimodIds);
         }
 
-        public static ISequenceConverter BuildAcceptAllConverter()
+        public static ISequenceConverter BuildAcceptAllConverter(UnimodSequenceFormatSchema? schema = null)
         {
-            return CreateUnimodConverterAcceptAll(UnimodSequenceFormatSchema.Instance);
+            return CreateUnimodConverterAcceptAll(schema ?? UnimodSequenceFormatSchema.Instance);
         }
     }
 
@@ -478,7 +478,7 @@ public class KoinaModelBaseTests
     }
 
     [TestCase("PEPTIDE-[Unimod:Amidated on X]", "PEPTIDE-[UNIMOD:2]")]
-    [TestCase("[Unimod:Acetyl on X]PEPTIDE-[Unimod:Amidated on X]", "[UNIMOD:1]PEPTIDE-[UNIMOD:2]")]
+    [TestCase("[Unimod:Acetyl on X]PEPTIDE-[Unimod:Amidated on X]", "[UNIMOD:1]-PEPTIDE-[UNIMOD:2]")]
     public void TryCleanSequence_MzLibCTerminalModification_SurvivesTheRawBaseSequenceCheck(
         string mzLibSequence, string expectedApiSequence)
     {
@@ -486,7 +486,8 @@ public class KoinaModelBaseTests
         // rejects before the converter is ever asked. Under ReturnNull that failure was silent -- no
         // warning, so a caller could not tell it apart from a sequence that was never valid. Run against
         // the REAL converter, so this asserts the whole of TryCleanSequence and not just the pre-check.
-        var model = new KoinaModelHarness(KoinaModelHarness.BuildAcceptAllConverter(), acceptsAllUnimodModifications: true);
+        var schema = new UnimodSequenceFormatSchema(nTermSeparator: "-");
+        var model = new KoinaModelHarness(KoinaModelHarness.BuildAcceptAllConverter(schema), acceptsAllUnimodModifications: true);
 
         var result = model.TryClean(mzLibSequence, out var apiSequence, out var warning);
 
