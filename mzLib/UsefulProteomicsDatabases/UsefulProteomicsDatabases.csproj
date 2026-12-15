@@ -58,6 +58,14 @@
     <EmbeddedResource Include="Ensembl\views.sql" LogicalName="UsefulProteomicsDatabases.Ensembl.views.sql" />
   </ItemGroup>
 
+  <!-- PRIDE's submission rules, pinned as JSON converted from its YAML; see Resources/PROVENANCE.md. The YAML stays
+       beside it, unembedded: only the test project reads it, to check the JSON is its conversion. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\pride-submission-validation.json" LogicalName="UsefulProteomicsDatabases.Resources.pride-submission-validation.json">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    </EmbeddedResource>
+  </ItemGroup>
+
   <!-- EBI's public key for anonymous Aspera downloads from PRIDE; see Resources/PROVENANCE.md. -->
   <ItemGroup>
     <EmbeddedResource Include="Resources\aspera_tokenauth_id_rsa" LogicalName="UsefulProteomicsDatabases.Resources.aspera_tokenauth_id_rsa">

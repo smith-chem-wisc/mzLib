@@ -42,6 +42,17 @@ here because NuGet consumers receive the compiled assemblies rather than this re
   (`UsefulProteomicsDatabases/Resources/taxonomy_nodes.tsv.gz`,
   `UsefulProteomicsDatabases/Resources/proteome_taxa.tsv.gz`)
 
+## PRIDE submission validation rules — `pride-submission-validation.json`
+
+- **Publisher:** EMBL-EBI PRIDE Team / PRIDE-Archive
+- **Source:** https://github.com/PRIDE-Archive/pride-resources (`guidelines/pride-submission-validation.yaml`)
+- **Pinned version:** `version: "2.4.7"`, commit `cc87830f52b2b9b210b8d35ff99258dd8191d6e3` (2026-12-07)
+- **Licence:** Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+- **Changes:** converted from YAML to JSON (comments dropped, anchors expanded); the content is otherwise
+  PRIDE's. The YAML itself is kept beside it in the repository and is not shipped.
+- **Embedded in:** `UsefulProteomicsDatabases.dll`
+  (`UsefulProteomicsDatabases/Resources/pride-submission-validation.json`)
+
 ---
 
 # Redistributed native libraries
