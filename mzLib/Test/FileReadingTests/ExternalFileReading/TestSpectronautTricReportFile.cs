@@ -169,6 +169,21 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         /// <summary>
+        /// The TRIC export reports no PEP, so asking for it gives no q-value at all. A q-value of 0 would make every
+        /// record, the decoys included, a match-between-runs donor.
+        /// </summary>
+        [Test]
+        public void AskingForAPepTheExportDoesNotReportGivesNoQValue()
+        {
+            var file = new SpectronautTricReportFile(FixturePath);
+            List<Identification> identifications = MzLibExtensions.MakeIdentifications(file, SpectraFiles, usePepQValue: true);
+
+            Assert.That(identifications, Has.Count.EqualTo(16));
+            Assert.That(identifications.Count(id => id.IsDecoy), Is.EqualTo(4));
+            Assert.That(identifications.Select(id => id.QValue), Is.All.NaN);
+        }
+
+        /// <summary>
         /// The TRIC export is not filtered on m_score, so FlashLFQ's confidence rule does the filtering: 10 targets and 1
         /// decoy pass below 1%.
         /// </summary>

@@ -195,6 +195,40 @@ namespace Test.FileReadingTests.ExternalFileReading
             }
         }
 
+        /// <summary>
+        /// Asked for the PEP, a precursor with none has no q-value, not the best possible one: a report without EG.PEP, or
+        /// a row that leaves it blank. Written here, as no deposited export has a retention time and m/z.
+        /// </summary>
+        [Test]
+        public void AMissingPepIsNotAQValueOfZero()
+        {
+            string header = "R.FileName\tEG.PrecursorId\tFG.PrecMz\tEG.ApexRT\tEG.Qvalue\tEG.IsDecoy";
+            var rows = new[]
+            {
+                "run1\t_PEPTIDEK_.2\t500.25\t12.5\t0.001\tFalse",
+                "run1\t_ELVISLIVESK_.3\t400.5\t20.1\t0.6\tFalse",
+                "run1\t_KEDILSIVLE_.2\t600.3\t30.2\t0.4\tTrue",
+            };
+            var spectraFiles = new List<SpectraFileInfo> { new(@"D:\Data\run1.raw", "A", 0, 0, 0) };
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"nopep_{Guid.NewGuid():N}_Report.tsv");
+            try
+            {
+                File.WriteAllLines(path, rows.Prepend(header));
+                var without = new SpectronautPrecursorReportFile(path).MakeIdentifications(spectraFiles, usePepQValue: true);
+                Assert.That(without, Has.Count.EqualTo(3));
+                Assert.That(without.Select(id => id.QValue), Is.All.NaN);
+
+                var peps = new[] { "0.02", "", "NaN" };
+                File.WriteAllLines(path, rows.Zip(peps, (row, pep) => $"{row}\t{pep}").Prepend(header + "\tEG.PEP"));
+                var with = new SpectronautPrecursorReportFile(path).MakeIdentifications(spectraFiles, usePepQValue: true);
+                Assert.That(with.Select(id => id.QValue), Is.EqualTo(new[] { 0.02, double.NaN, double.NaN }));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         /// <summary>A report with neither EG.PrecursorId nor FG.Id, and no charge, keys its precursors on EG.ModifiedSequence.</summary>
         [Test]
         public void AReportWithOnlyEgModifiedSequenceKeysOnIt()

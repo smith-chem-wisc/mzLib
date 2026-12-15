@@ -244,9 +244,11 @@ namespace FlashLFQ
             else if (record is SpectronautTricPrecursor tric)
             {
                 // m_score is the peak group's q-value in the OpenSWATH sense. Spectronaut's TRIC export is not
-                // filtered on it (values above 0.1 occur), so the gates below do the filtering. It reports no PEP.
+                // filtered on it (values above 0.1 occur), so the gates below do the filtering. It reports no PEP, so
+                // with usePepQValue no identification passes those gates.
                 // d_score is the discriminant, higher being better, as DonorCriterion.Score reads PsmScore.
                 qValue = tric.MScore ?? double.NaN;
+                pepQValue = double.NaN;
                 score = tric.DScore ?? 0;
             }
             else if (record is SpectronautPrecursor spectronaut)
@@ -254,7 +256,7 @@ namespace FlashLFQ
                 // EG.Qvalue is Spectronaut's precursor q-value. It is per run (Spectronaut reports no run-spanning one in
                 // the exports seen), unlike DIA-NN's Global.Q.Value above, and deposited reports are often not filtered on it.
                 qValue = spectronaut.QValue ?? double.NaN;
-                pepQValue = spectronaut.PosteriorErrorProbability ?? 0;
+                pepQValue = spectronaut.PosteriorErrorProbability ?? double.NaN;
                 score = spectronaut.CScore ?? 0;
             }
 
