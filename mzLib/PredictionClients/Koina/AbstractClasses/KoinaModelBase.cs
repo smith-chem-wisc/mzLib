@@ -434,7 +434,8 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
         {
             var resolved = SequenceConverter.Serializer.ResolveModification(mod);
             if (resolved.UnimodId is int id && (AcceptsAllUnimodModifications || AllowedUnimodIds.Contains(id))
-                && AllowedModificationTokens?.Contains(ModificationToken(resolved, id, cleaned.BaseSequence)) != false)
+                && AllowedModificationTokens?.Contains(ModificationToken(resolved, id, cleaned.BaseSequence)) != false
+                && !(resolved.PositionType == ModificationPositionType.NTerminus && MisplacesNTerminalModifications))
             {
                 accepted.Add(resolved);
                 acceptedAsLabelled.Add(mod.MzLibId != null || mod.MzLibModification != null ? mod : resolved);
@@ -559,6 +560,13 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
         }
         return i;
     }
+
+    /// <summary>
+    /// True for a model that takes any modification but whose notation puts nothing between an N-terminal one and the first
+    /// residue. Koina needs the dash there: without it DeepLC and AlphaPeptDeep answer with a wrong value or fail the batch.
+    /// </summary>
+    private bool MisplacesNTerminalModifications =>
+        AcceptsAllUnimodModifications && string.IsNullOrEmpty(SequenceConverter.Serializer.Schema.NTermSeparator);
 
     private static string ModificationToken(CanonicalModification mod, int unimodId, string residues) => mod.PositionType switch
     {
