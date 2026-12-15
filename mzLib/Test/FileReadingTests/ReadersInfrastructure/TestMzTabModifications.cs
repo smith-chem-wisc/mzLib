@@ -151,6 +151,103 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         }
 
         /// <summary>
+        /// Location 1 is the N-terminus for Proteome Discoverer's isobaric labels, whatever the first residue, and for
+        /// any other modification that has an N-terminal form on S, T, Y and H, where the side chain is a rare site.
+        /// </summary>
+        [TestCase("1-UNIMOD:737", "SPEPTIDER", "TMT11 on X")]
+        [TestCase("1-UNIMOD:737", "TPEPTIDER", "TMT11 on X")]
+        [TestCase("1-UNIMOD:737", "YPEPTIDER", "TMT11 on X")]
+        [TestCase("1-UNIMOD:737", "HPEPTIDER", "TMT11 on X")]
+        [TestCase("1-UNIMOD:737", "KPEPTIDER", "TMT11 on X")]
+        [TestCase("1-UNIMOD:2016", "SPEPTIDER", "TMT18 on X")]
+        [TestCase("1-UNIMOD:214", "YPEPTIDER", "iTRAQ-4plex on X")]
+        [TestCase("1-UNIMOD:1", "SPEPTIDER", "Acetyl on X")]
+        [TestCase("1-UNIMOD:1", "TPEPTIDER", "Acetyl on X")]
+        public void ProteomeDiscoverersNTerminalModificationDoesNotLandOnTheFirstSideChain(string cell, string sequence, string idWithMotif)
+        {
+            var placed = Place(cell, sequence, ProteomeDiscoverer);
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, Is.EqualTo(new[] { 1 }));
+            Assert.That(placed.Mods[1].IdWithMotif, Is.EqualTo(idWithMotif));
+            Assert.That(placed.Mods[1].LocationRestriction, Does.Contain("N-terminal"));
+        }
+
+        /// <summary>
+        /// Unimod also gives most of these an N-terminal form, but the first residue is where they belong: moving them
+        /// would take the Carbamidomethyl off every peptide that starts with C.
+        /// </summary>
+        [TestCase("1-UNIMOD:4", "CPEPTIDER", "Carbamidomethyl on C")]
+        [TestCase("1-UNIMOD:121", "KPEPTIDER", "GG on K")]
+        [TestCase("1-UNIMOD:1", "KPEPTIDER", "Acetyl on K")]
+        [TestCase("1-UNIMOD:34", "RPEPTIDEK", "Methyl on R")]
+        [TestCase("1-UNIMOD:21", "SPEPTIDER", "Phospho on S")]
+        [TestCase("1-UNIMOD:35", "MPEPTIDER", "Oxidation on M")]
+        public void ProteomeDiscoverersSideChainModificationStaysOnTheFirstResidue(string cell, string sequence, string idWithMotif)
+        {
+            var placed = Place(cell, sequence, ProteomeDiscoverer);
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, Is.EqualTo(new[] { 2 }));
+            Assert.That(placed.Mods[2].IdWithMotif, Is.EqualTo(idWithMotif));
+        }
+
+        [TestCase("1-UNIMOD:21,1-UNIMOD:737", "SPEPTIDEK", new[] { 1, 2 }, "Phospho on S")]
+        [TestCase("1-UNIMOD:737,1-UNIMOD:21", "SPEPTIDEK", new[] { 1, 2 }, "Phospho on S")]
+        [TestCase("1-UNIMOD:121,1-UNIMOD:737", "KPEPTIDE", new[] { 1, 2 }, "GG on K")]
+        [TestCase("1-UNIMOD:737,9-UNIMOD:737,1-UNIMOD:737", "SPEPTIDEK", new[] { 1, 2, 10 }, "TMT6plex on S")] // overlabelled
+        public void ProteomeDiscoverersTwoEntriesAtTheFirstResidueAreItsSideChainAndTheNTerminus(string cell, string sequence,
+            int[] keys, string onTheResidue)
+        {
+            var placed = Place(cell, sequence, ProteomeDiscoverer);
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, Is.EquivalentTo(keys));
+            Assert.That(placed.Mods[1].IdWithMotif, Is.EqualTo("TMT11 on X"));
+            Assert.That(placed.Mods[2].IdWithMotif, Is.EqualTo(onTheResidue));
+        }
+
+        /// <summary>
+        /// Label-free: an acetylated N-terminus beside the first residue's own Carbamidomethyl, which keeps the C.
+        /// </summary>
+        [Test]
+        public void ProteomeDiscoverersAcetylBesideAModifiedFirstResidueIsTheNTerminus()
+        {
+            var placed = Place("1-UNIMOD:4,1-UNIMOD:1", "CPEPTIDER", ProteomeDiscoverer);
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, Is.EquivalentTo(new[] { 1, 2 }));
+            Assert.That(placed.Mods[1].IdWithMotif, Is.EqualTo("Acetyl on X"));
+            Assert.That(placed.Mods[2].IdWithMotif, Is.EqualTo("Carbamidomethyl on C"));
+        }
+
+        /// <summary>
+        /// Oxidation has no N-terminal form, so a second entry at 1 that names it cannot be the N-terminus.
+        /// </summary>
+        [Test]
+        public void ProteomeDiscoverersSecondSideChainModificationOfTheFirstResidueIsReported()
+        {
+            var placed = Place("1-UNIMOD:21,1-UNIMOD:35", "SPEPTIDEK", ProteomeDiscoverer);
+
+            Assert.That(placed.Mods.Keys, Is.EqualTo(new[] { 2 }));
+            Assert.That(placed.Unresolved.Single(),
+                Is.EqualTo(new MzTabUnresolvedModification("1-UNIMOD:35", "more than one modification at location 1")));
+        }
+
+        /// <summary>
+        /// From a producer that numbers the N-terminus 0, location 1 is the first residue, here an overlabelled S.
+        /// </summary>
+        [Test]
+        public void AnotherProducersLabelOnTheFirstResidueStaysThere()
+        {
+            var placed = Place("1-UNIMOD:737", "SPEPTIDER", OpenMs);
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, Is.EqualTo(new[] { 2 }));
+            Assert.That(placed.Mods[2].IdWithMotif, Is.EqualTo("TMT6plex on S"));
+        }
+
+        /// <summary>
         /// From a producer that numbers the N-terminus 0, two entries at 1 are two modifications of the first residue.
         /// mzLib cannot hold both, so the second is reported rather than moved to the N-terminus.
         /// </summary>

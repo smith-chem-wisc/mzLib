@@ -65,7 +65,7 @@ internal static class MzTabModifications
 
         if (metadata.OmitsFixedModificationsFromPsms)
         {
-            AddFixedModifications(metadata, baseSequence, nTerminusAtFirstResidue, mods, unresolved, lookup);
+            AddFixedModifications(metadata, baseSequence, mods, unresolved, lookup);
         }
 
         return new Placed(mods, unresolved.ToArray());
@@ -115,15 +115,15 @@ internal static class MzTabModifications
         }
 
         // Proteome Discoverer 2.5 writes N-terminal modifications at location 1, the first residue, never at 0: all
-        // 3,944 rows of MSV000096151 have "1-UNIMOD:737" for the N-terminal TMT. A peptide starting with K then carries
-        // two entries at 1, its side-chain label and its N-terminal one. The second is the N-terminus. Only for that
-        // producer: from any other, two entries at 1 are two modifications of one residue, which mzLib cannot hold.
-        bool firstResidueTaken = nTerminusAtFirstResidue && location == 1 && mods.ContainsKey(2);
-        string? reason = Resolve(identifier, baseSequence, location, mods, lookup);
-        if (reason != null && firstResidueTaken && Resolve(identifier, baseSequence, 0, mods, lookup) == null)
+        // 3,944 rows of MSV000096151 have "1-UNIMOD:737" for the N-terminal TMT. Only for that producer: from any
+        // other, an entry at 1 is on the first residue, and two are two modifications of it, which mzLib cannot hold.
+        if (nTerminusAtFirstResidue && location == 1 && NTerminalReading(identifier, baseSequence, mods, lookup) is { } nTerminal
+            && mods.TryAdd(1, nTerminal))
         {
             return null;
         }
+
+        string? reason = Resolve(identifier, baseSequence, location, mods, lookup);
 
         // A modification only allowed at the N-terminus belongs at the N-terminus, where mzLib keys it
         // (DigestionProduct puts "N-terminal." and "Peptide N-terminal." modifications at 1, not on the residue).
@@ -135,6 +135,34 @@ internal static class MzTabModifications
         }
 
         return reason;
+    }
+
+    /// <summary>
+    /// The N-terminal modification an entry at location 1 means, from a producer that writes the N-terminus there; null
+    /// when it means the first residue.
+    /// </summary>
+    /// <remarks>
+    /// Unimod gives many modifications both an N-terminal form and one on the first residue's side chain, and the cell
+    /// does not say which is meant. It is the N-terminus when:
+    /// <list type="bullet">
+    /// <item>the first residue already has a modification, such as the label on a starting K's side chain;</item>
+    /// <item>it is an isobaric label, which every PSM of MSV000096151 has at the N-terminus, those with an unlabelled
+    /// starting K included;</item>
+    /// <item>the first residue is S, T, Y or H, whose side chains these reagents reach only as a side reaction.</item>
+    /// </list>
+    /// Otherwise the side chain is the likelier site: Carbamidomethyl on C, GG and Acetyl on K, Methyl on R.
+    /// </remarks>
+    private static Modification? NTerminalReading(string identifier, string baseSequence, Dictionary<int, Modification> mods,
+        UnimodModificationLookup lookup)
+    {
+        var atNTerminus = new Dictionary<int, Modification>();
+        return Resolve(identifier, baseSequence, 0, atNTerminus, lookup) == null
+               && atNTerminus[1] is { LocationRestriction: "N-terminal." or "Peptide N-terminal." } nTerminal
+               && (mods.ContainsKey(2)
+                   || IsobaricMassTag.TryGetTagType(nTerminal.OriginalId, out _)
+                   || baseSequence[0] is 'S' or 'T' or 'Y' or 'H')
+            ? nTerminal
+            : null;
     }
 
     /// <summary>Null when <paramref name="identifier"/> was placed at <paramref name="location"/>; otherwise why not.</summary>
@@ -212,7 +240,7 @@ internal static class MzTabModifications
     /// the row leaves unmodified. A declaration that cannot be applied is reported, so the PSM is not taken for
     /// fully resolved without it.
     /// </summary>
-    private static void AddFixedModifications(MzTabMetadata metadata, string baseSequence, bool nTerminusAtFirstResidue,
+    private static void AddFixedModifications(MzTabMetadata metadata, string baseSequence,
         Dictionary<int, Modification> mods, List<MzTabUnresolvedModification> unresolved, UnimodModificationLookup lookup)
     {
         foreach (var declaration in metadata.FixedModifications)
@@ -253,7 +281,8 @@ internal static class MzTabModifications
 
             foreach (int location in locations)
             {
-                if (PlaceEntry($"{location}-{identifier}", baseSequence, nTerminusAtFirstResidue, mods, lookup) is { } reason)
+                // FixedModificationLocations numbers the N-terminus 0, whatever the producer does in its rows
+                if (PlaceEntry($"{location}-{identifier}", baseSequence, false, mods, lookup) is { } reason)
                 {
                     unresolved.Add(new MzTabUnresolvedModification($"{name} at location {location}", reason));
                 }

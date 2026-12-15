@@ -337,6 +337,13 @@ namespace Test.FileReadingTests.ExternalFileReading
                 Assert.That(psm.AllModsOneIsNterminus[12].IdWithMotif, Is.EqualTo("TMT11 on K"));
                 // the K-start peptide, "1-UNIMOD:737,10-UNIMOD:737,1-UNIMOD:737": the lysine and the N-terminus
                 Assert.That(Psm(file, "359", "KDAEAWFNEK").AllModsOneIsNterminus.Keys, Is.EquivalentTo(new[] { 1, 2, 11 }));
+                // one entry at 1 on a K-, S-, Y- or T-start peptide is the N-terminus too
+                Assert.That(Psm(file, "360", "KDAEAWFNEK").AllModsOneIsNterminus.Keys, Is.EquivalentTo(new[] { 1, 11 }));
+                Assert.That(Psm(file, "358", "SLLEGEGSSGGGGR").AllModsOneIsNterminus.Keys, Is.EqualTo(new[] { 1 }));
+                Assert.That(Psm(file, "618", "YISPDQLADLYK").AllModsOneIsNterminus.Keys, Is.EquivalentTo(new[] { 1, 13 }));
+                Assert.That(Psm(file, "619", "TIEELQNK").AllModsOneIsNterminus.Keys, Is.EquivalentTo(new[] { 1, 9 }));
+                Assert.That(file.Results.Select(p => p.AllModsOneIsNterminus.GetValueOrDefault(1)?.LocationRestriction),
+                    Is.All.EqualTo("Peptide N-terminal."));
                 Assert.That(psm.NativeId, Is.EqualTo("scan=23239"));
                 Assert.That(psm.OneBasedScanNumber, Is.EqualTo(23239));
                 Assert.That(psm.RetentionTime, Is.Null);
