@@ -61,6 +61,12 @@ namespace Omics
 
         IBioPolymer CloneWithNewSequenceAndMods(string newBaseSequence, IDictionary<int, List<Modification>>? newMods);
 
+        /// <summary>
+        /// Returns a copy that differs from this instance only in its accession.
+        /// Collections are shared with this instance, not deep-copied.
+        /// </summary>
+        IBioPolymer CloneWithNewAccession(string newAccession);
+
         bool IEquatable<IBioPolymer>.Equals(IBioPolymer? other)
         {
             if (other is null) return false;

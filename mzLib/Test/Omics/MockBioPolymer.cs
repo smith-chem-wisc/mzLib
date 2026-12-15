@@ -59,6 +59,9 @@ namespace Test.Omics;
     public IBioPolymer CloneWithNewSequenceAndMods(string newBaseSequence, IDictionary<int, List<Modification>>? newMods)
         => new MockBioPolymer(newBaseSequence, Accession, Organism, Name, FullName, GeneNames, IsDecoy, IsContaminant, IsEntrapment);
 
+    public IBioPolymer CloneWithNewAccession(string newAccession)
+        => new MockBioPolymer(BaseSequence, newAccession, Organism, Name, FullName, GeneNames, IsDecoy, IsContaminant, IsEntrapment);
+
     public TBioPolymerType CreateVariant<TBioPolymerType>(string variantBaseSequence, TBioPolymerType original,
         IEnumerable<SequenceVariation> appliedSequenceVariants, IEnumerable<TruncationProduct> applicableProteolysisProducts,
         IDictionary<int, List<Modification>> oneBasedModifications, IDictionary<int, Modification> oneBasedFixedModifications,

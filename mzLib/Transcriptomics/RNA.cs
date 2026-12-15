@@ -68,6 +68,12 @@ namespace Transcriptomics
             SampleNameForVariants = sampleNameForVariants;
         }
 
+        private RNA(RNA original, string accession) : base(original, accession)
+        {
+        }
+
+        public override IBioPolymer CloneWithNewAccession(string newAccession) => new RNA(this, newAccession);
+
         public override IBioPolymer CloneWithNewSequenceAndMods(string newBaseSequence, IDictionary<int, List<Modification>>? newMods = null)
         {
             // Create a new rna with the new base sequence and modifications
