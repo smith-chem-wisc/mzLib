@@ -660,6 +660,61 @@ namespace Test.FlashLFQ
             Assert.AreEqual(2.5, moved.Ms2RetentionTimeInMinutes);
         }
 
+        private const string OxidizedM = "DIVENYFM[Common Variable:Oxidation on M]R";
+        private const string OxidizedF = "DIVENYF[Common Variable:Oxidation on M]MR";
+        private const string OxidizedY = "DIVENY[Common Variable:Oxidation on M]FMR";
+        private const string Unmodified = "VAPEEHPVLLTEAPLNPK";
+
+        /// <summary>Three isobaric forms of one peptide, the first identified being the one on M, and an unmodified peptide.</summary>
+        private static FlashLfqResults QuantifyIsobaricForms(params string[] peptidesToQuantify)
+        {
+            string folder = Path.Combine(TestContext.CurrentContext.TestDirectory, "FlashLFQ", "XICData");
+            var first = new SpectraFileInfo(Path.Combine(folder, "20100604_Velos1_TaGe_SA_A549_3_first_noRt.mzML"), "one", 1, 1, 1);
+            var second = new SpectraFileInfo(Path.Combine(folder, "20100604_Velos1_TaGe_SA_A549_3_second_noRt.mzML"), "two", 1, 1, 1);
+            var protein = new List<ProteinGroup> { new ProteinGroup("P1", "", "") };
+            Identification Form(SpectraFileInfo file, string sequence, double rt) => new(file, "DIVENYFMR", sequence, 1201.54376, rt, 2, protein);
+            var ids = new List<Identification>
+            {
+                Form(second, OxidizedM, 110.22372),
+                Form(first, OxidizedF, 108.72372), Form(second, OxidizedF, 110.22372),
+                Form(first, OxidizedY, 108.72372), Form(second, OxidizedY, 110.22372),
+                new(first, Unmodified, Unmodified, 1953.05713, 108.15018, 2, protein),
+                new(second, Unmodified, Unmodified, 1953.05713, 109.65018, 2, protein),
+            };
+            return new FlashLfqEngine(ids, peptidesToQuantify.ToList(), isoTracker: true, requireMultipleIdsInOneFiles: false,
+                silent: true, maxThreads: 1).Run();
+        }
+
+        [Test]
+        public static void AnIsobaricFormLeftOutOfThePeptideListIsNotReported()
+        {
+            // The forms on M, the first identified, and on Y are left out
+            var results = QuantifyIsobaricForms(OxidizedF, Unmodified);
+
+            CollectionAssert.AreEquivalent(new[] { Unmodified, OxidizedF + " Isopeptide_peak1", OxidizedF + " Isopeptide_peak2" },
+                results.PeptideModifiedSequences.Keys);
+            foreach (var (name, peptide) in results.PeptideModifiedSequences)
+                Assert.IsTrue(results.SpectraFiles.All(f => peptide.GetIntensity(f) > 0), name);
+        }
+
+        [Test]
+        public static void AnIsobaricPeakIsNamedOnlyByTheFormsInThePeptideList()
+        {
+            var results = QuantifyIsobaricForms(OxidizedF, OxidizedY, Unmodified);
+
+            CollectionAssert.AreEquivalent(new[] { Unmodified, $"{OxidizedF} | {OxidizedY} Isopeptide_peak1", $"{OxidizedF} | {OxidizedY} Isopeptide_peak2" },
+                results.PeptideModifiedSequences.Keys);
+        }
+
+        [Test]
+        public static void APeptideListWithNoIsobaricFormLeavesIsoTrackerNothingToDo()
+        {
+            var results = QuantifyIsobaricForms(Unmodified);
+
+            CollectionAssert.AreEqual(new[] { Unmodified }, results.PeptideModifiedSequences.Keys);
+            Assert.IsTrue(results.SpectraFiles.All(f => results.PeptideModifiedSequences[Unmodified].GetIntensity(f) > 0));
+        }
+
         [Test]
         public static void TestXICGroup_Tracking()
         {
