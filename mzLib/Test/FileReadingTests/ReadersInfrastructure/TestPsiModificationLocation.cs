@@ -87,7 +87,7 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         {
             var mods = new Dictionary<int, Modification>();
 
-            bool added = PsiModificationLocation.TryAddByMass(mods, sequence, location, $"CHEMMOD:{mass}", mass, Lookup, out var reason);
+            bool added = PsiModificationLocation.TryAddByMass(mods, sequence, location, $"CHEMMOD:{mass}", mass, 0.001, Lookup, out var reason);
 
             Assert.That(added, Is.True, reason);
             Assert.That(mods.Keys, Is.EqualTo(new[] { key }));
@@ -104,11 +104,26 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         {
             var mods = new Dictionary<int, Modification>();
 
-            bool added = PsiModificationLocation.TryAddByMass(mods, sequence, location, "CHEMMOD:x", mass, Lookup, out var reason);
+            bool added = PsiModificationLocation.TryAddByMass(mods, sequence, location, "CHEMMOD:x", mass, 0.01, Lookup, out var reason);
 
             Assert.That(added, Is.False);
             Assert.That(reason, Is.EqualTo(expectedReason));
             Assert.That(mods, Is.Empty);
+        }
+
+        /// <summary>
+        /// Phospho and Sulfo are 0.0095 Da apart on S: the caller's tolerance decides whether the mass names one.
+        /// </summary>
+        [TestCase(0.001, true)]
+        [TestCase(0.01, false)]
+        public void TheToleranceIsTheCallers(double tolerance, bool expected)
+        {
+            var mods = new Dictionary<int, Modification>();
+
+            bool added = PsiModificationLocation.TryAddByMass(mods, "PEPSIDE", 4, "CHEMMOD:x", 79.9663304084, tolerance, Lookup, out _);
+
+            Assert.That(added, Is.EqualTo(expected));
+            Assert.That(mods.ContainsKey(5), Is.EqualTo(expected));
         }
 
         /// <summary>
@@ -119,7 +134,7 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         {
             var mods = new Dictionary<int, Modification>();
 
-            bool added = PsiModificationLocation.TryAddByMass(mods, "PEPTIDEK", 8, "CHEMMOD:28.0313", 28.0313, Lookup, out var reason);
+            bool added = PsiModificationLocation.TryAddByMass(mods, "PEPTIDEK", 8, "CHEMMOD:28.0313", 28.0313, 0.001, Lookup, out var reason);
 
             Assert.That(added, Is.False);
             Assert.That(reason, Does.StartWith("CHEMMOD:28.0313 at location 8 matches more than one Unimod modification (UNIMOD:"));

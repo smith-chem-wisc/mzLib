@@ -17,7 +17,7 @@ namespace Readers.ExternalResults.ResultFiles;
 /// <item><term>null, NULL, 0, empty</term><description>no modifications</description></item>
 /// <item><term>3-UNIMOD:35</term><description>resolved by Unimod id</description></item>
 /// <item><term>3-CHEMMOD:15.9949, 3-CHEMMOD:+15.99</term><description>resolved by mass, when the mass has at least two
-/// decimals and names exactly one Unimod id at that site</description></item>
+/// decimals and names exactly one Unimod id at that site, to the precision it is written with</description></item>
 /// <item><term>3-CHEMMOD:NH4</term><description>resolved by the formula's mass</description></item>
 /// <item><term>9[MS, MS:1002380, ...]-UNIMOD:21</term><description>the score in the position is dropped</description></item>
 /// <item><term>3-[MS, MS:1001524, fragment neutral loss, 63.99]</term><description>ignored: an annotation of the
@@ -29,6 +29,13 @@ internal static class MzTabModifications
 {
     private const string NeutralLossAccession = "MS:1001524";
     private const string NoFixedModificationsAccession = "MS:1002453";
+
+    /// <summary>
+    /// The tolerance, in Da, for a mass written precisely or computed from a formula. It separates Phospho from Sulfo
+    /// (0.0095 Da) and TMTpro from iTRAQ8plex (0.0018 Da), and leaves room for tools' slightly different atomic masses.
+    /// </summary>
+    private const double PreciseMassTolerance = 0.001;
+
     private static readonly string[] IdentifierPrefixes = ["UNIMOD:", "MOD:", "CHEMMOD:", "SUBST:", "["];
 
     /// <summary>The placed modifications and the unresolved entries. Shared by every PSM with the same sequence and
@@ -207,12 +214,15 @@ internal static class MzTabModifications
             // MassIVE's converter writes nominal masses ("CHEMMOD:+1"). One Da of uncertainty spans many Unimod
             // entries, and +1 sits within 0.01 Da of Label:13C(1) (1.00335), so a whole number names nothing.
             int point = value.IndexOf('.');
-            if (point < 0 || value.Length - point - 1 < 2)
+            int decimals = point < 0 ? 0 : value.Length - point - 1;
+            if (decimals < 2)
             {
                 return $"{identifier} at location {location} gives the mass with fewer than two decimals, too coarse to name one modification";
             }
 
-            return PsiModificationLocation.TryAddByMass(mods, baseSequence, location, identifier, mass, lookup, out string? reason)
+            // Good to one unit in the last decimal place, rounded or cut off: 0.01 Da for two decimals
+            double tolerance = Math.Max(PreciseMassTolerance, Math.Pow(10, -decimals));
+            return PsiModificationLocation.TryAddByMass(mods, baseSequence, location, identifier, mass, tolerance, lookup, out string? reason)
                 ? null
                 : reason;
         }
@@ -230,7 +240,8 @@ internal static class MzTabModifications
             return $"{identifier} at location {location} is neither a mass nor a chemical formula";
         }
 
-        return PsiModificationLocation.TryAddByMass(mods, baseSequence, location, identifier, sign * formula.MonoisotopicMass, lookup, out string? formulaReason)
+        return PsiModificationLocation.TryAddByMass(mods, baseSequence, location, identifier, sign * formula.MonoisotopicMass,
+            PreciseMassTolerance, lookup, out string? formulaReason)
             ? null
             : formulaReason;
     }

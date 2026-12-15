@@ -69,16 +69,11 @@ namespace Readers
         }
 
         /// <summary>
-        /// The tolerance <see cref="UnimodModificationLookup"/> matches masses with by default.
-        /// </summary>
-        internal const double MassTolerance = 0.01;
-
-        /// <summary>
         /// Resolves a modification given only by its mass shift (mzTab's "CHEMMOD:15.9949") at <paramref name="location"/>
         /// and adds it to <paramref name="mods"/>.
         /// </summary>
         /// <remarks>
-        /// The Unimod entries within <see cref="MassTolerance"/> of the mass that can sit at the location are found
+        /// The Unimod entries within <paramref name="tolerance"/> of the mass that can sit at the location are found
         /// first: on the residue, or on X, and, at a terminus, restricted to that terminus when any such entry exists.
         /// They must name exactly one Unimod id, which is then resolved as <see cref="TryAddUnimod"/> resolves it.
         /// The lookup's own mass match is not used, because it stops at the first residue match: it would make an
@@ -89,10 +84,11 @@ namespace Readers
         /// <param name="location">The PSI location.</param>
         /// <param name="representation">The modification as written, such as "CHEMMOD:15.9949", used in the reason.</param>
         /// <param name="mass">The monoisotopic mass shift.</param>
+        /// <param name="tolerance">How far, in Da, the mass as written can be from the modification's own.</param>
         /// <param name="lookup">The Unimod catalog to resolve against.</param>
         /// <param name="reason">Null when the modification was added; otherwise why it was not.</param>
         internal static bool TryAddByMass(Dictionary<int, Modification> mods, string baseSequence, int location,
-            string representation, double mass, UnimodModificationLookup lookup, out string? reason)
+            string representation, double mass, double tolerance, UnimodModificationLookup lookup, out string? reason)
         {
             reason = ReasonNotOnPeptide(baseSequence, location);
             if (reason != null)
@@ -105,7 +101,7 @@ namespace Readers
             char residue = nTerminus ? baseSequence[0] : cTerminus ? baseSequence[^1] : baseSequence[location - 1];
 
             var near = Mods.UnimodModifications
-                .Where(m => m.MonoisotopicMass is double delta && Math.Abs(delta - mass) <= MassTolerance)
+                .Where(m => m.MonoisotopicMass is double delta && Math.Abs(delta - mass) <= tolerance)
                 .Where(m => m.Target?.Motif == residue.ToString() || m.Target?.Motif == "X")
                 .ToList();
 
@@ -129,7 +125,7 @@ namespace Readers
             var ids = placed.Select(UnimodIdOf).OfType<int>().Distinct().OrderBy(id => id).ToList();
             if (ids.Count == 0)
             {
-                reason = $"{representation} at location {location} matches no Unimod modification within {MassTolerance} Da";
+                reason = $"{representation} at location {location} matches no Unimod modification within {tolerance.ToString(CultureInfo.InvariantCulture)} Da";
                 return false;
             }
 

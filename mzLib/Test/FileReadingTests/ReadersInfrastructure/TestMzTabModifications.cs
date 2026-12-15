@@ -67,6 +67,41 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             Assert.That(placed.Mods[1].LocationRestriction, Does.Contain("N-terminal"));
         }
 
+        /// <summary>
+        /// Phospho (79.966331) and Sulfo (79.956815) are 0.0095 Da apart on S, T and Y, TMTpro and iTRAQ8plex 0.0018 Da
+        /// apart on K. A mass written precisely enough to tell them apart names one.
+        /// </summary>
+        [TestCase("4-CHEMMOD:79.9663304084", "PEPSIDEK", "Phospho on S")]   // MaxQuant's ten decimals
+        [TestCase("4-CHEMMOD:79.9663304084", "PEPTIDEK", "Phospho on T")]
+        [TestCase("4-CHEMMOD:79.9663304084", "PEPYIDEK", "Phospho on Y")]
+        [TestCase("4-CHEMMOD:+79.966", "PEPSIDEK", "Phospho on S")]
+        [TestCase("4-CHEMMOD:+79.97", "PEPSIDEK", "Phospho on S")]
+        [TestCase("4-CHEMMOD:+HPO3", "PEPSIDEK", "Phospho on S")]           // a formula is exact
+        [TestCase("4-CHEMMOD:79.9568", "PEPYIDEK", "Sulfo on Y")]
+        [TestCase("8-CHEMMOD:304.2071453", "PEPSIDEK", "TMT18 on K")]
+        [TestCase("8-CHEMMOD:304.207", "PEPSIDEK", "TMT18 on K")]
+        [TestCase("8-CHEMMOD:304.2053602", "PEPSIDEK", "iTRAQ-8plex on K")]
+        public void AMassIsMatchedAsPreciselyAsItIsWritten(string cell, string sequence, string idWithMotif)
+        {
+            var placed = Place(cell, sequence);
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Values.Single().IdWithMotif, Is.EqualTo(idWithMotif));
+        }
+
+        /// <summary>
+        /// 79.96 is Phospho cut off at two decimals, or Sulfo rounded to them.
+        /// </summary>
+        [Test]
+        public void AMassTooCoarseToTellTwoModificationsApartIsReported()
+        {
+            var placed = Place("4-CHEMMOD:+79.96", "PEPSIDEK");
+
+            Assert.That(placed.Mods, Is.Empty);
+            Assert.That(placed.Unresolved.Single().Reason,
+                Is.EqualTo("CHEMMOD:+79.96 at location 4 matches more than one Unimod modification (UNIMOD:21, UNIMOD:40)"));
+        }
+
         [Test]
         public void ANeutralLossIsIgnored()
         {
@@ -88,7 +123,8 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         [TestCase("12-UNIMOD:35", "modification location 12 is not on the peptide")]
         [TestCase("4-CHEMMOD:+16", "CHEMMOD:+16 at location 4 gives the mass with fewer than two decimals, too coarse to name one modification")]
         [TestCase("4-CHEMMOD:+16.5", "CHEMMOD:+16.5 at location 4 gives the mass with fewer than two decimals, too coarse to name one modification")]
-        [TestCase("4-CHEMMOD:+1234.5678", "CHEMMOD:+1234.5678 at location 4 matches no Unimod modification within 0.01 Da")]
+        [TestCase("4-CHEMMOD:+1234.5678", "CHEMMOD:+1234.5678 at location 4 matches no Unimod modification within 0.001 Da")]
+        [TestCase("4-CHEMMOD:+1234.56", "CHEMMOD:+1234.56 at location 4 matches no Unimod modification within 0.01 Da")]
         [TestCase("4-CHEMMOD:Qq", "CHEMMOD:Qq at location 4 is neither a mass nor a chemical formula")]
         [TestCase("4-[MS, MS:1001460, unknown modification, ]", "a parameter stands where a modification accession should be")]
         public void AnEntryThatCannotBePlacedIsReportedWithItsReason(string cell, string reason)
