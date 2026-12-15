@@ -21,7 +21,8 @@ namespace Readers
     /// spectra inside a vendor file. A peak list is copied. An mzID is copied as <c>.mzid</c> with its spectra and database
     /// locations pointed at the deposited files, and every spectrum it cites is checked against that peak list. A FASTA is
     /// deposited uncompressed. The SDRF is copied, with its data-file cells renamed when a raw file's name changed. The
-    /// analysis folders go into one zip, without the spectra files and the files deposited on their own.</para>
+    /// analysis folders go into one zip, without the spectra files, the files deposited on their own and the files of
+    /// a package built into them earlier.</para>
     /// <para>The package is built in a sibling folder and moved into place only when complete, so a failed build leaves no
     /// half package behind. It never builds over an existing package.</para>
     /// </remarks>
@@ -457,12 +458,26 @@ namespace Readers
                 {
                     string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     string top = Path.GetFileName(root);
-                    foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
+                    var paths = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Select(Path.GetFullPath)
+                        .OrderBy(p => p, StringComparer.Ordinal).ToList();
+                    var earlier = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string checksums in paths.Where(p => Path.GetFileName(p) == ChecksumFileName))
                     {
-                        string full = Path.GetFullPath(path);
+                        var listed = EarlierPackageFiles(checksums);
+                        if (listed.Count == 0) continue;
+                        earlier.Add(checksums);
+                        earlier.UnionWith(listed);
+                        string package = (top + "/" + Path.GetRelativePath(root, checksums).Replace('\\', '/'))[..^(ChecksumFileName.Length + 1)];
+                        Add(PrideCheckSeverity.Warning, "earlier_package_left_out", package,
+                            $"'{package}' holds an earlier package, so the files its {ChecksumFileName} lists are not archived: "
+                            + string.Join(", ", listed.Take(5).Select(Path.GetFileName)) + (listed.Count > 5 ? ", ..." : "")
+                            + ". If this deposit needs one of them, move it out of that folder and build the package again.");
+                    }
+                    foreach (string full in paths)
+                    {
                         if (full.StartsWith(finalPrefix, StringComparison.OrdinalIgnoreCase)
                             || full.StartsWith(final + ".partial-", StringComparison.OrdinalIgnoreCase)
-                            || ownPaths.Contains(full))
+                            || earlier.Contains(full) || ownPaths.Contains(full))
                             continue;
                         string relative = Path.GetRelativePath(root, full).Replace('\\', '/');
                         if (HasAnyExtension(full, SpectraExtensions))
@@ -520,6 +535,33 @@ namespace Readers
                         + $"(a folder under Users names an account): {string.Join(", ", localPaths.Take(5))}{(localPaths.Count > 5 ? ", ..." : "")}.");
                 Record(staging, inputs.AnalysisArchiveName, null,
                     $"zipped ({entries.Count + (inputs.ReadmeText != null ? 1 : 0)} files)", PrideSubmissionCheck.Sha1Hex(target, token));
+            }
+
+            /// <summary>
+            /// The files of a package built earlier that its <c>checksum.txt</c> lists and that are still beside it, or none
+            /// when the file is not a package's, whatever the package's archive was named. A package lists only files deposited
+            /// on their own and the archive, and not only spectra; a <c>checksum.txt</c> of the user's own that lists result
+            /// tables, or only raw files, is archived like any other file.
+            /// </summary>
+            private static List<string> EarlierPackageFiles(string checksums)
+            {
+                var none = new List<string>();
+                var listed = new List<string>();
+                bool onlySpectra = true;
+                foreach (string line in File.ReadLines(checksums))
+                {
+                    string[] parts = line.Split('\t');
+                    if (parts.Length != 2 || parts[1].Length != 40 || !parts[1].All(Uri.IsHexDigit)) return none;
+                    var category = PrideSubmissionCheck.CategoryOf(parts[0]);
+                    bool archive = category == PrideFileCategory.Other && parts[0].EndsWith(".zip", StringComparison.Ordinal);
+                    if (!archive && category is PrideFileCategory.Analysis or PrideFileCategory.SpectralLibrary or PrideFileCategory.Other) return none;
+
+                    string path = Path.Combine(Path.GetDirectoryName(checksums)!, parts[0]);
+                    if (!File.Exists(path)) continue;
+                    listed.Add(path);
+                    onlySpectra &= category is PrideFileCategory.Raw or PrideFileCategory.Peak;
+                }
+                return onlySpectra ? none : listed;
             }
 
             private static string Count(int n, string noun) => n + " " + noun + (n == 1 ? "" : "s");

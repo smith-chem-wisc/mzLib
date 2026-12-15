@@ -45,7 +45,8 @@ namespace Readers
         /// <summary>
         /// Folders whose files go into the analysis archive, each under the folder's own name, keeping their layout. A
         /// file deposited on its own (any file above) is left out of the archive, and so is every spectra file (a raw
-        /// copy a failed calibration left, an mzML), which belongs in Raw or Peak.
+        /// copy a failed calibration left, an mzML), which belongs in Raw or Peak. The files of a package built into one
+        /// of them earlier (those its <c>checksum.txt</c> lists) are left out too, and the result names the package.
         /// </summary>
         public List<string> AnalysisFolders { get; } = new();
 
