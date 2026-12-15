@@ -621,6 +621,46 @@ namespace Test.FlashLFQ
         }
 
         [Test]
+        public static void AnIdentificationMovedToTheReferenceTimeKeepsEverythingElse()
+        {
+            // MBR runs after IsoTracker and chooses its donors by these identifications' q-value and score
+            var peaks = Enumerable.Range(0, 5).Select(i => (IIndexedPeak)new IndexedMassSpectralPeak(100, 10, i, i + 1)).ToList();
+            var file = new SpectraFileInfo("file1", "Condition", 1, 1, 1);
+            var proteins = new List<ProteinGroup> { new ProteinGroup("P1", "", "") };
+            var original = new Identification(file, "PEPTIDEM", "PEPTIDEM[Oxidation]", 931.4, 2.0, 2, proteins,
+                ChemicalFormula.ParseFormula("C40H61N9O16S"), useForProteinQuant: false, psmScore: 17.5, qValue: 0.004, digestionAgentName: "trypsin")
+                { PeakfindingMass = 932.4 };
+            var xic = new XIC(peaks, 100.0, file, true, new List<Identification> { original });
+
+            var moved = new XICGroups(new List<XIC> { xic }).IdList.Single();
+
+            Assert.AreEqual(original.QValue, moved.QValue);
+            Assert.AreEqual(original.PsmScore, moved.PsmScore);
+            Assert.AreEqual(original.UseForProteinQuant, moved.UseForProteinQuant);
+            Assert.AreEqual(original.OptionalChemicalFormula, moved.OptionalChemicalFormula);
+            Assert.AreEqual(original.DigestionAgentName, moved.DigestionAgentName);
+            Assert.AreEqual(original.PeakfindingMass, moved.PeakfindingMass);
+            Assert.AreEqual(original.MonoisotopicMass, moved.MonoisotopicMass);
+            Assert.AreEqual(original.PrecursorChargeState, moved.PrecursorChargeState);
+            Assert.AreEqual(original.ModifiedSequence, moved.ModifiedSequence);
+            CollectionAssert.AreEquivalent(original.ProteinGroups, moved.ProteinGroups);
+            Assert.AreEqual(original.Ms2RetentionTimeInMinutes + xic.RtShift, moved.Ms2RetentionTimeInMinutes);
+        }
+
+        [Test]
+        public static void AMovedDecoyIsStillADecoy()
+        {
+            var file = new SpectraFileInfo("file1", "Condition", 1, 1, 1);
+            var decoy = new Identification(file, "PEPTIDEM", "PEPTIDEM[Oxidation]", 931.4, 2.0, 2, new List<ProteinGroup>(), decoy: true);
+
+            var moved = new MovedIdentification(decoy, 0.5);
+
+            Assert.IsTrue(moved.IsDecoy);
+            Assert.IsFalse(moved.UseForProteinQuant);
+            Assert.AreEqual(2.5, moved.Ms2RetentionTimeInMinutes);
+        }
+
+        [Test]
         public static void TestXICGroup_Tracking()
         {
             //Description: Test the peak tracking function in the XICGroup
