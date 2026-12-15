@@ -51,7 +51,7 @@ public sealed record RetentionTimeResidual(
 /// ones included, meet both minimums. If they do not, the class is insufficient whatever the model predicts.
 /// </param>
 /// <param name="MinimumAnchors">A run with fewer reference anchors than this is not calibrated, so not scored.</param>
-/// <param name="CrossFitFolds">Folds over base sequences: each anchor is scored by a calibration fitted without its fold.</param>
+/// <param name="CrossFitFolds">Folds over base sequences: each row is scored by a calibration fitted without its fold.</param>
 /// <param name="BootstrapResamples">Resamples behind each interval.</param>
 /// <param name="IntervalLevel">
 /// The two-sided interval's coverage. Its upper end is the bound a verdict uses, so the default 0.90 makes each bound a
@@ -136,8 +136,9 @@ public sealed record RetentionTimeParityReport(
 /// Judges whether a retention-time model predicts each modified-peptide class as accurately and precisely as it predicts
 /// unmodified peptides in the same runs.
 /// <list type="bullet">
-/// <item>Each run is calibrated on its own unmodified peptidoforms (<see cref="IrtCalibration"/>). Those anchors are
-/// scored cross-fitted, by a calibration that never saw them, so the reference is not flattered by its own fit.</item>
+/// <item>Each run is calibrated on its own unmodified peptidoforms (<see cref="IrtCalibration"/>). Every peptidoform,
+/// modified or not, is scored cross-fitted, by a calibration that never saw its base sequence. So the reference is not
+/// flattered by its own fit, nor a class by more anchors than the reference had.</item>
 /// <item>A class's bias is its median residual. Its spread is 1.4826 × the median absolute deviation, and its P90 is the
 /// 90th percentile of absolute deviation. Both are compared with the reference, weighted run by run as the class is.</item>
 /// <item>Intervals come from a seeded bootstrap of peptidoforms within each deposit. The deposits themselves are held
@@ -297,8 +298,8 @@ public static class RetentionTimeParity
     }
 
     /// <summary>
-    /// One run's residuals. Unmodified peptidoforms are scored by a calibration fitted without their fold; everything else
-    /// by the calibration fitted on all of them. A run that cannot be calibrated returns nothing.
+    /// One run's residuals, each by the calibration fitted on the unmodified peptidoforms outside its base sequence's fold.
+    /// A run that cannot be calibrated returns nothing.
     /// </summary>
     private static List<RetentionTimeResidual> ScoreRun(List<RetentionTimeObservation> run, RetentionTimeParityOptions options)
     {
@@ -307,16 +308,11 @@ public static class RetentionTimeParity
             return [];
 
         var calibration = options.Calibration ?? new IrtCalibrationOptions();
-        IrtCalibrationModel all;
         var withoutFold = new IrtCalibrationModel[options.CrossFitFolds];
         try
         {
-            all = IrtCalibration.Fit(AnchorPairs(anchors), calibration);
             for (int fold = 0; fold < options.CrossFitFolds; fold++)
-            {
-                var rest = anchors.Where(a => Fold(a.BaseSequence, options) != fold).ToList();
-                withoutFold[fold] = rest.Count == anchors.Count ? all : IrtCalibration.Fit(AnchorPairs(rest), calibration);
-            }
+                withoutFold[fold] = IrtCalibration.Fit(AnchorPairs(anchors.Where(a => Fold(a.BaseSequence, options) != fold)), calibration);
         }
         catch (ArgumentException e) when (e is not ArgumentOutOfRangeException)
         {
@@ -327,10 +323,7 @@ public static class RetentionTimeParity
         {
             double? residual = null;
             if (o.PredictedIrt is { } predicted)
-            {
-                var model = o.ModificationClass == Unmodified ? withoutFold[Fold(o.BaseSequence, options)] : all;
-                residual = model.ToIrt(o.ObservedRt).Value - predicted.Value;
-            }
+                residual = withoutFold[Fold(o.BaseSequence, options)].ToIrt(o.ObservedRt).Value - predicted.Value;
             return new RetentionTimeResidual(o.Peptidoform, o.Run, o.Deposit, o.LabelClass, o.ModificationClass, residual, o.PredictedIrt?.Value);
         }).ToList();
     }

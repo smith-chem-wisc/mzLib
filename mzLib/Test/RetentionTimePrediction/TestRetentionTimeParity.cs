@@ -425,6 +425,41 @@ public class TestRetentionTimeParity
         Assert.That(reference / modified, Is.InRange(0.9, 1.1), "cross-fitted, the reference matches fresh draws");
     }
 
+    /// <summary>
+    /// A modified row is scored by the calibration an unmodified row of its base sequence is, the one fitted without their
+    /// fold. Scored by all the anchors it would see a quarter more of them than the reference does, its own unmodified form
+    /// among them, and in a run near the anchor minimum the class would look better than it is.
+    /// </summary>
+    [Test]
+    public void AModifiedRowIsScoredByItsBaseSequencesFold()
+    {
+        var anchors = Run(new Random(17), "r1", "PXD000001", unmodified: 60, modified: 0, noiseSd: 2);
+        var twins = anchors.Select(a => a with { Peptidoform = a.Peptidoform + "[mod]", ModificationClass = Phospho });
+
+        var residuals = RetentionTimeParity.Residuals(anchors.Concat(twins).ToList()).ToLookup(r => r.ModificationClass, r => r.ResidualIrt!.Value);
+
+        Assert.That(residuals[Phospho], Is.EqualTo(residuals[RetentionTimeParity.Unmodified]), "same sequence, time and prediction");
+    }
+
+    /// <summary>
+    /// In runs at the anchor minimum, a class drawn like the reference reads within two points of parity. Scored by a
+    /// calibration on all the anchors, where the reference has four fifths of them, it reads lower than that.
+    /// </summary>
+    [Test]
+    public void AClassLikeTheReferenceIsAtParityInRunsOfFewAnchors()
+    {
+        var random = new Random(8);
+        var observations = Enumerable.Range(0, 400)
+            .SelectMany(run => Run(random, $"run{run}", $"PXD{run % 4:000000}", unmodified: 50, modified: 100, noiseSd: 2)).ToList();
+        // Fewer knots than the default, for speed: 2,000 calibrations are fitted
+        var options = new RetentionTimeParityOptions(BootstrapResamples: 1, Calibration: new IrtCalibrationOptions(Knots: 20));
+
+        var row = PhosphoRow(RetentionTimeParity.Evaluate(observations, options));
+
+        Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1).Within(0.02));
+        Assert.That(row.P90Ratio.Estimate, Is.EqualTo(1).Within(0.02));
+    }
+
     // ---- 9. non-inferiority ----
 
     [Test]
@@ -579,8 +614,8 @@ public class TestRetentionTimeParity
     }
 
     /// <summary>
-    /// Cross-fitting must not move the reference's bias relative to a class scored by the full calibration: over 40 runs
-    /// of a faithful model, the class-minus-reference median averages zero.
+    /// Cross-fitting must not move the reference's bias relative to the class: over 40 runs of a faithful model, the
+    /// class-minus-reference median averages zero.
     /// </summary>
     [Test]
     public void CrossFittingAddsNoBiasOffset()
