@@ -27,8 +27,8 @@ public class ChronologerSequenceFormatSchemaTests
         Assert.That(ChronologerSequenceFormatSchema.FreeNTerminus, Is.EqualTo('-'));
         Assert.That(ChronologerSequenceFormatSchema.CTerminus, Is.EqualTo('_'));
         Assert.That(ChronologerSequenceFormatSchema.NTermAcetyl, Is.EqualTo('^'));
-        Assert.That(ChronologerSequenceFormatSchema.NTermPyroGlu, Is.EqualTo(')'));
-        Assert.That(ChronologerSequenceFormatSchema.NTermCyclizedCamCys, Is.EqualTo('('));
+        Assert.That(ChronologerSequenceFormatSchema.NTermPyroGlu, Is.EqualTo('('));
+        Assert.That(ChronologerSequenceFormatSchema.NTermCyclizedCamCys, Is.EqualTo(')'));
         Assert.That(ChronologerSequenceFormatSchema.NTermTMT0, Is.EqualTo('&'));
         Assert.That(ChronologerSequenceFormatSchema.NTermTMT10, Is.EqualTo('*'));
     }

@@ -364,4 +364,238 @@ public class TestIrtCalibration
         for (double minutes = 5; minutes <= 35; minutes += 5)
             Assert.That(model.ToIrt(new RtMinutes(minutes)).Value, Is.EqualTo(TrueIrt(minutes)).Within(2.0), $"at {minutes} min");
     }
+
+    /// <summary>
+    /// Anchors whose predicted iRT misses the run's curve by a fixed amount per covariate, the way a predictor trained on one
+    /// gradient misses a steeper one by a peptide-specific amount: the curve's iRT at the anchor's time is its predicted
+    /// iRT plus coefficients times its covariates, plus noise.
+    /// </summary>
+    private static List<(RtMinutes, Irt, IReadOnlyList<double>)> CovariateAnchors(double[] coefficients, int count, double noiseSd,
+        double outlierFraction = 0, int seed = 7)
+    {
+        var random = new Random(seed);
+        var anchors = new List<(RtMinutes, Irt, IReadOnlyList<double>)>(count);
+        for (int i = 0; i < count; i++)
+        {
+            double rt = 1 + random.NextDouble() * 39;
+            var covariates = coefficients.Select(_ => Gaussian(random)).ToArray();
+            double shift = coefficients.Zip(covariates, (b, c) => b * c).Sum();
+            double predicted = random.NextDouble() < outlierFraction
+                ? -30 + random.NextDouble() * 200
+                : TrueIrt(rt) - shift + noiseSd * Gaussian(random);
+            anchors.Add((new RtMinutes(rt), new Irt(predicted), covariates));
+        }
+        return anchors;
+    }
+
+    [Test]
+    public void CovariatesAreFittedWithTheCurve()
+    {
+        double[] truth = { 4.0, -2.5 };
+        var anchors = CovariateAnchors(truth, 2000, noiseSd: 0.5);
+
+        var model = IrtCalibration.FitWithCovariates(anchors);
+        var plain = IrtCalibration.Fit(anchors.Select(a => (a.Item1, a.Item2)).ToList());
+
+        Assert.That(model.Coefficients.Count, Is.EqualTo(2));
+        Assert.That(model.Coefficients[0], Is.EqualTo(truth[0]).Within(0.1));
+        Assert.That(model.Coefficients[1], Is.EqualTo(truth[1]).Within(0.1));
+        Assert.That(MaxInteriorError(model, TrueIrt), Is.LessThan(1.0), "the curve is the run's, not bent by the covariates");
+        double spread = Spread(anchors.Select(a => model.ToIrt(a.Item1).Value - model.Expected(a.Item2, a.Item3).Value));
+        Assert.That(spread, Is.LessThan(0.7), "left with the noise alone");
+        Assert.That(model.ResidualSd, Is.LessThan(plain.ResidualSd / 3), "the covariates explain what the plain fit leaves");
+    }
+
+    [Test]
+    public void CovariatesAreFittedThroughWrongIdentifications()
+    {
+        double[] truth = { 3.0 };
+        var model = IrtCalibration.FitWithCovariates(CovariateAnchors(truth, 2000, noiseSd: 0.5, outlierFraction: 0.1));
+
+        Assert.That(model.Coefficients[0], Is.EqualTo(truth[0]).Within(0.15));
+    }
+
+    [Test]
+    public void WithoutCovariatesItIsThePlainFit()
+    {
+        var anchors = Anchors(TrueIrt, 300, noiseSd: 0.5);
+        var plain = IrtCalibration.Fit(anchors);
+        var none = IrtCalibration.FitWithCovariates(anchors.Select(a => (a.Item1, a.Item2, (IReadOnlyList<double>)Array.Empty<double>())).ToList());
+
+        Assert.That(none.Coefficients, Is.Empty);
+        Assert.That(plain.Coefficients, Is.Empty);
+        foreach (double rt in new[] { 2.0, 10, 25, 39 })
+            Assert.That(none.ToIrt(new RtMinutes(rt)).Value, Is.EqualTo(plain.ToIrt(new RtMinutes(rt)).Value));
+        Assert.That(plain.Expected(new Irt(12.5), Array.Empty<double>()).Value, Is.EqualTo(12.5));
+    }
+
+    [Test]
+    public void TooFewAnchorsForCovariatesMoveNothing()
+    {
+        var anchors = CovariateAnchors(new[] { 4.0, -2.5 }, IrtCalibration.MinimumCovariateAnchors - 1, noiseSd: 0.5);
+
+        var model = IrtCalibration.FitWithCovariates(anchors);
+
+        Assert.That(model.Coefficients, Is.EqualTo(new[] { 0.0, 0.0 }));
+        Assert.That(model.Expected(new Irt(12.5), new[] { 1.0, 1.0 }).Value, Is.EqualTo(12.5));
+    }
+
+    [Test]
+    public void CovariatesAreValidated()
+    {
+        var ragged = CovariateAnchors(new[] { 1.0, 1.0 }, 300, noiseSd: 0.5);
+        ragged[5] = (ragged[5].Item1, ragged[5].Item2, new[] { 1.0 });
+        Assert.Throws<ArgumentException>(() => IrtCalibration.FitWithCovariates(ragged), "one length for every anchor");
+
+        var infinite = CovariateAnchors(new[] { 1.0 }, 300, noiseSd: 0.5);
+        infinite[5] = (infinite[5].Item1, infinite[5].Item2, new[] { double.NaN });
+        Assert.Throws<ArgumentException>(() => IrtCalibration.FitWithCovariates(infinite), "finite covariates");
+
+        var model = IrtCalibration.FitWithCovariates(CovariateAnchors(new[] { 1.0, 1.0 }, 300, noiseSd: 0.5));
+        Assert.Throws<ArgumentException>(() => model.Expected(new Irt(1), new[] { 1.0 }), "as many covariates as coefficients");
+        Assert.Throws<ArgumentNullException>(() => model.Expected(new Irt(1), null!));
+    }
+
+    /// <summary>
+    /// The shift of a drifting run: coefficients that change linearly along the run, from the first coefficients minus the
+    /// drift at its start (1 min) to plus the drift at its end (40 min).
+    /// </summary>
+    private static double DriftingShift(double[] coefficients, double[] drift, IReadOnlyList<double> covariates, double minutes)
+    {
+        double u = (minutes - 20.5) / 19.5;
+        double shift = 0;
+        for (int k = 0; k < covariates.Count; k++)
+            shift += (coefficients[k] + drift[k] * u) * covariates[k];
+        return shift;
+    }
+
+    /// <param name="covariateMean">Each covariate's mean: a real one need not be centred on zero (a length factor is always positive).</param>
+    /// <param name="covariateSd">Each covariate's SD.</param>
+    private static List<(RtMinutes, Irt, IReadOnlyList<double>)> DriftingAnchors(double[] coefficients, double[] drift, int count, double noiseSd, int seed = 11,
+        double covariateMean = 0, double covariateSd = 1)
+    {
+        var random = new Random(seed);
+        var anchors = new List<(RtMinutes, Irt, IReadOnlyList<double>)>(count);
+        for (int i = 0; i < count; i++)
+        {
+            double rt = 1 + random.NextDouble() * 39;
+            var covariates = coefficients.Select(_ => covariateMean + covariateSd * Gaussian(random)).ToArray();
+            anchors.Add((new RtMinutes(rt), new Irt(TrueIrt(rt) - DriftingShift(coefficients, drift, covariates, rt) + noiseSd * Gaussian(random)), covariates));
+        }
+        return anchors;
+    }
+
+    [Test]
+    public void CovariatesCanDriftAlongTheRun()
+    {
+        double[] truth = { 3.0, -2.0 }, drift = { 2.0, 1.5 };
+        var anchors = DriftingAnchors(truth, drift, 3000, noiseSd: 0.5);
+
+        var drifting = IrtCalibration.FitWithCovariates(anchors, drift: true);
+        var fixedCoefficients = IrtCalibration.FitWithCovariates(anchors);
+
+        Assert.That(drifting.Coefficients.Count, Is.EqualTo(2));
+        Assert.That(drifting.DriftCoefficients.Count, Is.EqualTo(2));
+        Assert.That(drifting.DriftCoefficients[0], Is.EqualTo(drift[0]).Within(0.3), "the first covariate's drift");
+        Assert.That(drifting.DriftCoefficients[1], Is.EqualTo(drift[1]).Within(0.3), "the second covariate's drift");
+        Assert.That(MaxInteriorError(drifting, TrueIrt), Is.LessThan(1.0), "the curve is the run's");
+        double spread = Spread(anchors.Select(a => drifting.ToIrt(a.Item1).Value - drifting.Expected(a.Item2, a.Item3, a.Item1).Value));
+        double fixedSpread = Spread(anchors.Select(a => fixedCoefficients.ToIrt(a.Item1).Value - fixedCoefficients.Expected(a.Item2, a.Item3).Value));
+        Assert.That(spread, Is.LessThan(0.7), "left with the noise alone");
+        Assert.That(fixedSpread, Is.GreaterThan(1.0), "coefficients that cannot drift leave the drift behind");
+        foreach (double minutes in new[] { 8.0, 20, 32 })
+        {
+            var covariates = new[] { 1.0, -1.0 };
+            var predicted = new Irt(TrueIrt(minutes) - DriftingShift(truth, drift, covariates, minutes));
+            Assert.That(drifting.Expected(predicted, covariates, new RtMinutes(minutes)).Value, Is.EqualTo(TrueIrt(minutes)).Within(0.3), $"at {minutes} min");
+        }
+    }
+
+    /// <summary>
+    /// A covariate whose mean is not zero (as a length factor's never is) makes its drift column carry a part that depends on
+    /// time alone. The curve must take that part, and the drift coefficients must still come out unbiased. These are the
+    /// review's cases on #1646: before the time-only column, m = 5 gave drift {0.40, -0.15} for a true {2, 1.5}.
+    /// </summary>
+    [TestCase(5.0, 1.0, 3.0, -2.0, 2.0, 1.5)]
+    [TestCase(0.3, 0.05, 60.0, -40.0, 40.0, 30.0)]
+    public void DriftIsUnbiasedWhenACovariateIsNotCentred(double mean, double sd, double coefficient1, double coefficient2, double drift1, double drift2)
+    {
+        double[] truth = { coefficient1, coefficient2 }, drift = { drift1, drift2 };
+        var anchors = DriftingAnchors(truth, drift, 3000, noiseSd: 0.5, covariateMean: mean, covariateSd: sd);
+
+        var model = IrtCalibration.FitWithCovariates(anchors, drift: true);
+
+        // The generator's position spans 1 to 40 min; the fit's spans its anchors' 1st to 99th percentiles, about 2% less,
+        // which scales a fitted drift by as much: hence 3% of the drift, or 0.6, whichever is larger
+        static double Tolerance(double d) => Math.Max(0.6, 0.03 * Math.Abs(d));
+        Assert.That(model.DriftCoefficients[0], Is.EqualTo(drift1).Within(Tolerance(drift1)), "the first covariate's drift");
+        Assert.That(model.DriftCoefficients[1], Is.EqualTo(drift2).Within(Tolerance(drift2)), "the second covariate's drift");
+        Assert.That(MaxInteriorError(model, TrueIrt), Is.LessThan(1.0), "the curve is the run's");
+        double spread = Spread(anchors.Select(a => model.ToIrt(a.Item1).Value - model.Expected(a.Item2, a.Item3, a.Item1).Value));
+        Assert.That(spread, Is.LessThan(0.7), "left with the noise alone");
+    }
+
+    [Test]
+    public void DriftWithNoFiniteTimeIsRefusedAsFitRefusesIt()
+    {
+        var anchors = DriftingAnchors(new[] { 3.0 }, new[] { 2.0 }, 500, noiseSd: 0.5)
+            .Select(a => (new RtMinutes(double.NaN), a.Item2, a.Item3)).ToList();
+        Assert.Throws<ArgumentException>(() => IrtCalibration.FitWithCovariates(anchors, drift: true), "Fit's own refusal, not an index out of range");
+    }
+
+    [Test]
+    public void AnAnalyteNotYetSeenIsPlacedWhereItWillElute()
+    {
+        double[] truth = { 3.0, -2.0 }, drift = { 2.0, 1.5 };
+        var model = IrtCalibration.FitWithCovariates(DriftingAnchors(truth, drift, 3000, noiseSd: 0.5), drift: true);
+
+        foreach (double minutes in new[] { 5.0, 20, 35 })
+        {
+            var covariates = new[] { 1.5, 1.0 };
+            var predicted = new Irt(TrueIrt(minutes) - DriftingShift(truth, drift, covariates, minutes));
+            var expected = model.Expected(predicted, covariates);
+            Assert.That(expected.Value, Is.EqualTo(model.Expected(predicted, covariates, new RtMinutes(minutes)).Value).Within(0.2), $"at {minutes} min");
+            Assert.That(model.ToRtMinutes(expected).Value, Is.EqualTo(minutes).Within(0.15), $"found at {minutes} min");
+        }
+    }
+
+    [Test]
+    public void WithoutDriftWhereTheAnalyteElutesChangesNothing()
+    {
+        var anchors = CovariateAnchors(new[] { 4.0, -2.5 }, 2000, noiseSd: 0.5);
+        var model = IrtCalibration.FitWithCovariates(anchors);
+
+        Assert.That(model.DriftCoefficients, Is.Empty);
+        var covariates = new[] { 1.0, 2.0 };
+        foreach (double minutes in new[] { 2.0, 20, 39 })
+            Assert.That(model.Expected(new Irt(50), covariates, new RtMinutes(minutes)).Value, Is.EqualTo(model.Expected(new Irt(50), covariates).Value));
+
+        var none = IrtCalibration.FitWithCovariates(Anchors(TrueIrt, 300, noiseSd: 0.5).Select(a => (a.Item1, a.Item2, (IReadOnlyList<double>)Array.Empty<double>())).ToList(), drift: true);
+        Assert.That(none.Coefficients, Is.Empty);
+        Assert.That(none.DriftCoefficients, Is.Empty);
+
+        var few = IrtCalibration.FitWithCovariates(DriftingAnchors(new[] { 3.0 }, new[] { 2.0 }, IrtCalibration.MinimumCovariateAnchors - 1, noiseSd: 0.5), drift: true);
+        Assert.That(few.Coefficients, Is.EqualTo(new[] { 0.0 }));
+        Assert.That(few.DriftCoefficients, Is.EqualTo(new[] { 0.0 }));
+        Assert.That(few.Expected(new Irt(12.5), new[] { 1.0 }, new RtMinutes(30)).Value, Is.EqualTo(12.5));
+    }
+
+    [Test]
+    public void TheTimeOfADriftingExpectationIsValidated()
+    {
+        var model = IrtCalibration.FitWithCovariates(DriftingAnchors(new[] { 3.0 }, new[] { 2.0 }, 500, noiseSd: 0.5), drift: true);
+
+        Assert.Throws<ArgumentException>(() => model.Expected(new Irt(1), new[] { 1.0, 2.0 }, new RtMinutes(10)), "as many covariates as coefficients");
+        Assert.Throws<ArgumentNullException>(() => model.Expected(new Irt(1), null!, new RtMinutes(10)));
+        Assert.That(double.IsNaN(model.Expected(new Irt(1), new[] { 1.0 }, new RtMinutes(double.NaN)).Value), "a missing time has no expectation");
+    }
+
+    /// <summary>1.4826 x the median absolute deviation from the median.</summary>
+    private static double Spread(IEnumerable<double> values)
+    {
+        var v = values.Order().ToArray();
+        double median = v[v.Length / 2];
+        var deviations = v.Select(x => Math.Abs(x - median)).Order().ToArray();
+        return 1.4826 * deviations[deviations.Length / 2];
+    }
 }

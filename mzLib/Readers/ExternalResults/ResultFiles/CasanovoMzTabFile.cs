@@ -100,28 +100,32 @@ public class CasanovoMzTabFile : ResultFile<CasanovoMzTabRecord>, IResultFile
             {
                 if (!string.IsNullOrWhiteSpace(rec.SpectraRef))
                 {
-                    // Example: ms_run[1]:index=0
-                    var parts = rec.SpectraRef.Split(':');
-                    if (parts.Length == 2)
+                    // ms_run[1]:index=0 for a peak list; for an mzML, the spectrum's id, such as
+                    // ms_run[1]:controllerType=0 controllerNumber=1 scan=5 (Casanovo 5.2)
+                    int colon = rec.SpectraRef.IndexOf(':');
+                    if (colon > 0)
                     {
-                        var msrunKey = parts[0];
-                        var indexPart = parts[1];
+                        var msrunKey = rec.SpectraRef.Substring(0, colon);
                         if (MsRunDictionary.TryGetValue(msrunKey, out var filePath))
                         {
                             rec.FileNameWithoutExtension = Path.GetFileNameWithoutExtension(filePath);
                         }
-                        if (indexPart.StartsWith("index=") && int.TryParse(indexPart.Substring(6), out int scanNum))
+
+                        // index=N gives N + 1, the one-based position; scan=N gives N. Anything else leaves 0.
+                        int scanNumber = SpectrumNativeId.OneBasedScanNumberOf(rec.SpectraRef.Substring(colon + 1));
+                        if (scanNumber > 0)
                         {
-                            // mzTab indices are zero-based, but you may want to store as one-based
-                            rec.OneBasedScanNumber = scanNum + 1;
+                            rec.OneBasedScanNumber = scanNumber;
                         }
                     }
                 }
 
-                rec.BaseSequence = IBioPolymerWithSetMods.GetBaseSequenceFromFullSequence(rec.ModifiedSequence);
+                // Casanovo 5.2 writes the bare sequence in the sequence column and the peptidoform in a ProForma column
+                string peptidoform = string.IsNullOrWhiteSpace(rec.ProFormaSequence) ? rec.ModifiedSequence : rec.ProFormaSequence;
+                rec.BaseSequence = IBioPolymerWithSetMods.GetBaseSequenceFromFullSequence(peptidoform);
                 if (LoadModificationInformation)
                 {
-                    rec.AllModsOneIsNterminus = ModificationConverter.GetModificationDictionaryFromFullSequence(rec.ModifiedSequence);
+                    rec.AllModsOneIsNterminus = ModificationConverter.GetModificationDictionaryFromFullSequence(peptidoform);
                     rec.FullSequence = IBioPolymerWithSetMods.DetermineFullSequence(rec.BaseSequence, rec.AllModsOneIsNterminus);
                 }
             }

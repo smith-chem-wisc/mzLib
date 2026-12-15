@@ -41,10 +41,10 @@ internal static class DiagnosticFigures
         new("neg_log10_p", p => DifferentialColumns.Number(p.P > 0 ? -Math.Log10(p.P) : null)!),
     };
 
-    private static readonly TsvColumn<MeanVariancePoint>[] MeanVarianceTable =
+    private static TsvColumn<MeanVariancePoint>[] MeanVarianceTable(string x) => new TsvColumn<MeanVariancePoint>[]
     {
         new("feature_id", p => DifferentialResultWriter.CleanText(p.FeatureId)!),
-        new("average_log2", p => DifferentialColumns.Number(p.X)!),
+        new(x, p => DifferentialColumns.Number(p.X)!),
         new("residual_variance", p => DifferentialColumns.Number(p.ResidualVariance)!),
         new("sqrt_sigma", p => DifferentialColumns.Number(p.Y)!),
         new("prior_variance", p => DifferentialColumns.Number(p.PriorVariance)!),
@@ -111,12 +111,12 @@ internal static class DiagnosticFigures
     }
 
     /// <summary>
-    /// limma's <c>plotSA</c> scale: x = average log2 intensity, y = sigma^(1/2) = (residual variance)^(1/4), and the prior
+    /// limma's <c>plotSA</c> scale: x = average log2 intensity (or what a trended prior follows), y = sigma^(1/2) = (residual variance)^(1/4), and the prior
     /// drawn at (prior variance)^(1/4). Features with a non-finite x or y are left out.
     /// </summary>
     internal static IReadOnlyList<MeanVariancePoint> MeanVariancePoints(DiagnosticFit fit) =>
         Enumerable.Range(0, fit.FeatureIds.Count)
-            .Select(i => new MeanVariancePoint(fit.FeatureIds[i], fit.AverageLog2[i], Math.Pow(fit.ResidualVariance[i], 0.25),
+            .Select(i => new MeanVariancePoint(fit.FeatureIds[i], (fit.Log2PeptideValues ?? fit.AverageLog2)[i], Math.Pow(fit.ResidualVariance[i], 0.25),
                 Math.Pow(fit.PriorVariance[i], 0.25), fit.ResidualVariance[i], fit.PriorVariance[i]))
             .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y))
             .ToList();
@@ -162,7 +162,8 @@ internal static class DiagnosticFigures
         var points = MeanVariancePoints(fit);
         var ys = points.Select(p => p.Y).Concat(points.Select(p => p.PriorY).Where(double.IsFinite)).ToList();
         var c = new SvgCanvas(640, 480);
-        var (sx, sy) = SvgPlot.Frame(c, title, "average log2 intensity", "sqrt(sigma)",
+        bool trended = fit.Log2PeptideValues is not null;
+        var (sx, sy) = SvgPlot.Frame(c, title, trended ? "log2 peptide values per protein value" : "average log2 intensity", "sqrt(sigma)",
             SvgAxis.Nice(points.Select(p => p.X).DefaultIfEmpty(0).Min(), points.Select(p => p.X).DefaultIfEmpty(1).Max()),
             SvgAxis.Nice(ys.DefaultIfEmpty(0).Min(), ys.DefaultIfEmpty(1).Max()));
         foreach (var p in points)
@@ -170,7 +171,7 @@ internal static class DiagnosticFigures
         var prior = points.Where(p => double.IsFinite(p.PriorY)).OrderBy(p => p.X).ThenBy(p => p.FeatureId, StringComparer.Ordinal)
             .Select(p => (sx.Map(p.X), sy.Map(p.PriorY))).ToList();
         if (prior.Count > 1) c.Polyline(prior, SvgPlot.Accent, 2);
-        return (c.ToBytes(), Table(MeanVarianceTable, points));
+        return (c.ToBytes(), Table(MeanVarianceTable(trended ? "log2_peptide_values" : "average_log2"), points));
     }
 
     internal static (byte[] Svg, byte[] Tsv) SampleCorrelationHeatmap(string title, SampleLog2 samples)

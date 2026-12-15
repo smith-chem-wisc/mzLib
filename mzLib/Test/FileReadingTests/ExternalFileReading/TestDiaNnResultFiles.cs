@@ -194,6 +194,39 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         /// <summary>
+        /// A blank Precursor.Quantity is "not reported": it reads as NaN, as
+        /// <see cref="DiaNnParquetReportFile"/> reads a quantity DIA-NN does not write, instead of failing
+        /// the whole report. The other rows read unchanged, and the cell is written back blank.
+        /// </summary>
+        [Test]
+        public void TestBlankPrecursorQuantityReadsAsNaNAndIsWrittenBlank()
+        {
+            string[] lines = File.ReadAllLines(TestFilePath);
+            int column = Array.IndexOf(lines[0].Split('\t'), "Precursor.Quantity");
+            string[] cells = lines[1].Split('\t');
+            Assert.That(cells[column], Is.Not.Empty, "the row starts with a quantity");
+            cells[column] = "";
+            lines[1] = string.Join('\t', cells);
+            string blankPath = Path.Combine(_outputDirectory, "blank_quantity_report.tsv");
+            File.WriteAllLines(blankPath, lines);
+
+            var readFile = new DiaNnReportFile(blankPath);
+            var read = readFile.Results;
+            var original = new DiaNnReportFile(TestFilePath).Results;
+
+            Assert.That(read[0].PrecursorQuantity, Is.NaN);
+            Assert.That(read.Skip(1).Select(p => p.PrecursorQuantity), Is.EqualTo(original.Skip(1).Select(p => p.PrecursorQuantity)));
+
+            string writtenPath = Path.Combine(_outputDirectory, "blank_quantity_written_report.tsv");
+            readFile.WriteResults(writtenPath);
+            string[] written = File.ReadAllLines(writtenPath);
+            int writtenColumn = Array.IndexOf(written[0].Split('\t'), "Precursor.Quantity");
+            Assert.That(written[1].Split('\t')[writtenColumn], Is.Empty, "NaN is written blank, as DIA-NN wrote it");
+            Assert.That(double.Parse(written[2].Split('\t')[writtenColumn], System.Globalization.CultureInfo.InvariantCulture),
+                Is.EqualTo(original[1].PrecursorQuantity));
+        }
+
+        /// <summary>
         /// DIA-NN writes modifications as UniMod accessions. Those are passed through verbatim,
         /// which keeps the record lossless; the stripped sequence supplies the base sequence.
         /// </summary>

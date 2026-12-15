@@ -96,8 +96,31 @@ mzLib/Test/DataFiles/PXD*.mzid -text
 mzLib/Test/DataFiles/PXD*.mzid.gz binary
 
 ###############################################################################
+# mzTab fixtures from public deposits and test suites, cut to whole original
+# lines, see mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/MZTAB_PROVENANCE.md.
+# The MaxQuant excerpt is CRLF and the others LF, as published; the mzML is the
+# OpenMS input, whole.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzTab -text
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzML -text
+
+###############################################################################
 # EBI's public Aspera key for anonymous PRIDE downloads, embedded in
 # UsefulProteomicsDatabases.dll (see that folder's PROVENANCE.md). Kept as the
 # published bytes so the SHA-256 recorded there is the SHA-256 that ships.
 ###############################################################################
 mzLib/UsefulProteomicsDatabases/Resources/aspera_tokenauth_id_rsa -text
+
+###############################################################################
+# A cut of a MetaMorpheus 1.1.16 DIA search's AllDiaPrecursors.tsv and
+# AllDiaProteinGroups.tsv (see PROVENANCE_dia_search_cut.txt beside them). Every
+# kept line is the search's bytes, CRLF included, which `* text=auto` would
+# store LF.
+###############################################################################
+mzLib/Test/Quantification/Differential/ReferenceData/PXD050610_cut_*.tsv -text
+
+###############################################################################
+# Casanovo 5.2.2 output, written on Windows (CRLF) from mzLib test spectra; see
+# CASANOVO_PROVENANCE.md beside them. Kept as Casanovo wrote it.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/Casanovo_5.2.2*.mztab -text

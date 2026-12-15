@@ -255,6 +255,21 @@
       "group": "Evidence"
     },
     {
+      "machine": "n_covariate_values",
+      "human": "Distinct Covariate Values",
+      "group": "Evidence"
+    },
+    {
+      "machine": "covariate_min",
+      "human": "Smallest Covariate Value",
+      "group": "Evidence"
+    },
+    {
+      "machine": "covariate_max",
+      "human": "Largest Covariate Value",
+      "group": "Evidence"
+    },
+    {
       "machine": "n_peptides",
       "human": "Peptides",
       "group": "Evidence"

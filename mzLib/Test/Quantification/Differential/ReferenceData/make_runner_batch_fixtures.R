@@ -13,18 +13,25 @@
 #   B09      never measured in b3          B10  never measured in b1 (the reference batch)
 #   B11      measured in b2 only           B12  measured in b3 only in group B (b3 is still a batch it was measured in)
 #
-# What R does for each protein, as the runner should (rulings 1, 3, 6, 16, 18): its usable peptides (valued in at least 2
-# samples); y ~ peptide + group + batch + (1 | sample), REML (lme4 + lmerTest, bobyqa to 1e-12), on its own values with the
-# batches it has (batch left out when it has one; the sample term only when lme4's checks allow it, else lm); moderation over
-# the proteins with squeezeVar(legacy = TRUE), variance df = the group term's Satterthwaite DenDF; means by emmeans, equal
-# weight over the peptides and over the batches the protein has.
-suppressPackageStartupMessages({ library(lme4); library(lmerTest); library(limma); library(emmeans) })
+# What R does for each protein, as the runner should (rulings 1, 3, 6, 18; GR-36): its usable peptides (valued in at least 2 samples) become one
+# value per sample; lm(value ~ group + batch), with the batches it has (batch left out when it has one); moderation over the proteins with
+# squeezeVar(legacy = TRUE), the prior variance following the count; means by emmeans, equal weight over the batches the protein has.
+suppressPackageStartupMessages({ library(limma); library(emmeans) })
 script <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
 here <- if (length(script) == 1) dirname(normalizePath(script)) else getwd()
 fmt <- function(v) ifelse(is.na(v), "NaN", sprintf("%.17g", v))
-emm_options(lmer.df = "asymptotic")
-tight <- lmerControl(optimizer = "bobyqa", optCtrl = list(rhobeg = 0.2, rhoend = 1e-12, maxfun = 1e5),
-                     check.conv.singular = "ignore", check.conv.grad = "ignore")
+# One protein as mzLib's ProteinSummary summarizes it (MSstats's method): x has peptide, sample and y. Where no chain of shared peptides links the
+# samples, each linked part is polished alone and is a level of its own. count: the mean number of peptide values behind a sample's value.
+summarize <- function(x) {
+  m <- tapply(x$y, list(x$peptide, x$sample), mean); part <- seq_len(ncol(m))
+  repeat { old <- part; for (r in seq_len(nrow(m))) { k <- which(!is.na(m[r, ])); part[part %in% part[k]] <- min(part[k]) }; if (all(old == part)) break }
+  y <- numeric(ncol(m))
+  for (l in unique(part)) {
+    z <- m[, part == l, drop = FALSE]; z <- z[rowSums(!is.na(z)) > 0, , drop = FALSE]
+    f <- suppressWarnings(medpolish(z, eps = 0.01, maxiter = 10, trace.iter = FALSE, na.rm = TRUE)); y[part == l] <- f$overall + f$col
+  }
+  data.frame(sample = colnames(m), y = y, part = factor(part), count = log2(sum(!is.na(m)) / ncol(m)))
+}
 set.seed(20261111)
 
 batches <- c("b1", "b2", "b3")
@@ -52,51 +59,20 @@ protein("B10", 3, -0.7, keep = function(s) s$batch != "b1")
 protein("B11", 3, 0.5, keep = function(s) s$batch == "b2", drop = 0)
 protein("B12", 3, 0.9, keep = function(s) s$batch != "b3" || s$group == "B")
 
-rows <- NULL; fits <- list()
+fits <- list()
 for (p in sprintf("B%02d", 1:12)) {
   x <- values[values$groups == p, ]
   usable <- unique(x$peptide)[sapply(unique(x$peptide), function(pp) length(unique(x$sample[x$peptide == pp])) >= 2)]
   x <- x[x$peptide %in% usable, ]
-  x$peptide <- factor(x$peptide, levels = sort(usable, method = "radix"))
-  x$group <- factor(x$group, levels = c("A", "B"))
-  present <- batches[batches %in% x$batch]
-  x$batch <- factor(x$batch, levels = present)
-  fixed <- if (length(present) > 1) "y ~ peptide + group + batch" else "y ~ peptide + group"
-  k <- length(unique(x$sample))
-  kind <- if (k >= 2 && k < nrow(x)) "lmer" else "lm"
-  m <- if (kind == "lmer") lmer(as.formula(paste(fixed, "+ (1 | sample)")), data = x, REML = TRUE, control = tight) else
-    lm(as.formula(fixed), data = x)
-  em <- summary(emmeans(m, ~ group))
-  mean_of <- setNames(em$emmean, as.character(em$group))
-  b <- if (kind == "lmer") fixef(m) else coef(m)
-  L <- setNames(rep(0, length(b)), names(b)); L["groupB"] <- 1
-  if (kind == "lmer") {
-    ct <- contest(m, L, joint = FALSE); est <- ct$Estimate; se <- ct$`Std. Error`; cdf <- ct$df
-    vdf <- anova(m)["group", "DenDF"]
-  } else {
-    est <- sum(L * b); se <- sqrt(drop(t(L) %*% vcov(m) %*% L)); cdf <- df.residual(m); vdf <- cdf
-  }
-  fits[[p]] <- list(kind = kind, s2 = sigma(m)^2, vdf = vdf, est = est, se = se, cdf = cdf,
-                    mean_num = mean_of[["B"]], mean_den = mean_of[["A"]],
-                    seen = paste(present, collapse = ","))
+  z <- summarize(x); k <- match(z$sample, x$sample); z$group <- factor(x$group[k], levels = c("A", "B")); present <- batches[batches %in% x$batch]; z$batch <- factor(x$batch[k], levels = present)
+  stopifnot(nlevels(z$part) == 1)
+  m <- if (length(present) > 1) lm(y ~ group + batch, data = z) else lm(y ~ group, data = z); em <- summary(emmeans(m, ~ group))
+  fits[[p]] <- list(s2 = sigma(m)^2, df = df.residual(m), count = z$count[1], est = coef(m)[["groupB"]], se = sqrt(vcov(m)["groupB", "groupB"]),
+                    mean_num = em$emmean[em$group == "B"], mean_den = em$emmean[em$group == "A"], seen = paste(present, collapse = ","))
 }
-for (family in c("lmer", "lm")) {
-  members <- names(fits)[sapply(fits, function(f) f$kind == family)]
-  if (length(members) == 0) next
-  s2 <- sapply(fits[members], `[[`, "s2"); vdf <- sapply(fits[members], `[[`, "vdf")
-  if (length(members) >= 3) {
-    sq <- squeezeVar(s2, vdf, legacy = TRUE); post <- sq$var.post; d0 <- sq$df.prior
-  } else {
-    post <- s2; d0 <- 0
-  }
-  cap <- sum(vdf)
-  for (i in seq_along(members)) {
-    f <- fits[[members[i]]]
-    se <- sqrt(f$se^2 / f$s2 * post[i]); df <- min(f$cdf + d0, cap)
-    rows <- rbind(rows, data.frame(protein = members[i], contrast = "c1", model = f$kind, batches_seen = f$seen,
-      log2 = f$est, se = se, df = df, p = 2 * pt(-abs(f$est / se), df), mean_num = f$mean_num, mean_den = f$mean_den))
-  }
-}
+of <- function(k) sapply(fits, `[[`, k)
+sq <- squeezeVar(of("s2"), of("df"), covariate = of("count"), legacy = TRUE); se <- sqrt(of("se")^2 / of("s2") * sq$var.post); df <- pmin(of("df") + sq$df.prior, sum(of("df")))
+rows <- data.frame(protein = names(fits), contrast = "c1", batches_seen = of("seen"), log2 = of("est"), se, df, p = 2 * pt(-abs(of("est") / se), df), mean_num = of("mean_num"), mean_den = of("mean_den"))
 rows <- rows[order(rows$protein), ]
 for (col in c("log2", "se", "df", "p", "mean_num", "mean_den")) rows[[col]] <- fmt(rows[[col]])
 values$y <- fmt(values$y)
@@ -106,10 +82,7 @@ write.table(rows, file.path(here, "runner_batch_results.tsv"), sep = "\t", quote
 writeLines(c(
   paste("generated_utc", format(Sys.time(), tz = "UTC", usetz = TRUE)),
   paste("R", R.version.string),
-  paste("lme4", as.character(packageVersion("lme4")), "lmerTest", as.character(packageVersion("lmerTest")),
-        "limma", as.character(packageVersion("limma")), "emmeans", as.character(packageVersion("emmeans"))),
-  "script make_runner_batch_fixtures.R (seed 20261111)",
-  paste("rows", nrow(rows), "fitted; models", paste(names(table(rows$model)), table(rows$model), collapse = " "))
+  paste("limma", as.character(packageVersion("limma")), "emmeans", as.character(packageVersion("emmeans"))),
+  "script make_runner_batch_fixtures.R (seed 20261111)", paste("rows", nrow(rows), "fitted")
 ), file.path(here, "PROVENANCE_runner_batch.txt"))
 cat("written", nrow(rows), "rows\n")
-print(rows[, c("protein", "model", "batches_seen", "log2", "mean_num", "mean_den")])

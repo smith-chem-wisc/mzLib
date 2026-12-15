@@ -250,8 +250,8 @@ namespace FlashLFQ
 
             try
             {
-                double currentFileBytes = new FileInfo(currentFile.FullFilePathWithExtension).Length;
-                double nextFileBytes = new FileInfo(nextFile.FullFilePathWithExtension).Length;
+                double currentFileBytes = new FileInfo(currentFile.SpectraDataPath).Length;
+                double nextFileBytes = new FileInfo(nextFile.SpectraDataPath).Length;
                 if (currentFileBytes <= 0 || nextFileBytes <= 0)
                 {
                     return false;

@@ -88,7 +88,12 @@ namespace Test.ProteomicsTests.ProteolyticDigestion
             // Methylation retains the charge; it impairs rather than abolishes cleavage, so it is
             // deliberately excluded (it shows up as a missed cleavage, not an impossible peptide).
             Assert.IsFalse(MakeKModification("N6-methyllysine").BlocksCleavage);
-            Assert.IsFalse(MakeKModification("Trimethyl").BlocksCleavage);
+
+            // Trimethylation is the exception: it keeps the charge, but trypsin does not cut after it. The three names
+            // are Unimod's, Mods.txt's and UniProt's.
+            Assert.IsTrue(MakeKModification("Trimethyl").BlocksCleavage);
+            Assert.IsTrue(MakeKModification("Trimethylation").BlocksCleavage);
+            Assert.IsTrue(MakeKModification("N6,N6,N6-trimethyllysine").BlocksCleavage);
 
             // The residue gate: a name that DOES match a blocking acyl stem, but on a non-cleavage
             // residue, must still be false -- so this fails if the classifier ever stopped checking the
@@ -548,7 +553,6 @@ namespace Test.ProteomicsTests.ProteolyticDigestion
             // non-blocking, because the epsilon-amine keeps its charge.
             Assert.IsFalse(MakeKModification("Methyl").BlocksCleavage);
             Assert.IsFalse(MakeKModification("Dimethyl").BlocksCleavage);
-            Assert.IsFalse(MakeKModification("Trimethyl").BlocksCleavage);
         }
 
         /// <summary>

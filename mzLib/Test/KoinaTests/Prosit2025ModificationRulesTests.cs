@@ -242,6 +242,17 @@ namespace Test.KoinaTests
         }
 
         [TestCaseSource(nameof(FourModels))]
+        public void MetaMorpheusAndUniProtNames_AreSentAsUnimodIds(Func<SequenceConversionHandlingMode, IProbe> create)
+        {
+            var probe = create(SequenceConversionHandlingMode.ReturnNull);
+
+            probe.Clean("PEPS[Common Biological:Phosphorylation on S]TIDEK", null, out var metaMorpheus, out _);
+            probe.Clean("PEPS[UniProt:Phosphoserine on S]TIDEK", null, out var uniProt, out _);
+
+            Assert.That(new[] { metaMorpheus, uniProt }, Is.All.EqualTo("PEPS[UNIMOD:21]TIDEK"));
+        }
+
+        [TestCaseSource(nameof(FourModels))]
         public void ThrowException_Throws(Func<SequenceConversionHandlingMode, IProbe> create)
         {
             var probe = create(SequenceConversionHandlingMode.ThrowException);

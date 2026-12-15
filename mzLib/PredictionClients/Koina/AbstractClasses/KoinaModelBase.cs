@@ -75,6 +75,11 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
     public virtual bool AcceptsAllUnimodModifications => false;
 
     /// <summary>
+    /// Modified residues and termini the model has a token for, as Koina writes them ("M[UNIMOD:35]", "[UNIMOD:737]-"); null = anywhere.
+    /// </summary>
+    public virtual IReadOnlySet<string>? AllowedModificationTokens => null;
+
+    /// <summary>
     /// UNIMOD ids the N-terminal modification must be one of; null = none required, empty = any allowed one.
     /// </summary>
     public virtual IReadOnlySet<int>? RequiredNTerminalUnimodIds => null;
@@ -209,7 +214,7 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
     /// The other modes leave it unpredicted with the warning; RemoveIncompatibleElements cannot do better, because
     /// Koina does not say which part of the input it refused.
     /// </remarks>
-    protected async Task<(List<TModelOutput> Predictions, IReadOnlyDictionary<int, WarningException> RefusedInputs)> RequestPredictionsAsync(
+    protected virtual async Task<(List<TModelOutput> Predictions, IReadOnlyDictionary<int, WarningException> RefusedInputs)> RequestPredictionsAsync(
         List<TModelInput> validInputs,
         bool[] validInputsMask,
         Func<IReadOnlyList<string>, List<TModelInput>, List<TModelOutput>> responseToPredictions)
@@ -428,7 +433,9 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
         foreach (var mod in cleaned.Modifications)
         {
             var resolved = SequenceConverter.Serializer.ResolveModification(mod);
-            if (resolved.UnimodId is int id && (AcceptsAllUnimodModifications || AllowedUnimodIds.Contains(id)))
+            if (resolved.UnimodId is int id && (AcceptsAllUnimodModifications || AllowedUnimodIds.Contains(id))
+                && AllowedModificationTokens?.Contains(ModificationToken(resolved, id, cleaned.BaseSequence)) != false
+                && !(resolved.PositionType == ModificationPositionType.NTerminus && MisplacesNTerminalModifications))
             {
                 accepted.Add(resolved);
                 acceptedAsLabelled.Add(mod.MzLibId != null || mod.MzLibModification != null ? mod : resolved);
@@ -554,6 +561,23 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
         return i;
     }
 
+    /// <summary>
+    /// True for a model that takes any modification but whose notation puts nothing between an N-terminal one and the first
+    /// residue. Koina needs the dash there: without it DeepLC and AlphaPeptDeep answer with a wrong value or fail the batch.
+    /// </summary>
+    private bool MisplacesNTerminalModifications =>
+        AcceptsAllUnimodModifications && string.IsNullOrEmpty(SequenceConverter.Serializer.Schema.NTermSeparator);
+
+    private static string ModificationToken(CanonicalModification mod, int unimodId, string residues) => mod.PositionType switch
+    {
+        ModificationPositionType.NTerminus => $"[UNIMOD:{unimodId}]-",
+        ModificationPositionType.CTerminus => $"-[UNIMOD:{unimodId}]",
+        _ => $"{residues[mod.ResidueIndex!.Value]}[UNIMOD:{unimodId}]"
+    };
+
+    protected static IReadOnlySet<int> UnimodIdsOf(IEnumerable<string> modificationTokens) =>
+        modificationTokens.Select(token => int.Parse(Regex.Match(token, @"UNIMOD:(\d+)").Groups[1].Value)).ToHashSet();
+
     #endregion
 
     protected static ISequenceConverter CreateUnimodConverter(
@@ -571,9 +595,8 @@ public abstract class KoinaModelBase<TModelInput, TModelOutput>
     /// </summary>
     protected static ISequenceConverter CreateUnimodConverterAcceptAll(UnimodSequenceFormatSchema schema)
     {
-        var allMods = Mods.UnimodModifications.ToList();
-        var lookup = new UnimodModificationLookup(allMods);
-        var serializer = new UnimodSequenceSerializer(schema, lookup);
+        // The serializer's default lookup also knows MetaMorpheus's and UniProt's names
+        var serializer = new UnimodSequenceSerializer(schema);
         return new SequenceConverter(MzLibSequenceParser.Instance, serializer);
     }
 

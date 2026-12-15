@@ -1,0 +1,76 @@
+MTD	mzTab-version	1.0.0
+MTD	mzTab-mode	Summary
+MTD	mzTab-type	Identification
+MTD	description	Casanovo identification file noPrecursorScans
+MTD	software[1]	[MS, MS:1003281, Casanovo, 5.2.2]
+MTD	psm_search_engine_score[1]	[MS, MS:1001143, search engine specific score for PSMs, ]
+MTD	fixed_mod[1]	[MS, MS:1002453, No fixed modifications searched, ]
+MTD	variable_mod[1]	[MS, MS:1002454, No variable modifications searched,]
+MTD	software[1]-setting[1]	model = casanovo_orbitrap_v5-2-0.ckpt
+MTD	software[1]-setting[2]	config_filename = default
+MTD	software[1]-setting[3]	min_peptide_len = 6
+MTD	software[1]-setting[4]	max_peptide_len = 100
+MTD	software[1]-setting[5]	predict_batch_size = 1024
+MTD	software[1]-setting[6]	top_match = 1
+MTD	software[1]-setting[7]	accelerator = auto
+MTD	software[1]-setting[8]	devices = None
+MTD	software[1]-setting[9]	n_beams = 1
+MTD	software[1]-setting[10]	precursor_mass_tol = 50.0
+MTD	software[1]-setting[11]	isotope_error_range = (0, 1)
+MTD	software[1]-setting[12]	enzyme = trypsin
+MTD	software[1]-setting[13]	digestion = full
+MTD	software[1]-setting[14]	missed_cleavages = 0
+MTD	software[1]-setting[15]	max_mods = 1
+MTD	software[1]-setting[16]	allowed_fixed_mods = C:C[Carbamidomethyl]
+MTD	software[1]-setting[17]	allowed_var_mods = M:M[Oxidation],N:N[Deamidated],Q:Q[Deamidated],nterm:[Acetyl]-,nterm:[Carbamyl]-,nterm:[Ammonia-loss]-,nterm:[+25.980265]-
+MTD	software[1]-setting[18]	random_seed = 454
+MTD	software[1]-setting[19]	n_log = 1
+MTD	software[1]-setting[20]	tb_summarywriter = False
+MTD	software[1]-setting[21]	log_metrics = False
+MTD	software[1]-setting[22]	log_every_n_steps = 50
+MTD	software[1]-setting[23]	lance_dir = None
+MTD	software[1]-setting[24]	val_check_interval = 50000
+MTD	software[1]-setting[25]	min_peaks = 20
+MTD	software[1]-setting[26]	max_peaks = 150
+MTD	software[1]-setting[27]	min_mz = 50.0
+MTD	software[1]-setting[28]	max_mz = 2500.0
+MTD	software[1]-setting[29]	min_intensity = 0.01
+MTD	software[1]-setting[30]	remove_precursor_tol = 2.0
+MTD	software[1]-setting[31]	max_charge = 4
+MTD	software[1]-setting[32]	dim_model = 512
+MTD	software[1]-setting[33]	n_head = 8
+MTD	software[1]-setting[34]	dim_feedforward = 1024
+MTD	software[1]-setting[35]	n_layers = 9
+MTD	software[1]-setting[36]	dropout = 0.0
+MTD	software[1]-setting[37]	dim_intensity = None
+MTD	software[1]-setting[38]	warmup_iters = 100000
+MTD	software[1]-setting[39]	cosine_schedule_period_iters = 600000
+MTD	software[1]-setting[40]	learning_rate = 0.0005
+MTD	software[1]-setting[41]	weight_decay = 1e-05
+MTD	software[1]-setting[42]	train_label_smoothing = 0.01
+MTD	software[1]-setting[43]	train_batch_size = 32
+MTD	software[1]-setting[44]	max_epochs = 30
+MTD	software[1]-setting[45]	shuffle = True
+MTD	software[1]-setting[46]	shuffle_buffer_size = 10000
+MTD	software[1]-setting[47]	num_sanity_val_steps = 0
+MTD	software[1]-setting[48]	calculate_precision = False
+MTD	software[1]-setting[49]	accumulate_grad_batches = 1
+MTD	software[1]-setting[50]	gradient_clip_val = 1.0
+MTD	software[1]-setting[51]	gradient_clip_algorithm = norm
+MTD	software[1]-setting[52]	precision = 32-true
+MTD	software[1]-setting[53]	replace_isoleucine_with_leucine = True
+MTD	software[1]-setting[54]	massivekb_tokenizer = False
+MTD	software[1]-setting[56]	new_token_init = {}
+MTD	software[1]-setting[57]	n_workers = 0
+MTD	ms_run[1]-location	file:///E:/casanovo52/noPrecursorScans.mzML
+PSH	sequence	PSM_ID	accession	unique	database	database_version	search_engine	search_engine_score[1]	modifications	retention_time	charge	exp_mass_to_charge	calc_mass_to_charge	spectra_ref	pre	post	start	end	opt_global_aa_scores	opt_global_cv_MS:1003169_proforma_peptidoform_sequence
+PSM	PGPESGPPPPPPPGLLDDYLRPGLYPVWHVTDK	1	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	2.834308e-22	null	null	4	1602.732177734375	890.9608154296875	ms_run[1]:controllerType=0 controllerNumber=1 scan=20000	null	null	null	null	0.24489,0.13328,0.20488,0.11687,0.14262,0.26696,0.25763,0.22733,0.20500,0.31773,0.22788,0.10788,0.11419,0.14667,0.11743,0.12764,0.20463,0.18428,0.13882,0.19166,0.52812,0.17346,0.12375,0.24840,0.12114,0.22395,0.34856,0.22887,0.48032,0.98366,0.98511,0.41016,0.97792	PGPESGPPPPPPPGLLDDYLRPGLYPVWHVTDK
+PSM	PPPPPPPPPPPPPPPPPPEEEKEEEEKEEEEKPK	2	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	2.4265575e-17	null	null	4	1689.454833984375	949.4725952148438	ms_run[1]:controllerType=0 controllerNumber=1 scan=20001	null	null	null	null	0.33738,0.47778,0.52379,0.49320,0.56713,0.59219,0.53962,0.50101,0.39378,0.36398,0.32396,0.35802,0.46923,0.33657,0.31240,0.33313,0.26580,0.26501,0.24659,0.33896,0.38221,0.21168,0.34361,0.57115,0.26486,0.21598,0.21342,0.22942,0.26672,0.17887,0.12148,0.13543,0.20953,0.98297	PPPPPPPPPPPPPPPPPPEEEKEEEEKEEEEKPK
+PSM	PPPPPPPPPPPPPPPPPLPERPLPELLAERPPFPK	3	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	1.2481458e-18	null	null	4	1424.1104736328125	938.030029296875	ms_run[1]:controllerType=0 controllerNumber=1 scan=20002	null	null	null	null	0.44396,0.53934,0.61516,0.58574,0.50962,0.50573,0.45871,0.35856,0.42182,0.32920,0.32100,0.35041,0.35128,0.30664,0.29591,0.24600,0.16519,0.19913,0.31822,0.25247,0.30208,0.30937,0.31160,0.20801,0.14944,0.17249,0.20652,0.43272,0.35236,0.45871,0.20895,0.18862,0.11082,0.19321,0.91415	PPPPPPPPPPPPPPPPPLPERPLPELLAERPPFPK
+PSM	KPEEEEEELLRPDQELEELERLEDEFLK	4	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	2.086868e-15	null	null	4	1602.732177734375	879.183349609375	ms_run[1]:controllerType=0 controllerNumber=1 scan=20003	null	null	null	null	0.49728,0.24837,0.25307,0.27696,0.25662,0.22812,0.30849,0.19485,0.25760,0.23803,0.21555,0.28668,0.24628,0.34446,0.29071,0.79856,0.51417,0.24986,0.45718,0.25472,0.40542,0.17703,0.23304,0.31691,0.34027,0.15838,0.24072,0.91598	KPEEEEEELLRPDQELEELERLEDEFLK
+PSM	RPEEEEEEEDLDRDEELLREEEYK	5	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	2.1372267e-17	null	null	4	1689.454833984375	777.8494873046875	ms_run[1]:controllerType=0 controllerNumber=1 scan=20004	null	null	null	null	0.12774,0.21610,0.19282,0.15255,0.16325,0.15018,0.15054,0.23483,0.22036,0.31966,0.21489,0.17872,0.19837,0.19524,0.24307,0.21870,0.14399,0.28798,0.17723,0.17688,0.22777,0.14462,0.14891,0.97683	RPEEEEEEEDLDRDEELLREEEYK
+PSM	LVLDLLDHLLLLPR	6	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	2.3310498e-12	0-Carbamyl (N-term):UNIMOD:5	null	3	564.6759033203125	562.6820068359375	ms_run[1]:controllerType=0 controllerNumber=1 scan=20005	null	null	null	null	0.37929,0.15330,0.09478,0.11734,0.11286,0.16597,0.12764,0.10250,0.09821,0.09660,0.11646,0.14985,0.13384,0.67091	[Carbamyl]-LVLDLLDHLLLLPR
+PSM	EVAPLLPSPSLLLGPLPR	7	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	6.8662024e-07	null	null	3	624.3035278320312	623.7117919921875	ms_run[1]:controllerType=0 controllerNumber=1 scan=20006	null	null	null	null	0.41323,0.60786,0.60782,0.22583,0.20079,0.44961,0.99031,0.99034,0.43270,0.22156,0.30393,0.27779,0.30973,0.78732,0.62797,0.49222,0.47304,0.78695	EVAPLLPSPSLLLGPLPR
+PSM	ELEGLLYLYPDLLSNSYLR	8	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	2.1219501e-13	null	null	3	757.3706665039062	757.7350463867188	ms_run[1]:controllerType=0 controllerNumber=1 scan=20007	null	null	null	null	0.37872,0.12468,0.12871,0.11220,0.11752,0.10781,0.10557,0.19323,0.27722,0.55152,0.12474,0.15753,0.40734,0.98488,0.45829,0.19696,0.15289,0.12255,0.59727	ELEGLLYLYPDLLSNSYLR
+PSM	EGALYLGLDDDLKDLFLLGPY	9	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	1.4631686e-10	null	null	3	778.7349243164062	780.7384643554688	ms_run[1]:controllerType=0 controllerNumber=1 scan=20008	null	null	null	null	0.98038,0.98970,0.40746,0.98681,0.99156,0.73907,0.16160,0.19590,0.14130,0.14698,0.16287,0.12370,0.13890,0.11989,0.21777,0.21624,0.19265,0.52309,0.98427,0.98968,0.50693	EGALYLGLDDDLKDLFLLGPY
+PSM	PELHYLGPTEQQLLSLRPEK	10	null	null	null	null	[MS, MS:1003281, Casanovo, 5.2.2]	0.0027941186	0-Carbamyl (N-term):UNIMOD:5	null	3	801.76513671875	797.7604370117188	ms_run[1]:controllerType=0 controllerNumber=1 scan=20009	null	null	null	null	0.37452,0.82026,0.37172,0.47870,0.98244,0.98801,0.99241,0.97274,0.37331,0.33562,0.57731,0.98745,0.98947,0.99127,0.99136,0.99070,0.99285,0.99330,0.82193,0.98694	[Carbamyl]-PELHYLGPTEQQLLSLRPEK

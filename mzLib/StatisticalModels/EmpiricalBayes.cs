@@ -553,7 +553,8 @@ namespace StatisticalModels
         /// features only); the usable features, ascending; every feature's status; and the model's contrast.
         /// </summary>
         internal sealed record PooledPart(IReadOnlyList<ContrastWeights> Contrasts, double[] Variances, double[] Df,
-            IReadOnlyList<int> Usable, IReadOnlyList<FeatureFitStatus> Status, Func<int, double[], FeatureContrast> ContrastOf);
+            IReadOnlyList<int> Usable, IReadOnlyList<FeatureFitStatus> Status, Func<int, double[], FeatureContrast> ContrastOf,
+            IReadOnlyList<double>? PriorCovariate = null);
 
         /// <summary>
         /// The moderation the pooled <c>ModerateContrasts</c> overloads share. The prior is fitted from the usable features
@@ -563,27 +564,29 @@ namespace StatisticalModels
         /// Benjamini–Hochberg is redone per contrast name over every part.
         /// </summary>
         internal static IReadOnlyList<IReadOnlyList<ModeratedContrast>> ModeratePooled(IReadOnlyList<PooledPart> parts,
-            double confidenceLevel)
+            double confidenceLevel, bool moderate = true)
         {
             var s2 = new List<double>();
             var d = new List<double>();
+            var covariate = parts.All(part => part.PriorCovariate is not null) ? new List<double>() : null;
             foreach (var part in parts)
                 foreach (int f in part.Usable)
                 {
                     s2.Add(part.Variances[f]);
                     d.Add(part.Df[f]);
+                    covariate?.Add(part.PriorCovariate![f]);
                 }
             double d0;
             IReadOnlyList<double> scale;
-            if (s2.Count >= 2)
+            if (moderate && s2.Count >= 2)
             {
-                var prior = FitPrior(s2, d, null, null, VariancePriorEstimator.MomentsLegacy);
+                var prior = FitPrior(s2, d, covariate, null, VariancePriorEstimator.MomentsLegacy);
                 d0 = prior.Df;
                 scale = prior.Scale;
             }
             else
             {
-                d0 = 0; // 0 or 1 usable feature: no prior, as FitPrior gives for 2
+                d0 = 0; // not asked for, or 0 or 1 usable feature: no prior, as FitPrior gives for 2
                 scale = s2;
             }
             double dfCap = d.Sum();
@@ -595,7 +598,7 @@ namespace StatisticalModels
             {
                 var partScale = Enumerable.Repeat(double.NaN, part.Status.Count).ToArray();
                 foreach (int f in part.Usable) partScale[f] = scale[next++];
-                var partPrior = new VariancePrior(d0, partScale, false, 1, VariancePriorEstimator.MomentsLegacy);
+                var partPrior = new VariancePrior(d0, partScale, covariate is not null, 1, VariancePriorEstimator.MomentsLegacy);
                 results.Add(ModerateContrastsCore(part.Contrasts, partPrior, part.Variances, part.Df, part.Usable, part.Status,
                     confidenceLevel, part.ContrastOf, dfCap, dfDiffer));
             }

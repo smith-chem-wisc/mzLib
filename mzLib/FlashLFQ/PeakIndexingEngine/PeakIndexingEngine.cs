@@ -45,12 +45,12 @@ namespace FlashLFQ
 
         /// <summary>
         /// This factory method returns an IndexingEngine instance where the peaks in all MS1 scans have been indexed. 
-        /// This method ignores MS2 scans when indexing
+        /// This method ignores MS2 scans when indexing. The spectra are read from <see cref="SpectraFileInfo.SpectraDataPath"/>.
         /// </summary>
         public static PeakIndexingEngine? InitializeIndexingEngine(SpectraFileInfo file)
         {
             // read spectra file
-            string fileName = file.FullFilePathWithExtension;
+            string fileName = file.SpectraDataPath;
             var reader = MsDataFileReader.GetDataFile(fileName);
             reader.LoadAllStaticData();
 

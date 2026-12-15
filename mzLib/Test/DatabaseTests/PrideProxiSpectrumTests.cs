@@ -227,6 +227,22 @@ public class PrideProxiSpectrumTests
         });
     }
 
+    // PRIDE stopped sending MS:1003057 (seen 2026-11-29); the scan number the USI names must still come through
+    [TestCase("mzspec:PXD000561:file:scan:17555:VLHPLEGAVVIIFK/2", 17555)]
+    [TestCase("mzspec:PXD000561:file:scan:17555", 17555)]
+    [TestCase("mzspec:PXD000561:file:index:42:PEPTIDE/2", 1)] // an index is not a scan number
+    [TestCase("mzspec:PXD000561:file:scan:abc", 1)]
+    public void ToMsDataScan_NoScanNumberTerm_TakesItFromTheUsi(string usi, int expected)
+    {
+        var attributes = RealisticAttributes().Where(a => a.Accession != "MS:1003057").ToList();
+        var proxi = new PrideProxiSpectrum(new[] { 100.0 }, new[] { 1.0 }, usi: usi, attributes: attributes);
+
+        MsDataScan scan = proxi.ToMsDataScan();
+
+        Assert.That(scan.OneBasedScanNumber, Is.EqualTo(expected));
+        Assert.That(scan.NativeId, Is.EqualTo($"scan={expected}"));
+    }
+
     [Test]
     public void ToMsDataScan_EmptyPeaks_HasNoScanWindow()
     {
@@ -489,7 +505,7 @@ public class PrideProxiSpectrumLiveTests
             Assert.That(scan.OneBasedScanNumber, Is.EqualTo(17555)); // the scan number in the USI
             Assert.That(scan.SelectedIonChargeStateGuess, Is.EqualTo(2)); // the charge in the USI
             Assert.That(scan.SelectedIonMZ, Is.Not.Null);
-            Assert.That(scan.Polarity, Is.EqualTo(Polarity.Positive));
+            // no polarity check: PRIDE stopped sending MS:1000465 in 2026-11, and an unstated polarity is Unknown
             Assert.That(scan.RetentionTime, Is.GreaterThan(0));
         });
 
