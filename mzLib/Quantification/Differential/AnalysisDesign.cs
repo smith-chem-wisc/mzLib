@@ -411,7 +411,7 @@ public sealed class AnalysisDesign
             .ToLowerInvariant();
     }
 
-    private static string BetweenLabel(string factor, string numerator, string denominator) =>
+    internal static string BetweenLabel(string factor, string numerator, string denominator) =>
         $"{factor}={numerator} vs {factor}={denominator}";
 
     /// <summary>
