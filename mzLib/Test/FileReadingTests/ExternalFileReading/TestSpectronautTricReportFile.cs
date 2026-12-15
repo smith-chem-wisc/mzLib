@@ -199,6 +199,23 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         [Test]
+        public void AMissingExportIsNotQuantified()
+        {
+            var file = new SpectronautTricReportFile("missing_TRICReport.tsv");
+            var e = Assert.Throws<FileNotFoundException>(() => file.GetQuantifiableResults());
+            Assert.That(e!.Message, Does.Contain("missing_TRICReport.tsv"));
+            Assert.Throws<FileNotFoundException>(() => MzLibExtensions.MakeIdentifications(file, SpectraFiles));
+        }
+
+        [Test]
+        public void PeakGroupsSetInMemoryAreQuantifiedWithoutAFile()
+        {
+            var peakGroup = new SpectronautTricPrecursor { PrecursorId = "_PEPTIDEK_.2" };
+            var file = new SpectronautTricReportFile { Results = new List<SpectronautTricPrecursor> { peakGroup } };
+            Assert.That(file.GetQuantifiableResults().Single(), Is.SameAs(peakGroup));
+        }
+
+        [Test]
         public void RunsMapToSpectraFilesByStem()
         {
             var map = new SpectronautTricReportFile(FixturePath).FileNameToFilePath(SpectraFiles.Select(f => f.FullFilePathWithExtension).ToList());

@@ -77,6 +77,30 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(e!.Message, Does.Contain("240418_AM_O2.raw"));
         }
 
+        /// <summary>
+        /// Results is empty, not an error, for a path that does not exist, and an empty design would hide the mistake.
+        /// </summary>
+        [Test]
+        public void AMissingSetupGivesNoDesign()
+        {
+            var file = new SpectronautConditionSetupFile("missing_ConditionSetup.tsv");
+            var e = Assert.Throws<FileNotFoundException>(() => file.ToExperimentalDesign());
+            Assert.That(e!.Message, Does.Contain("missing_ConditionSetup.tsv"));
+            Assert.Throws<FileNotFoundException>(() => file.ToExperimentalDesign(new List<string> { @"D:\Data\run1.raw" }));
+        }
+
+        [Test]
+        public void RunsSetInMemoryGiveADesignWithoutAFile()
+        {
+            var file = new SpectronautConditionSetupFile
+            {
+                Results = new List<SpectronautConditionSetupRow> { new() { RunLabel = "run1.raw", ConditionText = "Old", Replicate = 2 } },
+            };
+            var only = (SpectraFileInfo)file.ToExperimentalDesign().FileNameSampleInfoDictionary.Values.Single().Single();
+            Assert.That(only.Condition, Is.EqualTo("Old"));
+            Assert.That(only.BiologicalReplicate, Is.EqualTo(1));
+        }
+
         [Test]
         public void ARunWithNoConditionIsRefused()
         {

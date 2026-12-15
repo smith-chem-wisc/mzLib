@@ -252,6 +252,18 @@ namespace Readers
             }
         }
 
+        /// <summary>
+        /// The records of <paramref name="file"/>, for a caller that cannot work without them. Results is empty for a path
+        /// that does not exist; here the load is asked for, so its <see cref="FileNotFoundException"/> is thrown. Records
+        /// set in memory are returned as they are.
+        /// </summary>
+        internal static List<T> Loaded<T>(ResultFile<T> file)
+        {
+            if (file.Results.Count == 0 && !string.IsNullOrEmpty(file.FilePath))
+                file.LoadResults();
+            return file.Results;
+        }
+
         /// <summary>A string pool for the columns a report repeats on every row (run names, protein groups).</summary>
         internal sealed class StringPool
         {

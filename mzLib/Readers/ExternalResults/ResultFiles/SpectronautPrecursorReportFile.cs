@@ -68,8 +68,9 @@ namespace Readers
         }
 
         /// <summary>
-        /// The records, for FlashLFQ.
+        /// The records, for FlashLFQ. Records set in memory have no header to check, and are returned as they are.
         /// </summary>
+        /// <exception cref="FileNotFoundException">The file does not exist.</exception>
         /// <exception cref="MzLibException">
         /// The report has no retention-time column (EG.ApexRT, EG.MeanApexRT or EG.RTEmpirical) or no precursor m/z
         /// (FG.PrecMz), so FlashLFQ could not place its peaks. The message names what is missing. Re-export with those
@@ -77,12 +78,14 @@ namespace Readers
         /// </exception>
         public IEnumerable<IQuantifiableRecord> GetQuantifiableResults()
         {
-            var results = Results; // loads, and so reads the header
+            var results = SpectronautReports.Loaded(this); // loads, and so reads the header
+            if (_header.Length == 0)
+                return results;
             var missing = new List<string>();
             if (!new[] { "EG.ApexRT", "EG.MeanApexRT", "EG.RTEmpirical" }.Any(_header.Contains))
-                missing.Add("a retention time (EG.ApexRT, EG.MeanApexRT or EG.RTEmpirical)");
+                missing.Add("retention time (EG.ApexRT, EG.MeanApexRT or EG.RTEmpirical)");
             if (!_header.Contains("FG.PrecMz"))
-                missing.Add("a precursor m/z (FG.PrecMz)");
+                missing.Add("precursor m/z (FG.PrecMz)");
             if (missing.Count > 0)
                 throw new MzLibException($"Spectronaut precursor report '{FilePath}' cannot be quantified by FlashLFQ: it has no " +
                     string.Join(" and no ", missing) + " column. Re-export it with those columns, or use the analysis's TRIC export.");

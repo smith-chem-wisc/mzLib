@@ -67,6 +67,7 @@ namespace Readers
         /// The spectra files to key the design on. Each run is matched by the exact stem of its Run Label, ignoring case,
         /// and then by its File Name. When null, each run is keyed on its Run Label as written.
         /// </param>
+        /// <exception cref="FileNotFoundException">The setup file does not exist.</exception>
         /// <exception cref="MzLibException">
         /// A run has no condition (<c>Not Defined</c>) or no replicate, or matches no file or several, when
         /// <paramref name="spectraFilePaths"/> is given. The message names the run. A design is refused rather than
@@ -76,7 +77,7 @@ namespace Readers
         {
             List<string>? paths = spectraFilePaths?.ToList();
             var files = new List<SpectraFileInfo>();
-            foreach (var row in Results)
+            foreach (var row in SpectronautReports.Loaded(this))
             {
                 string condition = row.Condition
                     ?? throw new MzLibException($"Run '{row.RunLabel}' in '{FilePath}' has no condition ('{row.ConditionText}').");

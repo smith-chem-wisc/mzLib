@@ -131,14 +131,33 @@ namespace Test.FileReadingTests.ExternalFileReading
         {
             var pep = new SpectronautPrecursorReportFile(Fixture("SpectronautPrecursor_pep_Report.tsv"));
             var e = Assert.Throws<MzLibException>(() => pep.GetQuantifiableResults());
-            Assert.That(e!.Message, Does.Contain("retention time"));
-            Assert.That(e.Message, Does.Contain("FG.PrecMz"));
+            Assert.That(e!.Message, Does.Contain("it has no retention time (EG.ApexRT, EG.MeanApexRT or EG.RTEmpirical) and no " +
+                "precursor m/z (FG.PrecMz) column."));
 
             // Spectronaut 10 exported m/z but no retention time
             var fragments = new SpectronautPrecursorReportFile(Fixture("Spectronaut10_fragment_Report.csv"));
             e = Assert.Throws<MzLibException>(() => fragments.GetQuantifiableResults());
             Assert.That(e!.Message, Does.Contain("retention time"));
             Assert.That(e.Message, Does.Not.Contain("FG.PrecMz"));
+        }
+
+        /// <summary>A path that does not exist is not a report without the columns FlashLFQ needs.</summary>
+        [Test]
+        public void AMissingReportIsNotQuantified()
+        {
+            var file = new SpectronautPrecursorReportFile("missing_Report.tsv");
+            var e = Assert.Throws<FileNotFoundException>(() => file.GetQuantifiableResults());
+            Assert.That(e!.Message, Does.Contain("missing_Report.tsv"));
+            Assert.Throws<FileNotFoundException>(() => file.MakeIdentifications(new List<SpectraFileInfo> { new(@"D:\Data\run1.raw", "A", 0, 0, 0) }));
+        }
+
+        /// <summary>Records set in memory come from no file, so there is no header to check their columns against.</summary>
+        [Test]
+        public void PrecursorsSetInMemoryAreQuantifiedWithoutAFile()
+        {
+            var precursor = new SpectronautPrecursor { RunName = "run1", PrecursorId = "_PEPTIDEK_.2", PrecursorMz = 500.25, ApexRetentionTime = 12.5 };
+            var file = new SpectronautPrecursorReportFile { Results = new List<SpectronautPrecursor> { precursor } };
+            Assert.That(file.GetQuantifiableResults().Single(), Is.SameAs(precursor));
         }
 
         /// <summary>

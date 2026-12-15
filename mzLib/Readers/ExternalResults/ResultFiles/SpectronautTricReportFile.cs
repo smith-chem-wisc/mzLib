@@ -67,7 +67,8 @@ namespace Readers
                 }, out _);
         }
 
-        public IEnumerable<IQuantifiableRecord> GetQuantifiableResults() => Results;
+        /// <exception cref="FileNotFoundException">The file does not exist.</exception>
+        public IEnumerable<IQuantifiableRecord> GetQuantifiableResults() => SpectronautReports.Loaded(this);
 
         /// <summary>Each run (its spectra file name without extension) mapped to a spectra file, by <see cref="RunFileMatcher.Match"/>'s rules.</summary>
         public Dictionary<string, string> FileNameToFilePath(List<string> fullFilePath) =>
