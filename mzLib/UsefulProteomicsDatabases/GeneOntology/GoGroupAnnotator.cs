@@ -63,7 +63,7 @@ namespace UsefulProteomicsDatabases.GeneOntology
         /// merely obsolete is kept.
         /// </exception>
         public GoGroupAnnotator(GeneOntologyGraph ontology, IEnumerable<Protein> annotationProteins, string annotationDbSha256,
-            bool skipUnknownGoIds = false)
+            bool skipUnknownGoIds = false, string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(ontology);
             ArgumentNullException.ThrowIfNull(annotationProteins);

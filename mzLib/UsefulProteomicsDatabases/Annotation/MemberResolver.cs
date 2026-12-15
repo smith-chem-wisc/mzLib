@@ -65,7 +65,8 @@ namespace UsefulProteomicsDatabases.Annotation
         /// <param name="databaseProteins">The annotation database's proteins, typically every target protein of
         /// the searched UniProt XML. Decoys are ignored: they are not entries.</param>
         /// <exception cref="ArgumentNullException">databaseProteins is null.</exception>
-        public MemberResolver(IEnumerable<Protein> databaseProteins)
+        public MemberResolver(IEnumerable<Protein> databaseProteins,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(databaseProteins);
             foreach (var protein in databaseProteins)

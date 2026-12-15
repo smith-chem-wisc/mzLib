@@ -65,7 +65,8 @@ namespace UsefulProteomicsDatabases.GeneOntology
         /// merely obsolete is kept.
         /// </exception>
         public GoAccessionAnnotation(GeneOntologyGraph ontology, IEnumerable<Protein> annotationProteins,
-            string annotationDbSha256, bool skipUnknownGoIds = false)
+            string annotationDbSha256, bool skipUnknownGoIds = false,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             Ontology = ontology ?? throw new ArgumentNullException(nameof(ontology));
             ArgumentNullException.ThrowIfNull(annotationProteins);
