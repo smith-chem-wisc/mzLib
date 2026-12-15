@@ -147,6 +147,32 @@ public class TestRetentionTimeParity
         Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
     }
 
+    /// <summary>
+    /// The same for the bias: the class is the reference shifted by 0.15 SD, so its bias difference is inside the margin of
+    /// 0.20 while the interval's upper end is not.
+    /// </summary>
+    [Test]
+    public void ABiasEstimateInsideTheMarginIsNotEnough()
+    {
+        var random = new Random(43);
+        var rows = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 4; d++)
+            for (int i = 0; i < 500; i++)
+            {
+                double e = Gaussian(random);
+                rows.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", e));
+                rows.Add(Row(Phospho, d, 0, $"MOD{d}_{i}", e + 0.15));
+            }
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows, new RetentionTimeParityOptions(BootstrapResamples: 400)));
+
+        Assert.That(row.BiasDifference.Estimate, Is.LessThanOrEqualTo(0.2 * row.ReferenceSpread), "premise: the estimate alone would pass");
+        Assert.That(row.BiasDifference.Upper, Is.GreaterThan(0.2 * row.ReferenceSpread), "premise: the bound does not");
+        Assert.That(row.SpreadRatio.Upper, Is.LessThanOrEqualTo(1.10), "premise: only the bias fails");
+        Assert.That(row.P90Ratio.Upper, Is.LessThanOrEqualTo(1.10), "premise: only the bias fails");
+        Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
+    }
+
     // ---- 3. the reference is weighted run by run as the class is ----
 
     [Test]
@@ -201,6 +227,9 @@ public class TestRetentionTimeParity
 
         Assert.That(matched.SpreadRatio.Estimate, Is.EqualTo(1).Within(0.08), "matched by decile, the late class is at parity");
         Assert.That(runOnly.SpreadRatio.Estimate, Is.GreaterThan(1.3), "matched by run alone it is not (contract v1.3)");
+        // Every resample is matched as the estimate is, or the interval would describe another reference
+        Assert.That(matched.SpreadRatio.Estimate, Is.InRange(matched.SpreadRatio.Lower, matched.SpreadRatio.Upper));
+        Assert.That(matched.Verdict, Is.EqualTo(ParityVerdict.Pass));
     }
 
     // ---- 4. determinism ----
@@ -218,6 +247,34 @@ public class TestRetentionTimeParity
         Assert.That(again, Is.EqualTo(first));
         Assert.That(other.SpreadRatio.Upper, Is.Not.EqualTo(first.SpreadRatio.Upper));
         Assert.That(other.SpreadRatio.Estimate, Is.EqualTo(first.SpreadRatio.Estimate), "the point estimate is not resampled");
+    }
+
+    /// <summary>
+    /// A resample draws a peptidoform with all its rows. Seen in 20 runs with the same error in each, the peptidoforms hold
+    /// no more than they do seen once, so every interval is the same. Drawn row by row, the intervals would narrow to about a
+    /// fifth, and the class, whose spread ratio of 1.04 is too uncertain to pass, would pass.
+    /// </summary>
+    [Test]
+    public void PeptidoformsSeenInManyRunsAreDrawnWhole()
+    {
+        var random = new Random(61);
+        var once = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 3; d++)
+            for (int i = 0; i < 400; i++)
+            {
+                double e = Gaussian(random);
+                once.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", e));
+                once.Add(Row(Phospho, d, 0, $"MOD{d}_{i}", 1.04 * e));
+            }
+        var repeated = once.SelectMany(r => Enumerable.Range(0, 20).Select(run => r with { Run = $"{r.Run}.{run}" })).ToList();
+        var options = new RetentionTimeParityOptions(BootstrapResamples: 200);
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(repeated, options));
+        var single = PhosphoRow(RetentionTimeParity.Judge(once, options));
+
+        Assert.That(row, Is.EqualTo(single with { Runs = 60 }));
+        Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1.04).Within(1e-9), "premise: the estimate alone would pass");
+        Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
     }
 
     // ---- 5. interval coverage ----
@@ -396,7 +453,7 @@ public class TestRetentionTimeParity
 
     /// <summary>
     /// Non-inferiority needs the whole interval inside the margin. The candidate adds noise only to the residuals near
-    /// zero, so its spread ratio interval straddles 1.05 while its P90 stays put.
+    /// zero, so its spread ratio is inside 1.05 but the interval's upper end is not, while its P90 stays put.
     /// </summary>
     [Test]
     public void NonInferiorityNeedsTheUpperEndInsideTheMargin()
@@ -406,12 +463,12 @@ public class TestRetentionTimeParity
         var candidate = baseline.Select(r =>
         {
             double e = r.ResidualIrt!.Value;
-            return r with { ResidualIrt = Math.Abs(e) <= 1 ? e + 0.25 * Gaussian(random) : e };
+            return r with { ResidualIrt = Math.Abs(e) <= 1 ? e + 0.20 * Gaussian(random) : e };
         }).ToList();
 
         var row = RetentionTimeParity.NonInferiority(baseline, candidate, new RetentionTimeParityOptions(BootstrapResamples: 400)).Single();
 
-        Assert.That(row.SpreadRatio.Lower, Is.LessThanOrEqualTo(1.05), "premise: the lower end would pass");
+        Assert.That(row.SpreadRatio.Estimate, Is.LessThanOrEqualTo(1.05), "premise: the estimate alone would pass");
         Assert.That(row.SpreadRatio.Upper, Is.GreaterThan(1.05), "premise: the upper end does not");
         Assert.That(row.P90Ratio.Upper, Is.LessThanOrEqualTo(1.05), "premise: only the spread fails");
         Assert.That(row.Verdict, Is.EqualTo(ParityVerdict.Fail));
