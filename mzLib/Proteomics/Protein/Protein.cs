@@ -365,6 +365,23 @@ namespace Proteomics
             .ToList();
 
         /// <summary>
+        /// The dbReference type UniProt uses for NCBI Gene ids (&lt;dbReference type="GeneID" id="2597"/&gt;).
+        /// Declared here for the same reason as the other types.
+        /// </summary>
+        public const string NcbiGeneDatabaseReferenceType = "GeneID";
+
+        /// <summary>
+        /// The distinct NCBI Gene (formerly Entrez Gene) ids this entry links to (e.g. "2597"), in ordinal order. Empty
+        /// when it names none. An NCBI gene is not an Ensembl gene: joining the two needs a cross-reference between them.
+        /// </summary>
+        public IReadOnlyList<string> NcbiGeneIds => DatabaseReferences
+            .Where(r => r != null && r.Type == NcbiGeneDatabaseReferenceType && !string.IsNullOrEmpty(r.Id))
+            .Select(r => r.Id)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+
+        /// <summary>
         /// The UniProt isoform this protein's sequence is (e.g. "P04406-1"), or null when the entry lists no isoforms.
         /// A Reactome membership scoped to that isoform applies to this sequence. See
         /// <see cref="UniProtSequenceAttributes.DisplayedIsoformId"/>.
