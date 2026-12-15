@@ -66,6 +66,7 @@ namespace Test.FileReadingTests
         /// <item>Random_foreign_Q99999: a foreign-proteome entrapment entry (yeast), annotated by its own reference.</item>
         /// <item>Random_P11111_f0: P11111's shuffled entrapment partner, whose generator copied P11111's references. It
         /// carries none of them (go's D39): shuffled_entrapment.</item>
+        /// <item>Random_Q11111_f0: Q11111's shuffled partner, so one whose organism is not covered.</item>
         /// <item>A decoy with references, which is skipped.</item>
         /// </list>
         /// </summary>
@@ -96,6 +97,7 @@ namespace Test.FileReadingTests
                 P("Q44444", Chicken, Reactome("R-HSA-5010"), Reactome("R-HSA-5011"), Reactome("R-HSA-5012")),
                 P("Random_foreign_Q99999", Yeast, Reactome("R-SCE-7001")),
                 P("Random_P11111_f0", Human, Reactome("R-HSA-1001"), Reactome("R-HSA-1002"), Kegg("hsa:1111")),
+                P("Random_Q11111_f0", Mouse, Kegg("mmu:1111")),
                 new Protein("PEPTIDEK", "DECOY_P11111", isDecoy: true,
                     databaseReferences: new List<DatabaseReference> { Taxon(Human), Reactome("R-HSA-1001"), Kegg("hsa:1111") }),
             };

@@ -57,7 +57,7 @@ namespace Test.FileReadingTests
                 new KeggGeneLinkRow("P22222", "hsa:2223"),
                 new KeggGeneLinkRow("P66666", "hsa:6666"),
                 new KeggGeneLinkRow("Q11111", "mmu:1111"),
-            }), "ordinal order; the duplicate P66666 once; the decoy and the shuffled copy Random_P11111_f0 skipped");
+            }), "ordinal order; the duplicate P66666 once; the decoy and the shuffled copies skipped");
         }
 
         [Test]
