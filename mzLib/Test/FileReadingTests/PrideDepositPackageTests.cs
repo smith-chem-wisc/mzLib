@@ -501,15 +501,70 @@ public class PrideDepositPackageTests
         Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file").Message, Does.Contain("'other.raw'."));
     }
 
+    /// <summary>The cells of the one sample row of the deposited SDRF.</summary>
+    private string[] DepositedSdrfRow() => File.ReadAllLines(Path.Combine(Package, "experiment.sdrf.tsv"))[1].Split('\t');
+
+    [TestCase("run1.d.zip", "run1.d")]          // a Bruker folder, as PRIDE takes it
+    [TestCase("run1.d.tar.gz", "run1.d")]
+    [TestCase("run1.d.7z", "run1.d")]
+    [TestCase("run1.d.zip", "Run1.d")]          // Windows gives both one file; PRIDE's names are case-sensitive
+    [TestCase("run1.raw.zip", "run1.raw")]      // a Waters folder, or a Thermo file zipped
+    [TestCase("run1.mzML.gz", "run1.mzML")]     // PRIDE files a gzipped mzML as Raw
+    public void TheSdrfNamesCompressedRawDataByTheNameTheDepositHoldsItBy(string deposited, string searched)
+    {
+        var given = RawSearch();
+        given.RawFiles.Add(Input(deposited, "not really spectra"));
+        given.SdrfFile = Sdrf(dataFile: searched);
+        byte[] searchsOwn = File.ReadAllBytes(given.SdrfFile);
+        var result = PrideDepositPackage.Build(given, Package);
+
+        string[] expected = File.ReadAllLines(given.SdrfFile)[1].Split('\t');
+        expected[10] = deposited;
+        Assert.That(DepositedSdrfRow(), Is.EqualTo(expected), "the data-file cell, and nothing else");
+        Assert.That(File.ReadAllBytes(given.SdrfFile), Is.EqualTo(searchsOwn), "the search's own SDRF is not touched");
+        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file_renamed").Message,
+            Does.Contain($"'{searched}' is '{deposited}'"));
+        Assert.That(result.Findings.Where(f => f.RuleId == "mzlib.deposit.sdrf_data_file"), Is.Empty, "the deposit holds every file it names");
+    }
+
     [Test]
-    public void AnSdrfNamingABrukerFolderIsToldTheNameTheDepositHoldsItBy()
+    public void AnSdrfOfARenamedAndACompressedRunNamesBothAsDeposited()
     {
         var given = RawSearch();
         given.RawFiles.Add(Input("run1.d.zip", "not really spectra"));
+        string[] lines = File.ReadAllLines(given.SdrfFile!);
+        string second = lines[1].Replace("sample 1", "sample 2").Replace("run 1", "run 2").Replace("small.RAW", "run1.d");
+        File.WriteAllText(given.SdrfFile, string.Join("\n", lines[0], lines[1], second) + "\n");
+        var result = PrideDepositPackage.Build(given, Package);
+
+        Assert.That(File.ReadAllLines(Path.Combine(Package, "experiment.sdrf.tsv")).Skip(1).Select(l => l.Split('\t')[10]),
+            Is.EqualTo(new[] { "small.raw", "run1.d.zip" }));
+        Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file_renamed").Message,
+            Does.Contain("'small.RAW' is 'small.raw', 'run1.d' is 'run1.d.zip'"));
+    }
+
+    [Test]
+    public void AnSdrfNamingAFileTheDepositHoldsKeepsItsNameBesideACompressedCopy()
+    {
+        var given = RawSearch();
+        given.PeakListFiles.Add(Input("run1.mzML", "not really spectra"));
+        given.RawFiles.Add(Input("run1.mzML.gz", "not really spectra"));
+        given.SdrfFile = Sdrf(dataFile: "run1.mzML");
+        PrideDepositPackage.Build(given, Package);
+        Assert.That(File.ReadAllBytes(Path.Combine(Package, "experiment.sdrf.tsv")), Is.EqualTo(File.ReadAllBytes(given.SdrfFile)));
+    }
+
+    [Test]
+    public void AnSdrfNamingARunTheDepositHoldsCompressedTwiceIsLeftAndWarnedOf()
+    {
+        var given = RawSearch();
+        given.RawFiles.Add(Input("run1.d.zip", "not really spectra"));
+        given.RawFiles.Add(Input("run1.d.7z", "not really spectra"));
         given.SdrfFile = Sdrf(dataFile: "run1.d");
         var result = PrideDepositPackage.Build(given, Package);
+        Assert.That(DepositedSdrfRow()[10], Is.EqualTo("run1.d"), "nothing says which of the two it is");
         Assert.That(result.Findings.Single(f => f.RuleId == "mzlib.deposit.sdrf_data_file").Message,
-            Does.Contain("'run1.d' (it holds 'run1.d.zip')"));
+            Does.Contain("'run1.d' (it holds 'run1.d.zip' and 'run1.d.7z')"));
     }
 
     // ---- refusals ----------------------------------------------------------------------------------------------------
