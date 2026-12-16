@@ -175,16 +175,17 @@ public class TestRetentionTimeParity
 
     // ---- 3. the reference is weighted run by run as the class is ----
 
-    [Test]
-    public void TheReferenceIsWeightedRunByRunAsTheClassIs()
+    [TestCase(2, 0)]  // run B is in another deposit
+    [TestCase(1, 1)]  // run B is in run A's deposit: matching by deposit would not tell them apart
+    public void TheReferenceIsWeightedRunByRunAsTheClassIs(int depositB, int runB)
     {
         // The class has 3 rows in run A and 1 in run B, so run A's reference carries 3/4 of the weight.
         var rows = new List<RetentionTimeResidual>
         {
-            Row(Phospho, 1, 0, "M1", 0), Row(Phospho, 1, 0, "M2", 0), Row(Phospho, 1, 0, "M3", 0), Row(Phospho, 2, 0, "M4", 0),
+            Row(Phospho, 1, 0, "M1", 0), Row(Phospho, 1, 0, "M2", 0), Row(Phospho, 1, 0, "M3", 0), Row(Phospho, depositB, runB, "M4", 0),
             Row(RetentionTimeParity.Unmodified, 1, 0, "R1", 1), Row(RetentionTimeParity.Unmodified, 1, 0, "R2", 2),
-            Row(RetentionTimeParity.Unmodified, 2, 0, "R3", 10), Row(RetentionTimeParity.Unmodified, 2, 0, "R4", 20),
-            Row(RetentionTimeParity.Unmodified, 2, 0, "R5", 30), Row(RetentionTimeParity.Unmodified, 2, 0, "R6", 40),
+            Row(RetentionTimeParity.Unmodified, depositB, runB, "R3", 10), Row(RetentionTimeParity.Unmodified, depositB, runB, "R4", 20),
+            Row(RetentionTimeParity.Unmodified, depositB, runB, "R5", 30), Row(RetentionTimeParity.Unmodified, depositB, runB, "R6", 40),
         };
 
         var row = PhosphoRow(RetentionTimeParity.Judge(rows));
