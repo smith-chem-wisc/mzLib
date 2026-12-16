@@ -126,12 +126,9 @@ namespace UsefulProteomicsDatabases
                 throw translated;
             }
 
-            // As for MassIVE's LIST: FluentFTP returns the lines it has when the transfer breaks, so only the closing reply
-            // says they are all of them. Some servers answer 550 for an empty folder; this one was just entered.
-            FtpReply closing = _client.LastReply;
-            if (closing.Code == "550")
-                return Array.Empty<string>();
-            ThrowUnlessClosed(closing, "the listing");
+            // As for MassIVE's LIST: FluentFTP returns the lines it has when the transfer breaks or is refused, so only the
+            // closing reply says they are all of them. PRIDE's server closes an empty folder's with 226 (2026-11-17).
+            ThrowUnlessClosed(_client.LastReply, "the listing");
             return lines.Select(l => l?.TrimEnd('\r', '\n'))
                 .Where(l => !string.IsNullOrEmpty(l) && l != MassiveFtpListing.FluentFtpCaptureHeader).ToList();
         }

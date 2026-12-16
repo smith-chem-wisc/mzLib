@@ -733,6 +733,7 @@ public class PrideDropConnectionTests
         /// <summary>Whether the server says it takes UTF-8 names. PRIDE's does; vsftpd as it is installed does not, and takes them.</summary>
         public bool SaysUtf8 = true;
         public string Login = "230 Login successful.";
+        public string Listed = "226 Directory send OK.";
 
         /// <summary>The reply that ends a transfer; null is a server that says nothing more.</summary>
         public string Closing = "226 Transfer complete.";
@@ -820,7 +821,7 @@ public class PrideDropConnectionTests
                         await Say("150 Here comes the directory listing.");
                         await using (Stream data = await DataAsync(client))
                             await data.WriteAsync(Encoding.UTF8.GetBytes(string.Concat(Files.Keys.Select(n => n + "\r\n"))));
-                        await Say("226 Directory send OK.");
+                        if (Listed != null) await Say(Listed);
                         break;
                     }
                     case "STOR" when !inFolder: await Say("553 Could not create file."); break;
@@ -944,6 +945,20 @@ public class PrideDropConnectionTests
         Exception e = Assert.CatchAsync(async () => await Uploader(server, command: TimeSpan.FromSeconds(2)).UploadAsync(_package));
         Assert.That(e, Is.TypeOf(expected), e?.ToString());
         Assert.That(e!.Message, Does.Contain(closing?[..3] ?? "Timed out"));
+    }
+
+    [TestCase("550 Permission denied.", typeof(MzLibException))]
+    [TestCase("426 Failure writing network stream.", typeof(HttpRequestException))]
+    [TestCase(null, typeof(HttpRequestException))]
+    public void AListingThatWasNotWholeIsNotTakenForOne(string listed, Type expected)
+    {
+        // FluentFTP returns the names it has read, or none, with no exception.
+        using var server = new Server { Listed = listed };
+        server.Files["stray.txt"] = Bytes(1);
+        WritePackage(("a.mgf", Bytes(10)));
+        Exception e = Assert.CatchAsync(async () => await Uploader(server, command: TimeSpan.FromSeconds(2)).UploadAsync(_package));
+        Assert.That(e, Is.TypeOf(expected), e?.ToString());
+        Assert.That(server.Files.Keys, Is.EqualTo(new[] { "stray.txt" }), "nothing was sent");
     }
 
     [Test]
