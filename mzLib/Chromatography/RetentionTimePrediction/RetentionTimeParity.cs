@@ -46,8 +46,8 @@ public sealed record RetentionTimeResidual(
 /// <param name="ParityMargin">The most a class's spread or P90 may exceed the reference's, as a ratio (the upper bound).</param>
 /// <param name="BiasMargin">The most a class's bias may differ from the reference's, as a fraction of the reference spread.</param>
 /// <param name="NonInferiorityMargin">The most a candidate model's reference spread or P90 may exceed a baseline's.</param>
-/// <param name="MinimumPeptidoforms">Fewer scored peptidoforms than this leave a class insufficient, or at partial coverage (below).</param>
-/// <param name="MinimumDeposits">Fewer scored deposits than this leave a class insufficient, or at partial coverage (below).</param>
+/// <param name="MinimumPeptidoforms">Fewer compared peptidoforms than this leave a class insufficient, or at partial coverage (below).</param>
+/// <param name="MinimumDeposits">Fewer compared deposits than this leave a class insufficient, or at partial coverage (below).</param>
 /// <param name="MinimumCoverage">
 /// A smaller share of a class's peptidoforms predicted leaves it at partial coverage, if the peptidoforms seen, refused
 /// ones included, meet both minimums. If they do not, the class is insufficient whatever the model predicts.
@@ -64,7 +64,8 @@ public sealed record RetentionTimeResidual(
 /// <param name="ElutionStrata">
 /// Quantile bands of predicted retention (over a label class's unmodified rows) the reference is matched in, as well as
 /// by run and calibration: prediction error grows along the gradient, so a class is compared with reference rows that
-/// elute where it does. 1 matches by run and calibration alone; rows without a prediction count as one band.
+/// elute where it does. 1 matches by run and calibration alone; rows without a prediction count as one band. A class row
+/// with no reference row to match is not compared (<see cref="RetentionTimeParityRow.Matched"/>).
 /// </param>
 public sealed record RetentionTimeParityOptions(
     double ParityMargin = 1.10,
@@ -100,7 +101,15 @@ public enum ParityVerdict
 /// <summary>A point estimate with its bootstrap interval. The interval is NaN when no resampling was done.</summary>
 public readonly record struct ParityInterval(double Estimate, double Lower, double Upper);
 
-/// <summary>One modification class judged against the unmodified peptidoforms of its label class, in the same runs.</summary>
+/// <summary>
+/// One modification class judged against the unmodified peptidoforms of its label class, in the same runs. Only the class's
+/// matched rows are compared: its counts, bias, spread and P90 are theirs.
+/// </summary>
+/// <param name="Coverage">The share of the class's distinct peptidoforms the model predicted.</param>
+/// <param name="Matched">
+/// The share of the class's scored rows that are compared: those with a reference row of the same run, calibration and
+/// elution band. The rest say nothing about parity, since nothing shows how well the model does on unmodified peptides there.
+/// </param>
 public sealed record RetentionTimeParityRow(
     string LabelClass,
     string ModificationClass,
@@ -108,6 +117,7 @@ public sealed record RetentionTimeParityRow(
     int Deposits,
     int Runs,
     double Coverage,
+    double Matched,
     double Bias,
     double Spread,
     double P90,
@@ -143,7 +153,7 @@ public sealed record RetentionTimeParityReport(
 /// flattered by its own fit, nor a class by more anchors than the reference had.</item>
 /// <item>A class's bias is its median residual. Its spread is 1.4826 × the median absolute deviation, and its P90 is the
 /// 90th percentile of absolute deviation. Both are compared with the reference, weighted as the class is: by run, by which
-/// of the run's calibrations scored the row, and by elution position.</item>
+/// of the run's calibrations scored the row, and by elution position. A class row no reference row matches is left out.</item>
 /// <item>Intervals come from a seeded bootstrap of peptidoforms within each deposit. The deposits themselves are held
 /// fixed, so a verdict is about the deposits judged (see <see cref="Judge"/>).</item>
 /// </list>
@@ -362,16 +372,13 @@ public static class RetentionTimeParity
         List<RetentionTimeResidual> reference, double[] cuts, RetentionTimeParityOptions options)
     {
         var scored = all.Where(r => r.ResidualIrt.HasValue).ToList();
-        int peptidoforms = scored.Select(r => r.Peptidoform).Distinct().Count();
         // Coverage is over distinct peptidoforms, as MinimumCoverage promises: one seen in 40 runs counts once, as a
         // refused one seen once does
         int seenPeptidoforms = all.Select(r => r.Peptidoform).Distinct().Count();
-        double coverage = seenPeptidoforms == 0 ? 0 : peptidoforms / (double)seenPeptidoforms;
-        int deposits = scored.Select(r => r.Deposit).Distinct().Count();
+        double coverage = seenPeptidoforms == 0 ? 0 : scored.Select(r => r.Peptidoform).Distinct().Count() / (double)seenPeptidoforms;
         // Refusals are the reason a class cannot be judged only when the data hold enough of it without them
         bool refusedTooMany = coverage < options.MinimumCoverage && seenPeptidoforms >= options.MinimumPeptidoforms
             && all.Select(r => r.Deposit).Distinct().Count() >= options.MinimumDeposits;
-        int runCount = scored.Select(r => (r.Deposit, r.Run)).Distinct().Count();
 
         // Cells (one of a run's calibrations and a band of predicted retention) are numbered so a resample can count them;
         // only reference rows in the class's deposits can carry weight. Matched by run and band alone (contract v1.4), a
@@ -387,13 +394,20 @@ public static class RetentionTimeParity
             return i * bands + ElutionBand(r.PredictedIrt, cuts);
         }
         var classDeposits = scored.Select(r => r.Deposit).ToHashSet();
-        var classGroups = PeptidoformGroups(scored, CellOf);
         var referenceGroups = PeptidoformGroups(reference.Where(r => classDeposits.Contains(r.Deposit)), CellOf);
+        // A class row whose cell holds no reference row has nothing to be compared with. Left in, it would count for the class
+        // and not for the reference: where anchors thin out as error grows, a class at parity would look worse than it is
+        var referenceCells = Flatten(referenceGroups).Select(r => r.Run).ToHashSet();
+        var compared = scored.Where(r => referenceCells.Contains(CellOf(r))).ToList();
+        double matched = scored.Count == 0 ? 0 : compared.Count / (double)scored.Count;
+        int peptidoforms = compared.Select(r => r.Peptidoform).Distinct().Count();
+        int deposits = compared.Select(r => r.Deposit).Distinct().Count();
+        int runCount = compared.Select(r => (r.Deposit, r.Run)).Distinct().Count();
+        var classGroups = PeptidoformGroups(compared, CellOf);
         int cells = calibrationIndex.Count * bands;
 
         var estimate = Compare(Flatten(classGroups), Flatten(referenceGroups), cells);
-        bool referenceInClassRuns = !double.IsNaN(estimate.Reference.Bias);
-        if (peptidoforms < options.MinimumPeptidoforms || deposits < options.MinimumDeposits || !referenceInClassRuns)
+        if (peptidoforms < options.MinimumPeptidoforms || deposits < options.MinimumDeposits)
             return Row(refusedTooMany ? ParityVerdict.PartialCoverage : ParityVerdict.Insufficient, Unresampled(estimate.SpreadRatio),
                 Unresampled(estimate.P90Ratio), Unresampled(estimate.BiasDifference));
 
@@ -417,13 +431,15 @@ public static class RetentionTimeParity
             referenceRows.Draw(random, referenceCounts);
             Array.Clear(classPerRun);
             Array.Clear(referencePerRun);
-            for (int i = 0; i < classWeights.Length; i++)
-            {
-                classWeights[i] = classCounts[classRows.Groups[i]];
-                classPerRun[classRows.Runs[i]] += classWeights[i];
-            }
             for (int i = 0; i < referenceWeights.Length; i++)
                 referencePerRun[referenceRows.Runs[i]] += referenceCounts[referenceRows.Groups[i]];
+            // A resample can draw none of a small cell's reference rows; its class rows are then left out, as in the estimate
+            for (int i = 0; i < classWeights.Length; i++)
+            {
+                int run = classRows.Runs[i];
+                classWeights[i] = referencePerRun[run] > 0 ? classCounts[classRows.Groups[i]] : 0;
+                classPerRun[run] += classWeights[i];
+            }
             for (int i = 0; i < referenceWeights.Length; i++)
             {
                 int drawn = referenceCounts[referenceRows.Groups[i]], run = referenceRows.Runs[i];
@@ -446,7 +462,7 @@ public static class RetentionTimeParity
         return Row(verdict, spreadRatio, p90Ratio, biasDifference);
 
         RetentionTimeParityRow Row(ParityVerdict v, ParityInterval spread, ParityInterval p90, ParityInterval bias) =>
-            new(label, modification, peptidoforms, deposits, runCount, coverage,
+            new(label, modification, peptidoforms, deposits, runCount, coverage, matched,
                 estimate.Class.Bias, estimate.Class.Spread, estimate.Class.P90,
                 estimate.Reference.Bias, estimate.Reference.Spread, estimate.Reference.P90, spread, p90, bias, v);
     }

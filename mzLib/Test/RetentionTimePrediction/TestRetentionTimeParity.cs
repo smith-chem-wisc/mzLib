@@ -258,6 +258,93 @@ public class TestRetentionTimeParity
         Assert.That(matched.Verdict, Is.EqualTo(ParityVerdict.Pass));
     }
 
+    /// <summary>
+    /// A class row with no reference row of its run, calibration and band has nothing to be compared with, so it is left out
+    /// of the class's statistics and counts. The report says what share was compared. Coverage, the model's share, is not touched.
+    /// </summary>
+    [Test]
+    public void AClassRowWithNoReferenceRowToMatchIsNotCompared()
+    {
+        RetentionTimeResidual Scored(string modification, int deposit, int fold, string peptidoform, double residual) =>
+            Row(modification, deposit, 0, peptidoform, residual) with { CalibrationFold = fold };
+        var rows = new List<RetentionTimeResidual>
+        {
+            Scored(Phospho, 1, 0, "M1", 1), Scored(Phospho, 1, 0, "M2", 2), Scored(Phospho, 1, 0, "M3", 3),
+            Scored(RetentionTimeParity.Unmodified, 1, 0, "R1", 1), Scored(RetentionTimeParity.Unmodified, 1, 0, "R2", 2),
+            Scored(RetentionTimeParity.Unmodified, 1, 0, "R3", 3),
+            // No reference row in fold 1 of that run, nor anywhere in deposit 2
+            Scored(Phospho, 1, 1, "M4", 100), Scored(Phospho, 1, 1, "M5", 200), Scored(Phospho, 2, 0, "M6", 300),
+            Scored(Phospho, 2, 0, "M7", 400), Scored(Phospho, 2, 0, "M8", 500),
+        };
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows));
+
+        Assert.That(row.Bias, Is.EqualTo(2), "of all eight rows it would be 3");
+        Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1));
+        Assert.That(row.P90Ratio.Estimate, Is.EqualTo(1));
+        Assert.That(row.Matched, Is.EqualTo(3 / 8.0));
+        Assert.That(row.Peptidoforms, Is.EqualTo(3), "the peptidoforms compared");
+        Assert.That(row.Deposits, Is.EqualTo(1));
+        Assert.That(row.Runs, Is.EqualTo(1));
+        Assert.That(row.Coverage, Is.EqualTo(1), "the model predicted them all");
+    }
+
+    /// <summary>The minimums are on what is compared: 1,200 scored peptidoforms of which 900 have a reference are too few.</summary>
+    [TestCase(900, ParityVerdict.Insufficient)]
+    [TestCase(1200, ParityVerdict.Pass)]
+    public void TooFewMatchedPeptidoformsAreInsufficient(int matched, ParityVerdict expected)
+    {
+        var rows = new List<RetentionTimeResidual>();
+        var random = new Random(23);
+        for (int i = 0; i < 1200; i++)
+        {
+            double e = Gaussian(random);
+            rows.Add(Row(Phospho, i % 3, i < matched ? 0 : 1, $"MOD{i}", e));
+            for (int k = 0; k < 4; k++)
+                rows.Add(Row(RetentionTimeParity.Unmodified, i % 3, 0, $"REF{i}_{k}", e));
+        }
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows, new RetentionTimeParityOptions(ParityMargin: 1.2, BootstrapResamples: 100)));
+
+        Assert.That(row.Matched, Is.EqualTo(matched / 1200.0));
+        Assert.That(row.Peptidoforms, Is.EqualTo(matched));
+        Assert.That(row.Verdict, Is.EqualTo(expected));
+    }
+
+    /// <summary>
+    /// A resample leaves out the class rows whose cell drew no reference row, as the estimate leaves out those whose cell has
+    /// none. Here the widest errors sit in runs with one reference row each, which a resample misses a third of the time.
+    /// Their class rows kept, every interval would sit above the estimate it is drawn around.
+    /// </summary>
+    [Test]
+    public void AResampleLeavesOutClassRowsWhoseReferenceWasNotDrawn()
+    {
+        var random = new Random(29);
+        var rows = new List<RetentionTimeResidual>();
+        for (int d = 0; d < 4; d++)
+        {
+            for (int i = 0; i < 500; i++)
+            {
+                double e = Gaussian(random);
+                rows.Add(Row(RetentionTimeParity.Unmodified, d, 0, $"REF{d}_{i}", e));
+                rows.Add(Row(Phospho, d, 0, $"MOD{d}_{i}", e));
+            }
+            for (int run = 1; run <= 500; run++)
+            {
+                double e = 4 * Gaussian(random);
+                rows.Add(Row(RetentionTimeParity.Unmodified, d, run, $"REF{d}_run{run}", e));
+                rows.Add(Row(Phospho, d, run, $"MOD{d}_run{run}", e));
+            }
+        }
+
+        var row = PhosphoRow(RetentionTimeParity.Judge(rows, new RetentionTimeParityOptions(BootstrapResamples: 200)));
+
+        Assert.That(row.Matched, Is.EqualTo(1), "premise: every class row has a reference row");
+        Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1).Within(1e-9), "premise: the class is the reference");
+        Assert.That(row.SpreadRatio.Estimate, Is.InRange(row.SpreadRatio.Lower, row.SpreadRatio.Upper));
+        Assert.That(row.P90Ratio.Estimate, Is.InRange(row.P90Ratio.Lower, row.P90Ratio.Upper));
+    }
+
     // ---- 4. determinism ----
 
     [Test]
@@ -475,15 +562,52 @@ public class TestRetentionTimeParity
     public void AClassLikeTheReferenceIsAtParityInRunsOfFewAnchors()
     {
         var random = new Random(8);
-        var observations = Enumerable.Range(0, 400)
+        var observations = Enumerable.Range(0, 800)
             .SelectMany(run => Run(random, $"run{run}", $"PXD{run % 4:000000}", unmodified: 50, modified: 100, noiseSd: 2)).ToList();
-        // Fewer knots than the default, for speed: 2,000 calibrations are fitted
+        // Fewer knots than the default, for speed: 4,000 calibrations are fitted
         var options = new RetentionTimeParityOptions(BootstrapResamples: 1, Calibration: new IrtCalibrationOptions(Knots: 20));
 
         var row = PhosphoRow(RetentionTimeParity.Evaluate(observations, options));
 
         Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1).Within(0.02));
         Assert.That(row.P90Ratio.Estimate, Is.EqualTo(1).Within(0.02));
+    }
+
+    /// <summary>
+    /// Runs at the anchor minimum whose anchors thin out along the gradient as the prediction error grows, beside larger runs
+    /// that set the elution bands. The class has the reference's error but elutes evenly, so many of its late rows have no
+    /// anchor to match. Counted all the same, they made it look a fifth worse than the reference. It is at parity.
+    /// </summary>
+    [Test]
+    public void AClassAtParityStaysThereWhereAnchorsThinOutAsErrorGrows()
+    {
+        var random = new Random(19);
+        var observations = new List<RetentionTimeObservation>();
+        void Add(string run, int deposit, int rows, string modification, Func<double> position)
+        {
+            for (int i = 0; i < rows; i++)
+            {
+                double u = position(), rt = 1 + 39 * u;
+                string sequence = $"{run}{modification}PEPTIDE{i}";
+                observations.Add(new RetentionTimeObservation(sequence, sequence, run, $"PXD{deposit:000000}", Label, modification,
+                    new RtMinutes(rt), new Irt(TrueIrt(rt) + (0.8 + 2.4 * u) * Gaussian(random))));
+            }
+        }
+        for (int run = 0; run < 400; run++)
+        {
+            Add($"small{run}", run % 4, 50, RetentionTimeParity.Unmodified, () => 1 - Math.Sqrt(random.NextDouble())); // density falls to 0
+            Add($"small{run}", run % 4, 100, Phospho, random.NextDouble);
+        }
+        for (int run = 0; run < 20; run++)
+            Add($"large{run}", run % 4, 2000, RetentionTimeParity.Unmodified, random.NextDouble);
+        // Fewer knots than the default, for speed, as above
+        var options = new RetentionTimeParityOptions(BootstrapResamples: 1, Calibration: new IrtCalibrationOptions(Knots: 20));
+
+        var row = PhosphoRow(RetentionTimeParity.Evaluate(observations, options));
+
+        Assert.That(row.SpreadRatio.Estimate, Is.EqualTo(1).Within(0.05));
+        Assert.That(row.P90Ratio.Estimate, Is.EqualTo(1).Within(0.05));
+        Assert.That(row.Matched, Is.InRange(0.4, 0.8), "premise: many class rows have no anchor to match");
     }
 
     // ---- 9. non-inferiority ----
