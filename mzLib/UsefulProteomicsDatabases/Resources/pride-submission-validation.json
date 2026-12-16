@@ -1,0 +1,3341 @@
+{
+  "version": "2.4.7",
+  "description": "PRIDE submission validation rules — machine-readable source of truth",
+  "severity_levels": [
+    "error",
+    "warning",
+    "info"
+  ],
+  "file_classification": {
+    "resolution_order": [
+      {
+        "method": "filename_pattern",
+        "description": "Match the file's basename against the filename_patterns list in each file entry. Patterns support:\n  - Exact match: \"evidence.txt\"\n  - Glob wildcards: \"combined_*.tsv\"\n  - Prefix token: \"{prefix}evidence.txt\" matches \"evidence.txt\",\n    \"exp1_evidence.txt\", \"myproject_evidence.txt\", etc.\nIf a file entry has no filename_patterns, fall back to matching against the 'name' field as an exact match. Case-insensitive on Windows, case-sensitive on Linux/macOS.\n",
+        "priority": 1
+      },
+      {
+        "method": "header_fingerprint",
+        "description": "For tabular files (.tsv, .csv, .txt), read the first line (header), split by the expected separator (tab or comma), and check if the column names match any file entry's content_verification.required_columns. A file is a match if ALL required_columns appear in the header (extra columns are allowed, order does not matter). This is especially useful when users rename files — even if the filename doesn't match, the column names uniquely identify the file.\n",
+        "priority": 2
+      },
+      {
+        "method": "extension",
+        "description": "Match by file extension alone. This is the most ambiguous method and is only used when filename and header checks did not match. If multiple entries share the same extension, the first entry with status=mandatory takes precedence.\n",
+        "priority": 3
+      }
+    ],
+    "unmatched_file": {
+      "category": "OTHER",
+      "severity": "info",
+      "message": "File not recognised in the active tool profile — classified as OTHER"
+    }
+  },
+  "file_categories": [
+    {
+      "id": "RAW",
+      "name": "Raw Files",
+      "description": "Instrument data (vendor-specific or open-standard formats), including affinity platform run summaries such as NULISAseq XML.",
+      "order": 1
+    },
+    {
+      "id": "ANALYSIS",
+      "name": "Analysis Files",
+      "description": "Native output files from search engines / analysis tools (e.g. evidence.txt, report.parquet, psm.tsv).",
+      "order": 2
+    },
+    {
+      "id": "STANDARD",
+      "name": "Standard Files",
+      "description": "Community-standard (PSI) representations of results (mzIdentML, mzTab). These improve interoperability but do NOT replace ANALYSIS files for most tools.",
+      "order": 3
+    },
+    {
+      "id": "PEAK",
+      "name": "Peak Files",
+      "description": "Processed peak lists extracted from raw data (e.g. .mgf, centroided .mzML).",
+      "order": 4
+    },
+    {
+      "id": "SPECTRAL_LIBRARY",
+      "name": "Spectral Library Files",
+      "description": "Spectral libraries used or produced during the analysis.",
+      "order": 5
+    },
+    {
+      "id": "FASTA",
+      "name": "Fasta Database Files",
+      "description": "Protein sequence databases used for the search.",
+      "order": 6
+    },
+    {
+      "id": "METADATA",
+      "name": "Metadata Files",
+      "description": "Sample/experiment metadata (SDRF files).",
+      "order": 7
+    },
+    {
+      "id": "OTHER",
+      "name": "Other Files",
+      "description": "Parameter files, logs, workflows, supplementary docs.",
+      "order": 8
+    }
+  ],
+  "compression": {
+    "supported_formats": [
+      "zip",
+      "gz",
+      "tar.gz"
+    ],
+    "rejected_formats": [
+      "rar"
+    ],
+    "recommended_max_archive_size_gb": 50
+  },
+  "multiple_analyses": {
+    "allowed": true,
+    "archive_naming": "one archive per analysis, named by tool and/or analysis description",
+    "shared_files": [
+      "RAW",
+      "FASTA",
+      "METADATA"
+    ],
+    "per_analysis_files": [
+      "ANALYSIS",
+      "STANDARD",
+      "OTHER",
+      "SPECTRAL_LIBRARY",
+      "PEAK"
+    ]
+  },
+  "limits": {
+    "max_single_raw_file_size_gb": 1000
+  },
+  "raw_formats": [
+    {
+      "id": "thermo",
+      "category": "RAW",
+      "extensions": [
+        ".raw"
+      ],
+      "vendor_accession": "MS:1000483",
+      "vendor": "Thermo Fisher Scientific instrument model",
+      "compression_required": false,
+      "one_run_per_archive": true,
+      "directory_based": false,
+      "format_verification": {
+        "method": "magic_bytes",
+        "offset": 0,
+        "length": 8,
+        "hex_value": "D0CF11E0A1B11AE1",
+        "description": "OLE2 Compound Document signature (same container as legacy .doc/.xls). Thermo .raw files store spectral data inside this container with internal LZF compression — additional gzip provides minimal benefit.\n"
+      }
+    },
+    {
+      "id": "bruker",
+      "category": "RAW",
+      "extensions": [
+        ".d.zip",
+        ".d.tar.gz",
+        ".d.7z"
+      ],
+      "vendor_accession": "MS:1000122",
+      "vendor": "Bruker instrument model",
+      "compression_required": true,
+      "one_run_per_archive": true,
+      "directory_based": true,
+      "format_verification": {
+        "method": "required_files",
+        "description": "Bruker .d folders contain different internal files depending on the instrument and acquisition mode. A valid archive must match at least one of the sub-format sets below.\n",
+        "one_of": [
+          {
+            "id": "tdf",
+            "description": "timsTOF with ion mobility (timsTOF Pro/HT/SCP/fleX TIMS mode)",
+            "required_files": [
+              "analysis.tdf",
+              "analysis.tdf_bin"
+            ],
+            "optional_files": [
+              "calibration.sqlite",
+              "chromatography-data.sqlite"
+            ]
+          },
+          {
+            "id": "tsf",
+            "description": "timsTOF without ion mobility (MALDI-qTOF mode)",
+            "required_files": [
+              "analysis.tsf",
+              "analysis.tsf_bin"
+            ],
+            "optional_files": [
+              "calibration.sqlite"
+            ]
+          },
+          {
+            "id": "baf",
+            "description": "Bruker QTOF (maXis, impact, micrOTOF)",
+            "required_files": [
+              "analysis.baf"
+            ],
+            "optional_files": [
+              "analysis.baf_idx",
+              "analysis.baf_xtr",
+              "calibration.sqlite"
+            ]
+          },
+          {
+            "id": "yep",
+            "description": "Older Bruker/Agilent ion traps",
+            "required_files": [
+              "analysis.yep"
+            ]
+          },
+          {
+            "id": "fid",
+            "description": "MALDI-TOF flex series (rapifleX, ultrafleXtreme, autoflex)",
+            "required_files": [
+              "fid",
+              "acqu"
+            ],
+            "notes": "FID data uses a hierarchical directory structure with spot coordinates"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sciex",
+      "category": "RAW",
+      "extensions": [
+        ".wiff",
+        ".wiff2",
+        ".wiff.scan"
+      ],
+      "vendor_accession": "MS:1000121",
+      "vendor": "SCIEX instrument model",
+      "compression_required": false,
+      "one_run_per_archive": true,
+      "directory_based": false,
+      "format_verification": {
+        "method": "companion_files",
+        "description": "SCIEX .wiff/.wiff2 files always require a companion .wiff.scan file. A single .wiff can hold multiple samples — PRIDE requires one run per file.\n",
+        "pairs": [
+          {
+            "primary_ext": ".wiff",
+            "companion_ext": ".wiff.scan",
+            "required": true,
+            "description": "Spectral data file — always paired with .wiff"
+          },
+          {
+            "primary_ext": ".wiff2",
+            "companion_ext": ".wiff.scan",
+            "required": true,
+            "description": "Spectral data file — always paired with .wiff2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agilent",
+      "category": "RAW",
+      "extensions": [
+        ".d.zip",
+        ".d.tar.gz",
+        ".d.7z"
+      ],
+      "vendor_accession": "MS:1000490",
+      "vendor": "Agilent instrument model",
+      "compression_required": true,
+      "one_run_per_archive": true,
+      "directory_based": true,
+      "format_verification": {
+        "method": "required_files",
+        "description": "Agilent .d folders must contain an AcqData/ directory with at least MSScan.bin (scan records) and MSProfile.bin (profile spectral data).\n",
+        "required_contents": [
+          {
+            "directory": "AcqData",
+            "required_files": [
+              "MSScan.bin",
+              "MSProfile.bin"
+            ],
+            "optional_files": [
+              "MSMassCal.bin",
+              "MSPeak.bin",
+              "MSScan.xsd",
+              "MSTS.xml"
+            ],
+            "description": "Acquisition data — binary spectral data and metadata"
+          }
+        ],
+        "optional_contents": [
+          {
+            "directory": "Method",
+            "description": "Acquisition and analysis method files"
+          }
+        ]
+      }
+    },
+    {
+      "id": "waters",
+      "category": "RAW",
+      "extensions": [
+        ".raw.zip",
+        ".raw.tar.gz",
+        ".raw.7z"
+      ],
+      "vendor_accession": "MS:1000126",
+      "vendor": "Waters instrument model",
+      "compression_required": true,
+      "one_run_per_archive": true,
+      "directory_based": true,
+      "format_verification": {
+        "method": "required_files",
+        "description": "Waters .raw directories must contain _HEADER.TXT (run metadata) and at least _FUNC001.DAT + _FUNC001.IDX (first acquisition function). Synapt/IMS instruments use the same directory structure.\n",
+        "required_contents": [
+          {
+            "file": "_HEADER.TXT",
+            "description": "Run metadata (date, vial position)"
+          },
+          {
+            "file": "_FUNC001.DAT",
+            "description": "Spectral data for first acquisition function"
+          },
+          {
+            "file": "_FUNC001.IDX",
+            "description": "Index for first acquisition function data"
+          }
+        ],
+        "optional_contents": [
+          {
+            "file": "_extern.inf",
+            "description": "Hardware operations and function type mapping (e.g., lockmass)"
+          },
+          {
+            "file": "_functns.inf",
+            "description": "Information on acquired functions"
+          },
+          {
+            "pattern": "_FUNC*.DAT",
+            "description": "Additional acquisition function data files (MS, UV, lockmass)"
+          },
+          {
+            "pattern": "_FUNC*.IDX",
+            "description": "Index files for additional acquisition functions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mzml",
+      "category": "RAW",
+      "extensions": [
+        ".mzML.gz"
+      ],
+      "standard": "PSI",
+      "schema_version": "1.1.1",
+      "compression_required": true,
+      "one_run_per_archive": true,
+      "directory_based": false,
+      "format_verification": {
+        "method": "xml_root_element",
+        "description": "Valid mzML files must have either <mzML> or <indexedmzML> as the XML root element, under the PSI-MS namespace. Schema version 1.1.1. GZ compression is mandatory — one run per compressed file.\n",
+        "accepted_roots": [
+          "mzML",
+          "indexedmzML"
+        ],
+        "namespace": "http://psi.hupo.org/ms/mzml"
+      }
+    },
+    {
+      "id": "nulisaseq",
+      "category": "RAW",
+      "extensions": [
+        ".xml"
+      ],
+      "vendor": "Alamar Biosciences",
+      "vendor_accession": "PRIDE:0001019",
+      "compression_required": false,
+      "one_run_per_archive": true,
+      "directory_based": false,
+      "format_verification": {
+        "method": "xml_root_element",
+        "accepted_roots": [
+          "NULISAseq"
+        ],
+        "description": "ACC XML Summary, one file per plate, with root element NULISAseq"
+      }
+    }
+  ],
+  "raw_data_validation": {
+    "description": "PRIDE performs automated validation on submitted raw data files",
+    "checks": [
+      {
+        "id": "file_integrity",
+        "description": "Compressed archives are verified to ensure they are not corrupted and can be extracted"
+      },
+      {
+        "id": "format_validation",
+        "description": "Raw files are checked against the applicable MS or affinity platform format and tool-specific content rules"
+      },
+      {
+        "id": "structure_verification",
+        "description": "For directory-based formats (.d folders), essential files are verified (e.g., analysis.tdf for Bruker timsTOF, AcqData/ for Agilent)"
+      }
+    ]
+  },
+  "condition_flags": [
+    {
+      "id": "library_search",
+      "description": "Spectral library was used in the analysis"
+    },
+    {
+      "id": "metaproteomics",
+      "description": "Metaproteomics study — database derived from metagenome assembly"
+    },
+    {
+      "id": "proteogenomics",
+      "description": "Proteogenomics study — custom database from genomic/transcriptomic data"
+    },
+    {
+      "id": "patient_specific_database",
+      "description": "Database contains personal/sensitive data (e.g., patient SNPs) — FASTA not required for privacy"
+    },
+    {
+      "id": "ptm_analysis",
+      "description": "PTM (post-translational modification) analysis was performed — activates PTM-specific file requirements"
+    }
+  ],
+  "fasta_policy": {
+    "description": "FASTA requirement depends on experiment type and database origin. The key principle is reproducibility: if a third party cannot obtain the exact same database independently, it must be provided.\n",
+    "rules": [
+      {
+        "scenario": "Standard public database (UniProt Swiss-Prot, RefSeq, etc.)",
+        "fasta_required": "optional",
+        "action": "Provide exact database name, version, and URL in metadata"
+      },
+      {
+        "scenario": "Patient-specific / personal variant database (SNPs, individual variants)",
+        "fasta_required": "optional",
+        "condition_flag": "patient_specific_database",
+        "action": "Document construction method; note privacy constraint in metadata"
+      },
+      {
+        "scenario": "Metaproteomics (metagenome-derived database)",
+        "fasta_required": "mandatory",
+        "condition_flag": "metaproteomics",
+        "action": "Upload FASTA file with submission"
+      },
+      {
+        "scenario": "Proteogenomics (custom genomic/transcriptomic database)",
+        "fasta_required": "recommended",
+        "condition_flag": "proteogenomics",
+        "action": "Upload FASTA file if possible. If the database contains controlled-access or patient-specific genomic data, document the construction method and note the access restriction in metadata instead.\n"
+      }
+    ]
+  },
+  "common_files": {
+    "raw_files": {
+      "name": "raw_files",
+      "status": "mandatory",
+      "category": "RAW",
+      "filename_patterns": [
+        "{prefix}.raw",
+        "{prefix}.mzML.gz",
+        "{prefix}.wiff",
+        "{prefix}.wiff2",
+        "{prefix}.wiff.scan",
+        "{prefix}.d.zip",
+        "{prefix}.d.tar.gz",
+        "{prefix}.raw.zip",
+        "{prefix}.raw.tar.gz",
+        "{prefix}.d.7z"
+      ],
+      "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+    },
+    "fasta_database": {
+      "name": "fasta_database",
+      "status": "mandatory",
+      "category": "FASTA",
+      "filename_patterns": [
+        "{prefix}.fasta",
+        "{prefix}.fa"
+      ],
+      "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+      "conditional_override": [
+        {
+          "condition_flag": "patient_specific_database",
+          "status": "not_required"
+        },
+        {
+          "condition_flag": "metaproteomics",
+          "status": "mandatory"
+        },
+        {
+          "condition_flag": "proteogenomics",
+          "status": "recommended"
+        }
+      ]
+    },
+    "sdrf": {
+      "name": "sdrf.tsv",
+      "status": "recommended",
+      "category": "METADATA",
+      "filename_patterns": [
+        "{prefix}.sdrf.tsv"
+      ],
+      "description": "SDRF metadata file describing samples and experimental design"
+    },
+    "peak_lists": {
+      "name": "peak_lists",
+      "status": "recommended",
+      "category": "PEAK",
+      "filename_patterns": [
+        "{prefix}.mgf",
+        "{prefix}.mzML",
+        "{prefix}.dta",
+        "{prefix}.pkl"
+      ],
+      "description": "Processed peak lists extracted from raw data"
+    }
+  },
+  "submission_types": [
+    "MS_PROTEOMICS",
+    "AFFINITY_PROTEOMICS"
+  ],
+  "tools": [
+    {
+      "id": "somascan",
+      "name": "SomaScan",
+      "accession": "PRIDE:0000636",
+      "submission_types": [
+        "AFFINITY_PROTEOMICS"
+      ],
+      "description": "SomaLogic affinity proteomics (aptamer-based protein quantification).",
+      "tool_detection": {
+        "marker_files": [
+          "*.adat",
+          "*.bml"
+        ],
+        "match_any": true
+      },
+      "files": [
+        {
+          "name": "somascan_result",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "*.adat",
+            "*.bml"
+          ],
+          "description": "SomaScan platform quantification result files.",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        }
+      ]
+    },
+    {
+      "id": "olink",
+      "name": "Olink",
+      "accession": "PRIDE:0000637",
+      "submission_types": [
+        "AFFINITY_PROTEOMICS"
+      ],
+      "description": "Olink affinity proteomics (NPX protein quantification).",
+      "tool_detection": {
+        "marker_files": [
+          "{prefix}npx.csv",
+          "{prefix}npx.parquet"
+        ],
+        "match_any": true
+      },
+      "files": [
+        {
+          "name": "olink_npx_result",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "description": "Olink NPX quantification result. Exactly one of the formats below.",
+          "one_of": [
+            {
+              "name": "olink_npx_csv",
+              "filename_patterns": [
+                "{prefix}npx.csv"
+              ],
+              "description": "Olink NPX quantification result (CSV).",
+              "content_verification": {
+                "method": "csv_header",
+                "accepted_separators": [
+                  ",",
+                  ";"
+                ],
+                "required_columns": [
+                  "SampleID",
+                  "OlinkID",
+                  "UniProt",
+                  "Assay",
+                  "MissingFreq",
+                  "Panel",
+                  "LOD",
+                  "Normalization",
+                  "PlateID",
+                  "NPX"
+                ],
+                "severity_on_missing_column": "error",
+                "severity_on_empty": "error"
+              }
+            },
+            {
+              "name": "olink_npx_parquet",
+              "filename_patterns": [
+                "{prefix}npx.parquet"
+              ],
+              "description": "Olink NPX quantification result (Parquet).",
+              "content_verification": {
+                "method": "parquet_schema",
+                "required_columns": [
+                  "SampleID",
+                  "OlinkID",
+                  "UniProt",
+                  "Normalization",
+                  "Assay",
+                  "Panel",
+                  "PlateID",
+                  "NPX"
+                ],
+                "severity_on_missing_column": "error",
+                "severity_on_empty": "error"
+              }
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        }
+      ]
+    },
+    {
+      "id": "nulisaseq",
+      "name": "NULISAseq",
+      "accession": "PRIDE:0001017",
+      "submission_types": [
+        "AFFINITY_PROTEOMICS"
+      ],
+      "description": "Alamar Biosciences NULISAseq affinity proteomics platform (attomolar-sensitivity antibody-based protein quantification with NGS readout).",
+      "tool_detection": {
+        "marker_files": [
+          "{prefix}.npq.csv"
+        ],
+        "match_any": true,
+        "description": "NULISAseq produces an NPQ long-format CSV result file"
+      },
+      "files": [
+        {
+          "name": "nulisa_npq_result",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.npq.csv"
+          ],
+          "description": "NPQ long-format file (one row per sample and target), with LOD, unnormalised counts, plate, well, sample type, sample matrix, and QC flags. Exported from ACC or NULISA Analysis Software (NAS). If intensity or bridge normalisation was applied, submit that file as well (e.g. {prefix}.bridge_normalized.npq.csv).\n",
+          "columns": [
+            "PlateID",
+            "SampleName",
+            "SampleType",
+            "sampleID",
+            "sampleBarcode",
+            "wellRow",
+            "wellCol",
+            "AUTO_WELLPOSITION",
+            "SAMPLE_MATRIX",
+            "Target",
+            "AlamarTargetID",
+            "Panel",
+            "PanelLotNumber",
+            "InstrumentID",
+            "NPQ",
+            "LOD",
+            "UnnormalizedCount",
+            "Sample_QC_Status",
+            "Sample_QC_IC_Median",
+            "Sample_QC_Detectability",
+            "Sample_QC_ICReads",
+            "Sample_QC_NumReads",
+            "matching",
+            "non-matching"
+          ],
+          "content_verification": {
+            "method": "csv_header",
+            "accepted_separators": [
+              ",",
+              ";"
+            ],
+            "required_columns": [
+              "PlateID",
+              "SampleName",
+              "SampleType",
+              "Target",
+              "AlamarTargetID",
+              "NPQ",
+              "LOD"
+            ],
+            "severity_on_missing_column": "error",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "nulisa_xml_summary",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.xml"
+          ],
+          "description": "Complete run output from ARGO Command Center (ACC): run details, target annotation (Alamar target ID, UniProt ID), sample annotation, raw read counts and NPQ for every sample and target, and plate and sample QC. One file per plate. File name exported from ACC must be kept as-is, as it is used as the PlateID in the NPQ file.\n",
+          "content_verification": {
+            "method": "xml_root_element",
+            "accepted_roots": [
+              "NULISAseq"
+            ],
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "npq_values_workbook",
+          "status": "optional",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.xlsx"
+          ],
+          "description": "NAS Excel export in wide format (targets x samples), with NPQ, raw counts, target and sample annotation, run QC and sample QC sheets"
+        },
+        {
+          "name": "aq_results",
+          "status": "optional",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.csv",
+            "{prefix}.xlsx"
+          ],
+          "description": "Absolute concentrations (pg/mL and aM) for AQ panels"
+        },
+        {
+          "name": "annotation_export",
+          "status": "optional",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.zip"
+          ],
+          "description": "Results split by sample annotation, plus control data (XML and Excel files)"
+        },
+        {
+          "name": "qc_report",
+          "status": "optional",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.html",
+            "{prefix}.pdf",
+            "{prefix}.xlsx"
+          ],
+          "description": "Sample and plate quality control report from NAS"
+        },
+        {
+          "name": "fastq_files",
+          "status": "optional",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.fastq",
+            "{prefix}.fastq.gz"
+          ],
+          "description": "Raw sequencing reads of the pooled library (one file per sequencing run). FASTQ files are not validated"
+        },
+        {
+          "name": "processing_metadata",
+          "status": "optional",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.txt",
+            "{prefix}.xlsx"
+          ],
+          "description": "Any additional normalisation applied by the user (intensity or bridge normalisation) and software versions"
+        }
+      ],
+      "cross_file_rules": [
+        {
+          "id": "nulisa_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one RAW file (XML Summary, one per plate) must be submitted"
+        },
+        {
+          "id": "nulisa_npq_file_count",
+          "rule_type": "file_count",
+          "category": "ANALYSIS",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one NPQ result file must be submitted"
+        },
+        {
+          "id": "nulisa_plate_id_xml_match",
+          "rule_type": "column_reference_check",
+          "source_file": "nulisa_npq_result",
+          "source_column": "PlateID",
+          "target_category": "RAW",
+          "severity": "error",
+          "description": "Every PlateID in the NPQ file must match the file name of an XML Summary file in the submission"
+        },
+        {
+          "id": "nulisa_raw_sdrf_match",
+          "rule_type": "reference_check",
+          "source_category": "RAW",
+          "target_file": "sdrf.tsv",
+          "severity": "warning",
+          "description": "Each raw XML summary file must be referenced in the SDRF file"
+        }
+      ]
+    },
+    {
+      "id": "generic_affinity",
+      "name": "Other Affinity Tools",
+      "submission_types": [
+        "AFFINITY_PROTEOMICS"
+      ],
+      "description": "Generic profile for AFFINITY PROTEOMICS tools not explicitly listed — accept any files",
+      "files": [
+        {
+          "name": "other_files",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.txt",
+            "{prefix}.pdf"
+          ],
+          "description": "Other files for AFFINITY PROTEOMICS submission",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        }
+      ]
+    },
+    {
+      "id": "maxquant",
+      "name": "MaxQuant",
+      "accession": "MS:1001583",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Software suite for quantitative proteomics (DDA and DIA)",
+      "tool_detection": {
+        "marker_files": [
+          "{prefix}evidence.txt",
+          "{prefix}mqpar.xml",
+          "{prefix}proteinGroups.txt"
+        ],
+        "description": "MaxQuant output folders always contain these three files (possibly with a user-added prefix)"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "evidence.txt",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "optional_if": [
+            "mzTab.mzTab"
+          ],
+          "filename_patterns": [
+            "{prefix}evidence.txt"
+          ],
+          "description": "Evidence table with peptide identifications and quantifications at PSM level",
+          "columns": [
+            "Sequence",
+            "Modified sequence",
+            "Raw file",
+            "Intensity",
+            "Charge",
+            "m/z",
+            "Retention time",
+            "Proteins",
+            "Leading razor protein",
+            "Type",
+            "Score",
+            "MS/MS count"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "Sequence",
+              "Modified sequence",
+              "Raw file",
+              "Intensity",
+              "Charge",
+              "m/z",
+              "Retention time",
+              "Proteins",
+              "Score"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "peptides.txt",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "optional_if": [
+            "mzTab.mzTab"
+          ],
+          "filename_patterns": [
+            "{prefix}peptides.txt"
+          ],
+          "description": "Peptide-level identification and quantification results",
+          "columns": [
+            "Sequence",
+            "Proteins",
+            "Intensity",
+            "Score",
+            "PEP",
+            "Unique (Groups)",
+            "Unique (Proteins)"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "Sequence",
+              "Proteins",
+              "Intensity",
+              "Score",
+              "PEP"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "proteinGroups.txt",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "optional_if": [
+            "mzTab.mzTab"
+          ],
+          "filename_patterns": [
+            "{prefix}proteinGroups.txt"
+          ],
+          "description": "Protein group identification and quantification results",
+          "columns": [
+            "Protein IDs",
+            "Majority protein IDs",
+            "Peptide counts",
+            "Intensity",
+            "Score",
+            "PEP",
+            "Reverse",
+            "Potential contaminant"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "Protein IDs",
+              "Majority protein IDs",
+              "Peptide counts",
+              "Intensity",
+              "Score"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "mzTab.mzTab",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzTab"
+          ],
+          "description": "mzTab output containing identification and quantification data (must be enabled in MaxQuant settings)"
+        },
+        {
+          "name": "parameters.txt",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}parameters.txt"
+          ],
+          "description": "Processing parameters used in the analysis",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "summary.txt",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}summary.txt"
+          ],
+          "description": "Summary statistics of the MaxQuant run",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "mqpar.xml",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}mqpar.xml"
+          ],
+          "description": "MaxQuant parameter file containing all search settings",
+          "content_verification": {
+            "method": "xml_root_element",
+            "accepted_roots": [
+              "MaxQuantParams"
+            ],
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "allPeptides.txt",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}allPeptides.txt"
+          ],
+          "description": "All peptide-like features detected in the data"
+        },
+        {
+          "name": "msScans.txt",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}msScans.txt"
+          ],
+          "description": "MS scan information"
+        },
+        {
+          "name": "msmsScans.txt",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}msmsScans.txt"
+          ],
+          "description": "MS/MS scan information and fragment ion matches"
+        },
+        {
+          "name": "Oxidation (M)Sites.txt",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}Oxidation (M)Sites.txt",
+            "{prefix}*Sites.txt"
+          ],
+          "description": "Oxidation modification site identifications"
+        },
+        {
+          "name": "modificationSpecificPeptides.txt",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}modificationSpecificPeptides.txt"
+          ],
+          "description": "Modified peptide identifications"
+        },
+        {
+          "name": "msms.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}msms.txt"
+          ],
+          "description": "All MS/MS scans processed"
+        },
+        {
+          "name": "ms3Scans.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}ms3Scans.txt"
+          ],
+          "description": "MS3 scan information and fragment ion matches"
+        },
+        {
+          "name": "fragment.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}fragment.txt"
+          ],
+          "description": "Fragment information"
+        },
+        {
+          "name": "fragmentQuant.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}fragmentQuant.txt"
+          ],
+          "description": "Fragment quantification data"
+        },
+        {
+          "name": "mzRange.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}mzRange.txt"
+          ],
+          "description": "Isotope patterns in the data"
+        },
+        {
+          "name": "matchedFeatures.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}matchedFeatures.txt"
+          ],
+          "description": "Matched peptide-like features across samples by Match between runs"
+        },
+        {
+          "name": "dependentPeptides.txt",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}dependentPeptides.txt"
+          ],
+          "description": "Dependent peptide analysis results"
+        },
+        {
+          "name": "mzidentml_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid"
+          ],
+          "description": "Standard format export of identification results"
+        },
+        {
+          "name": "spectral_library",
+          "status": "mandatory",
+          "category": "SPECTRAL_LIBRARY",
+          "filename_patterns": [
+            "{prefix}.blib",
+            "{prefix}.sptxt",
+            "{prefix}.tsv"
+          ],
+          "description": "Spectral library used for library-based search",
+          "conditional": true,
+          "condition_flag": "library_search"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "maxquant_results.zip",
+        "strategy": "ZIP or TAR.GZ the entire MaxQuant output folder including txt files and andromeda folder"
+      },
+      "cross_file_rules": [
+        {
+          "id": "mq_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "mq_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        },
+        {
+          "id": "mq_raw_sdrf_match",
+          "rule_type": "reference_check",
+          "source_category": "RAW",
+          "target_file": "sdrf.tsv",
+          "severity": "warning",
+          "description": "Each raw file must be referenced in the SDRF file"
+        },
+        {
+          "id": "mq_evidence_raw_match",
+          "rule_type": "column_reference_check",
+          "source_file": "evidence.txt",
+          "source_column": "Raw file",
+          "target_category": "RAW",
+          "severity": "error",
+          "description": "Raw file column in evidence.txt must match submitted raw filenames"
+        }
+      ]
+    },
+    {
+      "id": "diann",
+      "name": "DIA-NN",
+      "accession": "MS:1003253",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Advanced software for DIA proteomics using neural networks",
+      "tool_detection": {
+        "marker_files": [
+          "{prefix}report.parquet",
+          "{prefix}report.tsv"
+        ],
+        "match_any": true,
+        "description": "DIA-NN always produces a report file (parquet since 1.8+, tsv in older versions)"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "report",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "possible_file_extensions": [
+            ".parquet",
+            ".tsv"
+          ],
+          "filename_patterns": [
+            "{prefix}report.parquet",
+            "{prefix}report.tsv"
+          ],
+          "description": "Main DIA-NN report file with all identifications and quantifications",
+          "columns": [
+            "File.Name",
+            "Protein.Group",
+            "Protein.Ids",
+            "Protein.Names",
+            "Genes",
+            "Precursor.Id",
+            "Modified.Sequence",
+            "Stripped.Sequence",
+            "Precursor.Charge",
+            "Q.Value",
+            "PG.Q.Value",
+            "Global.Q.Value",
+            "Precursor.Quantity",
+            "RT"
+          ],
+          "content_verification": [
+            {
+              "method": "parquet_schema",
+              "target_files": [
+                "{prefix}report.parquet"
+              ],
+              "required_columns": [
+                "File.Name",
+                "Protein.Group",
+                "Protein.Ids",
+                "Precursor.Id",
+                "Modified.Sequence",
+                "Q.Value",
+                "Precursor.Quantity"
+              ],
+              "severity_on_missing_column": "warning",
+              "min_data_rows": 1,
+              "severity_on_empty": "error"
+            },
+            {
+              "method": "tsv_header",
+              "target_files": [
+                "{prefix}report.tsv"
+              ],
+              "separator": "\t",
+              "required_columns": [
+                "File.Name",
+                "Protein.Group",
+                "Protein.Ids",
+                "Precursor.Id",
+                "Modified.Sequence",
+                "Q.Value",
+                "Precursor.Quantity"
+              ],
+              "severity_on_missing_column": "warning",
+              "min_data_rows": 1,
+              "severity_on_empty": "error"
+            }
+          ]
+        },
+        {
+          "name": "log_file",
+          "status": "mandatory",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".txt"
+          ],
+          "filename_patterns": [
+            "{prefix}.log.txt"
+          ],
+          "description": "DIA-NN analysis log file documenting processing steps",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "site_report",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.site_report.parquet",
+            "{prefix}.site_report.tsv"
+          ],
+          "description": "PTM site localisation report — mandatory if produced by DIA-NN",
+          "conditional": true,
+          "condition_flag": "ptm_analysis"
+        },
+        {
+          "name": "parameter_config",
+          "status": "recommended",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".txt"
+          ],
+          "filename_patterns": [
+            "{prefix}.pipeline.json",
+            "{prefix}.pipeline",
+            "{prefix}.cfg"
+          ],
+          "description": "DIA-NN pipeline/configuration file with search parameters"
+        },
+        {
+          "name": "pr_matrix.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}pr_matrix.tsv"
+          ],
+          "description": "Precursor-level quantification matrix"
+        },
+        {
+          "name": "pg_matrix.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}pg_matrix.tsv"
+          ],
+          "description": "Protein group-level quantification matrix"
+        },
+        {
+          "name": "gg_matrix.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}gg_matrix.tsv"
+          ],
+          "description": "Gene group-level quantification matrix"
+        },
+        {
+          "name": "stats.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}stats.tsv"
+          ],
+          "description": "Per-run statistics from DIA-NN analysis"
+        },
+        {
+          "name": "mztab_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzTab"
+          ],
+          "description": "Standard format export of quantification results"
+        },
+        {
+          "name": "spectral_library",
+          "status": "mandatory",
+          "category": "SPECTRAL_LIBRARY",
+          "filename_patterns": [
+            "{prefix}.speclib",
+            "{prefix}.parquet",
+            "{prefix}.blib",
+            "{prefix}.sptxt"
+          ],
+          "description": "Spectral library used for library-based search (DIA-NN 1.8+ uses .speclib format)",
+          "conditional": true,
+          "condition_flag": "library_search"
+        },
+        {
+          "name": "empirical_library",
+          "status": "recommended",
+          "category": "SPECTRAL_LIBRARY",
+          "filename_patterns": [
+            "{prefix}.parquet"
+          ],
+          "description": "Empirical library produced by DIA-NN automatically as part of MBR (match-between-runs)"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "diann_results.zip",
+        "strategy": "ZIP all DIA-NN output files including report and log files"
+      },
+      "cross_file_rules": [
+        {
+          "id": "diann_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "diann_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        },
+        {
+          "id": "diann_raw_sdrf_match",
+          "rule_type": "reference_check",
+          "source_category": "RAW",
+          "target_file": "sdrf.tsv",
+          "severity": "warning",
+          "description": "Each raw file must be referenced in the SDRF file"
+        },
+        {
+          "id": "diann_report_raw_match",
+          "rule_type": "column_reference_check",
+          "source_file": "report",
+          "source_column": "File.Name",
+          "target_category": "RAW",
+          "severity": "error",
+          "description": "File.Name column in report must match submitted raw filenames"
+        }
+      ]
+    },
+    {
+      "id": "spectronaut",
+      "name": "Spectronaut",
+      "accession": "MS:1001327",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Commercial DIA proteomics analysis platform by Biognosys",
+      "tool_detection": {
+        "marker_files": [],
+        "header_fingerprint": {
+          "any_file_with_ext": [
+            ".tsv",
+            ".csv"
+          ],
+          "contains_columns": [
+            "R.FileName",
+            "PG.ProteinAccessions",
+            "EG.PrecursorId"
+          ]
+        },
+        "description": "Spectronaut reports use R./PG./EG./FG. column prefixes"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "main_report",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.tsv",
+            "{prefix}.csv",
+            "{prefix}.xlsx"
+          ],
+          "description": "Primary Spectronaut report with peptide/protein identifications and quantifications",
+          "columns": [
+            "R.FileName",
+            "PG.ProteinAccessions",
+            "PG.ProteinNames",
+            "PG.Quantity",
+            "PG.Qvalue",
+            "EG.PrecursorId",
+            "EG.ModifiedSequence",
+            "EG.Qvalue",
+            "FG.Quantity"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "auto_detect",
+            "required_columns": [
+              "R.FileName",
+              "PG.ProteinAccessions",
+              "EG.PrecursorId",
+              "EG.ModifiedSequence"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "analysis_settings",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.json",
+            "{prefix}.txt",
+            "{prefix}.properties"
+          ],
+          "description": "Spectronaut analysis settings file or exported parameters documenting the search configuration"
+        },
+        {
+          "name": "saved_experiment",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.sne"
+          ],
+          "description": "Full saved experiment file — can be loaded into the free Spectronaut Viewer version"
+        },
+        {
+          "name": "search_archive",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.psar"
+          ],
+          "description": "Search archives generated during library generation or directDIA (if available)"
+        },
+        {
+          "name": "protein_group_report",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.tsv",
+            "{prefix}.csv",
+            "{prefix}.xlsx"
+          ],
+          "description": "Protein group-level quantification report"
+        },
+        {
+          "name": "peptide_report",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.tsv",
+            "{prefix}.csv",
+            "{prefix}.xlsx"
+          ],
+          "description": "Peptide-level quantification report"
+        },
+        {
+          "name": "fragment_report",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.tsv",
+            "{prefix}.csv",
+            "{prefix}.xlsx"
+          ],
+          "description": "Fragment-level quantification data"
+        },
+        {
+          "name": "candidates_report",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.tsv",
+            "{prefix}.csv",
+            "{prefix}.xlsx"
+          ],
+          "description": "All candidate identifications before filtering"
+        },
+        {
+          "name": "mztab_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzTab"
+          ],
+          "description": "Standard format export of quantification results"
+        },
+        {
+          "name": "spectral_library",
+          "status": "mandatory",
+          "category": "SPECTRAL_LIBRARY",
+          "filename_patterns": [
+            "{prefix}.kit",
+            "{prefix}.speclib",
+            "{prefix}.tsv",
+            "{prefix}.csv"
+          ],
+          "description": "Spectral library used for analysis",
+          "conditional": true,
+          "condition_flag": "library_search"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "spectronaut_results.zip",
+        "strategy": "ZIP all Spectronaut output files including reports and settings"
+      },
+      "cross_file_rules": [
+        {
+          "id": "sn_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "sn_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        }
+      ]
+    },
+    {
+      "id": "fragpipe",
+      "name": "FragPipe/MSFragger",
+      "accession": "MS:1003429",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Versatile MS proteomics analysis platform integrating MSFragger, Philosopher, IonQuant, and more",
+      "tool_detection": {
+        "marker_files": [
+          "{prefix}psm.tsv",
+          "{prefix}fragpipe.workflow"
+        ],
+        "description": "FragPipe always produces psm.tsv and the workflow file"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "psm.tsv",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}psm.tsv"
+          ],
+          "description": "Peptide identification results at PSM level",
+          "columns": [
+            "Spectrum",
+            "Spectrum File",
+            "Peptide",
+            "Modified Peptide",
+            "Charge",
+            "Retention",
+            "Protein",
+            "Mapped Proteins",
+            "Hyperscore",
+            "PeptideProphet Probability"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "Spectrum",
+              "Spectrum File",
+              "Peptide",
+              "Modified Peptide",
+              "Charge",
+              "Protein"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "protein.tsv",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}protein.tsv"
+          ],
+          "description": "Protein-level identification and inference results",
+          "columns": [
+            "Protein",
+            "Protein ID",
+            "Entry Name",
+            "Gene",
+            "Protein Probability",
+            "Combined Total Peptides",
+            "Total Spectral Count"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "Protein",
+              "Protein ID",
+              "Gene",
+              "Protein Probability"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "fragpipe.workflow",
+          "status": "mandatory",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".workflow"
+          ],
+          "filename_patterns": [
+            "{prefix}fragpipe.workflow"
+          ],
+          "description": "FragPipe configuration and parameter files",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "fragpipe-files.fp-manifest",
+          "status": "mandatory",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".fp-manifest"
+          ],
+          "filename_patterns": [
+            "{prefix}fragpipe-files.fp-manifest"
+          ],
+          "description": "FragPipe manifest files",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "combined_ion.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_ion.tsv"
+          ],
+          "description": "Combined ion-level results across experiments"
+        },
+        {
+          "name": "combined_modified_peptide.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_modified_peptide.tsv"
+          ],
+          "description": "Combined peptidoform-level results across experiments"
+        },
+        {
+          "name": "combined_peptide.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_peptide.tsv"
+          ],
+          "description": "Combined peptide-level results across experiments"
+        },
+        {
+          "name": "combined_protein.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_protein.tsv"
+          ],
+          "description": "Combined protein-level results across experiments"
+        },
+        {
+          "name": "combined_ion_label_quant.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_ion_label_quant.tsv"
+          ],
+          "description": "Combined ion-level results from isotopic labeling quantification"
+        },
+        {
+          "name": "combined_modified_peptide_label_quant.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_modified_peptide_label_quant.tsv"
+          ],
+          "description": "Combined peptidoform-level results from isotopic labeling quantification"
+        },
+        {
+          "name": "combined_protein_label_quant.tsv",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}combined_protein_label_quant.tsv"
+          ],
+          "description": "Combined protein-level results from isotopic labeling quantification"
+        },
+        {
+          "name": "tmt_report_folder",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "possible_file_extensions": [
+            ".zip",
+            ".tar.gz"
+          ],
+          "description": "Combined results from isobaric labeling quantification"
+        },
+        {
+          "name": "spectral_library",
+          "status": "mandatory",
+          "category": "SPECTRAL_LIBRARY",
+          "possible_file_extensions": [
+            ".tsv"
+          ],
+          "filename_patterns": [
+            "{prefix}.blib",
+            "{prefix}.sptxt"
+          ],
+          "description": "Spectral library used for library-based search",
+          "conditional": true,
+          "condition_flag": "library_search"
+        },
+        {
+          "name": "pepxml_results",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.pep.xml"
+          ],
+          "description": "PepXML identification results from MSFragger/PeptideProphet"
+        },
+        {
+          "name": "mzidentml_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid"
+          ],
+          "description": "Standard format export of identification results (via Philosopher)"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "fragpipe_results.zip",
+        "strategy": "ZIP output .tsv and .csv files grouped by experiment/search"
+      },
+      "cross_file_rules": [
+        {
+          "id": "fp_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "fp_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        },
+        {
+          "id": "fp_raw_sdrf_match",
+          "rule_type": "reference_check",
+          "source_category": "RAW",
+          "target_file": "sdrf.tsv",
+          "severity": "warning",
+          "description": "Each raw file must be referenced in the SDRF file"
+        },
+        {
+          "id": "fp_psm_raw_match",
+          "rule_type": "column_reference_check",
+          "source_file": "psm.tsv",
+          "source_column": "Spectrum File",
+          "target_category": "RAW",
+          "severity": "error",
+          "description": "Spectrum File column in psm.tsv must match submitted raw filenames"
+        }
+      ]
+    },
+    {
+      "id": "skyline",
+      "name": "Skyline",
+      "accession": "MS:1000922",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Open-source application for targeted proteomics (SRM/MRM/PRM/DIA)",
+      "tool_detection": {
+        "marker_files": [
+          "*.sky",
+          "*.skyd"
+        ],
+        "match_any": true,
+        "description": "Skyline documents always include .sky (XML) and/or .skyd (binary cache), or a .sky.zip shared archive"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "skyline_shared",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.sky.zip"
+          ],
+          "description": "Skyline shared document archive (File > Share) — preferred format, contains .sky, .skyd, libraries, and FASTA in one archive"
+        },
+        {
+          "name": "skyline_document",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.sky"
+          ],
+          "description": "Skyline document (XML) — required if not submitting .sky.zip",
+          "content_verification": {
+            "method": "xml_root_element",
+            "accepted_roots": [
+              "SrmDocument"
+            ],
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "skyline_data",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.skyd"
+          ],
+          "description": "Skyline data file (binary cache) — required if not submitting .sky.zip",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "exported_reports",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.csv",
+            "{prefix}.tsv"
+          ],
+          "description": "Exported quantification reports",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "mztab_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzTab"
+          ],
+          "description": "Standard format export of quantification results"
+        },
+        {
+          "name": "spectral_library",
+          "status": "recommended",
+          "category": "SPECTRAL_LIBRARY",
+          "filename_patterns": [
+            "{prefix}.blib"
+          ],
+          "description": "Spectral library used for method development"
+        },
+        {
+          "name": "acquisition_method",
+          "status": "recommended",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.method"
+          ],
+          "description": "Instrument acquisition method file"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "skyline_document.sky.zip",
+        "strategy": "Preferred: use Skyline File > Share Document to produce a .sky.zip archive. Alternative: submit .sky and .skyd files individually."
+      },
+      "cross_file_rules": [
+        {
+          "id": "sky_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "sky_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        }
+      ]
+    },
+    {
+      "id": "openms",
+      "name": "OpenMS",
+      "accession": "MS:1003430",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Open-source C++ library with Python bindings for LC/MS data analysis",
+      "tool_detection": {
+        "marker_files": [
+          "*.idxml"
+        ],
+        "match_any": true,
+        "description": "OpenMS identification results use the idXML format"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "idxml_results",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.idxml"
+          ],
+          "description": "OpenMS identification results in idXML format",
+          "content_verification": {
+            "method": "xml_root_element",
+            "accepted_roots": [
+              "IdXML"
+            ],
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "quantification_results",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.consensusXML",
+            "{prefix}.featureXML"
+          ],
+          "description": "Quantification results from OpenMS (mandatory if quantification was performed)",
+          "content_verification": {
+            "method": "xml_root_element",
+            "accepted_roots": [
+              "consensusXML",
+              "featureXML"
+            ],
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "workflow_description",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.toppas, {prefix}.knwf, {prefix}.py"
+          ],
+          "description": "TOPP workflow, KNIME workflow, or pyOpenMS script",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "mzidentml_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid"
+          ],
+          "description": "Standard format export of identification results"
+        },
+        {
+          "name": "mztab_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzTab"
+          ],
+          "description": "Standard format export of identification and quantification results"
+        },
+        {
+          "name": "topp_parameter_files",
+          "status": "recommended",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".xml"
+          ],
+          "filename_patterns": [
+            "{prefix}.ini"
+          ],
+          "description": "Parameter files for individual TOPP tools used in the workflow"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "openms_results.zip",
+        "strategy": "ZIP all OpenMS output XML files together"
+      },
+      "cross_file_rules": [
+        {
+          "id": "oms_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "oms_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        }
+      ]
+    },
+    {
+      "id": "mascot",
+      "name": "Mascot",
+      "accession": "MS:1001207",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Search engine for protein identification by matching MS data to peptide sequence databases",
+      "tool_detection": {
+        "marker_files": [
+          "*.dat"
+        ],
+        "match_any": true,
+        "description": "Mascot search results are .dat files with a characteristic MIME-like header"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "dat_files",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.dat"
+          ],
+          "description": "Mascot search result files in DAT format",
+          "content_verification": {
+            "method": "text_starts_with",
+            "expected_prefix": "MIME-Version:",
+            "alternative_prefix": "--gc0p4Jq0M2Yt08jU534c0p",
+            "severity_on_fail": "warning"
+          }
+        },
+        {
+          "name": "mzidentml_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid"
+          ],
+          "description": "Results exported in mzIdentML standard format (strongly recommended)"
+        },
+        {
+          "name": "parameter_file",
+          "status": "mandatory",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.xml"
+          ],
+          "description": "Mascot search parameter file"
+        },
+        {
+          "name": "mgf_files",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf"
+          ],
+          "description": "MGF peak list files used for the Mascot search"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        },
+        {
+          "name": "custom_modifications",
+          "status": "recommended",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".txt",
+            ".xml"
+          ],
+          "description": "List of custom modifications used (if applicable)"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "mascot_results.zip",
+        "strategy": "ZIP multiple .dat files grouped by experiment/project"
+      },
+      "cross_file_rules": [
+        {
+          "id": "mascot_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "mascot_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        }
+      ]
+    },
+    {
+      "id": "proteome_discoverer",
+      "name": "Proteome Discoverer",
+      "accession": "MS:1000650",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Thermo Scientific flexible software suite for proteomics research",
+      "tool_detection": {
+        "marker_files": [
+          "*.pdresult",
+          "*.msf"
+        ],
+        "match_any": true,
+        "description": "Proteome Discoverer produces .pdresult (PD 2.x+) or .msf (PD 1.x) SQLite databases"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "pdresult_file",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.pdresult",
+            "{prefix}.msf"
+          ],
+          "description": "Proteome Discoverer result file (.pdresult for PD 2.x+, .msf for PD 1.x)",
+          "content_verification": {
+            "method": "magic_bytes",
+            "offset": 0,
+            "length": 16,
+            "hex_value": "53514C69746520666F726D6174203300",
+            "description": "SQLite database header ('SQLite format 3\\0')",
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "psms_export",
+          "status": "recommended",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.xlsx",
+            "{prefix}.tsv",
+            "{prefix}.txt"
+          ],
+          "description": "Exported PSM (Peptide Spectrum Match) results",
+          "columns": [
+            "Confidence",
+            "Sequence",
+            "Modifications",
+            "Charge",
+            "m/z",
+            "MH+ [Da]",
+            "Spectrum File"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "Confidence",
+              "Sequence",
+              "Modifications",
+              "Charge",
+              "Spectrum File"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "peptides_or_proteins_export",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.xlsx",
+            "{prefix}.txt"
+          ],
+          "description": "Exported peptide-level or protein-level identification and quantification results",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "workflow_template",
+          "status": "recommended",
+          "category": "OTHER",
+          "filename_patterns": [
+            "{prefix}.pdStudy",
+            "{prefix}.pdProcessingWF",
+            "{prefix}.pdConsensusWF"
+          ],
+          "description": "Proteome Discoverer workflow template or study file"
+        },
+        {
+          "name": "mzidentml_export",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid"
+          ],
+          "description": "Standard format export of identification results (strongly recommended)"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "proteome_discoverer_results.zip",
+        "strategy": "ZIP all Proteome Discoverer output files together"
+      },
+      "cross_file_rules": [
+        {
+          "id": "pd_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "pd_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        }
+      ]
+    },
+    {
+      "id": "msgfplus",
+      "name": "MS-GF+",
+      "accession": "MS:1002048",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Peptide identification tool matching MS/MS spectra to protein sequence databases",
+      "tool_detection": {
+        "marker_files": [
+          "*.mzid",
+          "*.params"
+        ],
+        "description": "MS-GF+ produces .mzid natively, usually alongside a .params file"
+      },
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "mzid_results",
+          "status": "mandatory",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid"
+          ],
+          "description": "MS-GF+ search results in mzIdentML format (native output)",
+          "content_verification": {
+            "method": "xml_root_element",
+            "accepted_roots": [
+              "MzIdentML",
+              "indexedmzIdentML"
+            ],
+            "namespace": "http://psidev.info/psi/pi/mzIdentML/1.1",
+            "severity_on_fail": "error"
+          }
+        },
+        {
+          "name": "tsv_results",
+          "status": "optional",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.tsv"
+          ],
+          "description": "MS-GF+ search results in TSV format (alternative to mzIdentML)",
+          "columns": [
+            "SpecID",
+            "ScanNum",
+            "FragMethod",
+            "Precursor",
+            "Charge",
+            "PepQValue",
+            "Peptide",
+            "Protein"
+          ],
+          "content_verification": {
+            "method": "tsv_header",
+            "separator": "\t",
+            "required_columns": [
+              "SpecID",
+              "ScanNum",
+              "Peptide",
+              "Protein",
+              "PepQValue"
+            ],
+            "severity_on_missing_column": "warning",
+            "min_data_rows": 1,
+            "severity_on_empty": "warning"
+          }
+        },
+        {
+          "name": "parameter_file",
+          "status": "mandatory",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".txt"
+          ],
+          "filename_patterns": [
+            "{prefix}.params"
+          ],
+          "description": "MS-GF+ search parameter file (.params is native format)",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mzML",
+            "{prefix}.mgf"
+          ],
+          "description": "Peak list files used for the search (MS-GF+ primarily accepts mzML input)"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "msgfplus_results.zip",
+        "strategy": "ZIP all MS-GF+ output files together"
+      },
+      "cross_file_rules": [
+        {
+          "id": "msgf_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "msgf_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        }
+      ]
+    },
+    {
+      "id": "generic",
+      "name": "Other Tools",
+      "submission_types": [
+        "MS_PROTEOMICS"
+      ],
+      "description": "Generic profile for tools not explicitly listed — requires RAW data, FASTA, and at least one ANALYSIS file",
+      "files": [
+        {
+          "name": "raw_files",
+          "status": "mandatory",
+          "category": "RAW",
+          "filename_patterns": [
+            "{prefix}.raw",
+            "{prefix}.mzML.gz",
+            "{prefix}.wiff",
+            "{prefix}.wiff2",
+            "{prefix}.wiff.scan",
+            "{prefix}.d.zip",
+            "{prefix}.d.tar.gz",
+            "{prefix}.raw.zip",
+            "{prefix}.raw.tar.gz",
+            "{prefix}.d.7z"
+          ],
+          "description": "Raw data files from the mass spectrometer (vendor formats or mzML)"
+        },
+        {
+          "name": "fasta_database",
+          "status": "mandatory",
+          "category": "FASTA",
+          "filename_patterns": [
+            "{prefix}.fasta",
+            "{prefix}.fa"
+          ],
+          "description": "Protein sequence database used for search. Mandatory for metaproteomics and proteogenomics. For standard public databases (UniProt, RefSeq), providing name/version/URL in metadata is sufficient. Not required when database contains personal/sensitive data (see fasta_policy).\n",
+          "conditional_override": [
+            {
+              "condition_flag": "patient_specific_database",
+              "status": "not_required"
+            },
+            {
+              "condition_flag": "metaproteomics",
+              "status": "mandatory"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "status": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "sdrf.tsv",
+          "status": "recommended",
+          "category": "METADATA",
+          "filename_patterns": [
+            "{prefix}.sdrf.tsv"
+          ],
+          "description": "SDRF metadata file describing samples and experimental design"
+        },
+        {
+          "name": "analysis_files",
+          "status": "mandatory",
+          "category": "ANALYSIS",
+          "filename_patterns": [
+            "{prefix}.txt",
+            "{prefix}.tsv",
+            "{prefix}.csv",
+            "{prefix}.xml",
+            "{prefix}.xlsx",
+            "{prefix}.pep.xml",
+            "{prefix}.idxml",
+            "{prefix}.dat",
+            "{prefix}.pdresult",
+            "{prefix}.parquet",
+            "{prefix}.qsession",
+            "{prefix}.sne"
+          ],
+          "description": "Search results in native format from the analysis tool",
+          "content_verification": {
+            "method": "file_not_empty",
+            "severity_on_empty": "error"
+          }
+        },
+        {
+          "name": "standard_format",
+          "status": "recommended",
+          "category": "STANDARD",
+          "filename_patterns": [
+            "{prefix}.mzid",
+            "{prefix}.mzTab"
+          ],
+          "description": "Results converted to community standard formats when possible"
+        },
+        {
+          "name": "parameter_files",
+          "status": "recommended",
+          "category": "OTHER",
+          "possible_file_extensions": [
+            ".txt",
+            ".tsv",
+            ".csv",
+            ".xml",
+            ".params",
+            ".cfg",
+            ".json"
+          ],
+          "description": "Parameter files or detailed documentation of settings"
+        },
+        {
+          "name": "peak_lists",
+          "status": "recommended",
+          "category": "PEAK",
+          "filename_patterns": [
+            "{prefix}.mgf",
+            "{prefix}.mzML",
+            "{prefix}.dta",
+            "{prefix}.pkl"
+          ],
+          "description": "Processed peak lists extracted from raw data"
+        },
+        {
+          "name": "spectral_library",
+          "status": "mandatory",
+          "category": "SPECTRAL_LIBRARY",
+          "filename_patterns": [
+            "{prefix}.blib",
+            "{prefix}.sptxt",
+            "{prefix}.tsv"
+          ],
+          "description": "Spectral library used for library-based search",
+          "conditional": true,
+          "condition_flag": "library_search"
+        }
+      ],
+      "compression": {
+        "analysis_grouping": "single_archive",
+        "recommended_name": "analysis_results.zip",
+        "strategy": "ZIP or TAR.GZ all analysis output files from a single analysis into one archive"
+      },
+      "cross_file_rules": [
+        {
+          "id": "gen_raw_file_count",
+          "rule_type": "file_count",
+          "category": "RAW",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one raw file must be submitted"
+        },
+        {
+          "id": "gen_fasta_file_count",
+          "rule_type": "file_count",
+          "category": "FASTA",
+          "min": 1,
+          "severity": "warning",
+          "conditional_severity": [
+            {
+              "condition_flag": "metaproteomics",
+              "severity": "error"
+            },
+            {
+              "condition_flag": "proteogenomics",
+              "severity": "warning"
+            }
+          ],
+          "description": "FASTA database presence check. Severity depends on experiment type (see fasta_policy): mandatory for metaproteomics, recommended for proteogenomics (databases may contain controlled-access or patient-specific genomic data), reference-only for standard public databases.\n"
+        },
+        {
+          "id": "gen_analysis_file_count",
+          "rule_type": "file_count",
+          "category": "ANALYSIS",
+          "min": 1,
+          "severity": "error",
+          "description": "At least one ANALYSIS file must be submitted"
+        },
+        {
+          "id": "gen_d_folder_bruker",
+          "rule_type": "archive_content",
+          "applies_to_extensions": [
+            ".d.zip",
+            ".d.tar.gz",
+            ".d.7z"
+          ],
+          "vendor": "MS:1000122",
+          "severity": "error",
+          "one_of": [
+            {
+              "pattern": "*/analysis.tdf",
+              "also_required": "*/analysis.tdf_bin",
+              "sub_format": "tdf"
+            },
+            {
+              "pattern": "*/analysis.tsf",
+              "also_required": "*/analysis.tsf_bin",
+              "sub_format": "tsf"
+            },
+            {
+              "pattern": "*/analysis.baf",
+              "sub_format": "baf"
+            },
+            {
+              "pattern": "*/analysis.yep",
+              "sub_format": "yep"
+            },
+            {
+              "pattern": "**/fid",
+              "also_required": "**/acqu",
+              "sub_format": "fid"
+            }
+          ],
+          "description": "Bruker .d folders must contain a valid data format (TDF, TSF, BAF, YEP, or FID)"
+        },
+        {
+          "id": "gen_d_folder_agilent",
+          "rule_type": "archive_content",
+          "applies_to_extensions": [
+            ".d.zip",
+            ".d.tar.gz",
+            ".d.7z"
+          ],
+          "vendor": "MS:1000490",
+          "severity": "error",
+          "required_contents": [
+            {
+              "pattern": "*/AcqData/MSScan.bin",
+              "description": "Scan record data"
+            },
+            {
+              "pattern": "*/AcqData/MSProfile.bin",
+              "description": "Profile spectral data"
+            }
+          ],
+          "description": "Agilent .d folders must contain AcqData/ with MSScan.bin and MSProfile.bin"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+namespace Readers
+{
+    /// <summary>
+    /// What a finished search hands to <see cref="PrideDepositPackage.Build"/>: its files by role, and the text the user
+    /// types into PRIDE's portal. Paths may be absolute or relative to the current directory.
+    /// </summary>
+    /// <remarks>
+    /// Nothing here is specific to one search engine. MetaMorpheus's "Prepare PRIDE deposit" fills it from a finished
+    /// output folder: the spectra files and calibrated mzMLs it read, the mzIDs it wrote, its databases, its SDRF, and the
+    /// output folder itself as the analysis archive.
+    /// </remarks>
+    public sealed class PrideDepositInputs
+    {
+        /// <summary>
+        /// The instrument files the deposit carries (PRIDE's Raw category), as acquired: Thermo <c>.raw</c> today. A
+        /// <c>.raw</c> that an mzID names directly also gets an mzML peak list, unless <see cref="WritePeakListsForRawFiles"/>
+        /// is off. A vendor format that is a folder (a Bruker <c>.d</c>) is given zipped, as <c>run1.d.zip</c>.
+        /// </summary>
+        public List<string> RawFiles { get; } = new();
+
+        /// <summary>
+        /// The peak lists the searches read (Peak): plain mzML, such as MetaMorpheus's <c>-calib.mzML</c>, or MGF. They are
+        /// deposited as they are; an mzID that names one keeps pointing at it.
+        /// </summary>
+        public List<string> PeakListFiles { get; } = new();
+
+        /// <summary>
+        /// The searches' mzIdentML files (Standard). Each is deposited as <c>&lt;name&gt;.mzid</c>, the ending PRIDE's rules
+        /// match, with its spectra and database locations pointed at the deposited files' names. An mzID whose spectra the
+        /// deposit cannot carry in a form PRIDE links (a vendor format other than <c>.raw</c>, or a <c>.raw</c> with
+        /// <see cref="WritePeakListsForRawFiles"/> off) is left out, and the result says which and why.
+        /// </summary>
+        public List<string> MzIdentMLFiles { get; } = new();
+
+        /// <summary>
+        /// The searched databases. FASTA (<c>.fasta</c>, <c>.fa</c>, gzipped or not) is deposited uncompressed under the
+        /// Fasta category, as PRIDE's rules ask. Any other database, such as a UniProt or GPTMD XML, goes into the analysis
+        /// archive under <c>Databases/</c>.
+        /// </summary>
+        public List<string> DatabaseFiles { get; } = new();
+
+        /// <summary>The SDRF (Metadata), or null. Deposited under its own name, which must end in <c>.sdrf.tsv</c>.</summary>
+        public string? SdrfFile { get; set; }
+
+        /// <summary>
+        /// Folders whose files go into the analysis archive, each under the folder's own name, keeping their layout. A
+        /// file deposited on its own (any file above) is left out of the archive, and so is every spectra file (a raw
+        /// copy a failed calibration left, an mzML), which belongs in Raw or Peak. The files of a package built into one
+        /// of them earlier (those its <c>checksum.txt</c> lists) are left out too, and the result names the package.
+        /// </summary>
+        public List<string> AnalysisFolders { get; } = new();
+
+        /// <summary>
+        /// The analysis archive's name. PRIDE's rules recommend one archive per analysis, named for the tool or the
+        /// analysis; "analysis_results.zip" by default.
+        /// </summary>
+        public string AnalysisArchiveName { get; set; } = "analysis_results.zip";
+
+        /// <summary>
+        /// A readme, written into the analysis archive as <c>README.txt</c>, or null for none. Never beside the archive: a
+        /// loose <c>.txt</c> is filed as Analysis by PRIDE's portal.
+        /// </summary>
+        public string? ReadmeText { get; set; }
+
+        /// <summary>
+        /// Whether to write an mzML peak list for each <c>.raw</c> an mzID names, so PRIDE can link the identifications
+        /// to spectra. On by default. Off, those mzIDs are left out: a partial deposit of raw files and tables.
+        /// </summary>
+        public bool WritePeakListsForRawFiles { get; set; } = true;
+
+        /// <summary>The dataset's title, for the portal sheet (30 to 500 characters), or null to leave a blank to fill.</summary>
+        public string? Title { get; set; }
+
+        /// <summary>The dataset's keywords, for the portal sheet: one per box in the portal.</summary>
+        public List<string> Keywords { get; } = new();
+
+        /// <summary>The project description, for the portal sheet (50 to 5000 characters), or null.</summary>
+        public string? Description { get; set; }
+
+        /// <summary>The sample processing protocol, for the portal sheet (50 to 5000 characters), or null.</summary>
+        public string? SampleProcessingProtocol { get; set; }
+
+        /// <summary>
+        /// The data processing protocol, for the portal sheet (50 to 5000 characters), or null: MetaMorpheus's
+        /// <c>AutoGeneratedManuscriptProse.txt</c>, for one. Local folders in it are cut down to the file names.
+        /// </summary>
+        public string? DataProcessingProtocol { get; set; }
+
+        /// <summary>The portal's experiment types, e.g. "Bottom-up proteomics", for the portal sheet.</summary>
+        public List<string> ExperimentTypes { get; } = new();
+    }
+}
