@@ -729,6 +729,9 @@ public class PrideDropConnectionTests
         public readonly ConcurrentDictionary<string, byte[]> Files = new(StringComparer.Ordinal);
         public readonly ConcurrentQueue<string> Commands = new();
         public bool Tls = true;
+
+        /// <summary>Whether the server says it takes UTF-8 names. PRIDE's does; vsftpd as it is installed does not, and takes them.</summary>
+        public bool SaysUtf8 = true;
         public string Login = "230 Login successful.";
 
         /// <summary>The reply that ends a transfer; null is a server that says nothing more.</summary>
@@ -794,8 +797,8 @@ public class PrideDropConnectionTests
                     case "PASS": await Say(Login); break;
                     case "PBSZ": await Say("200 PBSZ set to 0."); break;
                     case "PROT": await Say("200 PROT now Private."); break;
-                    case "FEAT": await Say("211-Features:\r\n EPSV\r\n MDTM\r\n PASV\r\n REST STREAM\r\n SIZE\r\n UTF8\r\n211 End"); break;
-                    case "OPTS": await Say("200 Always in UTF8 mode."); break;
+                    case "FEAT": await Say($"211-Features:\r\n EPSV\r\n MDTM\r\n PASV\r\n REST STREAM\r\n SIZE\r\n{(SaysUtf8 ? " UTF8\r\n" : "")}211 End"); break;
+                    case "OPTS": await Say(SaysUtf8 ? "200 Always in UTF8 mode." : "501 Option not understood."); break;
                     case "SYST": await Say("215 UNIX Type: L8"); break;
                     case "TYPE": await Say("200 Switching to Binary mode."); break;
                     case "PWD": await Say("257 \"/\" is the current directory"); break;
@@ -904,10 +907,11 @@ public class PrideDropConnectionTests
             Assert.That(server.Files.GetValueOrDefault(Path.GetFileName(path))?.AsSpan().SequenceEqual(File.ReadAllBytes(path)), Is.True, Path.GetFileName(path));
     }
 
-    [Test]
-    public async Task APackageGoesUpOverTlsAndIsCarriedOnWithRest()
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task APackageGoesUpOverTlsAndIsCarriedOnWithRest(bool serverSaysUtf8)
     {
-        using var server = new Server();
+        using var server = new Server { SaysUtf8 = serverSaysUtf8 };
         // Names FluentFTP's own upload methods would store under another: "%20" decoded, ";" dropped.
         WritePackage(("run1.raw", Bytes(3_000_000)), ("a%20b;c.mgf", Bytes(10)), ("größe.mgf", Bytes(20)));
         server.StopAfter = 1_000_000;

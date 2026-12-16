@@ -88,7 +88,7 @@ namespace UsefulProteomicsDatabases
         /// <exception cref="ArgumentException">The folder is not a whole package: it holds a folder, or its files are not the ones <c>checksum.txt</c> lists. Nothing was sent.</exception>
         /// <exception cref="MzLibException">PRIDE's server refused the login, the folder or a file, or its certificate failed validation.</exception>
         /// <exception cref="HttpRequestException">PRIDE's server failed transiently on every attempt.</exception>
-        /// <exception cref="IOException">A package file could not be read, or another upload of this package is running.</exception>
+        /// <exception cref="IOException">A package file could not be read, the record beside the package could not be written, or another upload of this package is running.</exception>
         /// <exception cref="OperationCanceledException">The upload was cancelled via <paramref name="cancellationToken"/>.</exception>
         public async Task<PrideDepositUploadResult> UploadAsync(string packageFolder,
             IProgress<PrideDepositUploadProgress> progress = null, CancellationToken cancellationToken = default)

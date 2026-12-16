@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Authentication;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentFTP;
@@ -75,7 +76,9 @@ namespace UsefulProteomicsDatabases
             // Closing must not wait for a server that has stopped answering.
             config.DisconnectWithQuit = false;
 
-            var client = new Client(login.Host, login.UserName, login.Password, login.Port, config);
+            // FluentFTP sends ASCII unless the server advertises UTF-8, and then "größe.raw" is stored as "gr??e.raw", with
+            // nothing to show it: SIZE asks for the same wrong name (vsftpd 3.0.5, 2026-12-16).
+            var client = new Client(login.Host, login.UserName, login.Password, login.Port, config) { Encoding = Encoding.UTF8 };
             client.ValidateCertificate += (_, e) => e.Accept = FluentFtpConnection.AcceptCertificate(e.PolicyErrors);
             return client;
         }
