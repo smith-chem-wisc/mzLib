@@ -61,6 +61,12 @@ namespace UsefulProteomicsDatabases
         public const string DefaultEntrapmentIdentifier = "Random";
 
         /// <summary>
+        /// Starts the message a loader adds to its errors when it replaced characters that are not recognized
+        /// residues, so a caller can pick that message out.
+        /// </summary>
+        public const string UnrecognizedResidueWarningPrefix = "Warning: Unrecognized residues:";
+
+        /// <summary>
         /// The dbReference type UniProt uses for Gene Ontology annotations. Re-exported here for the
         /// same reason as the taxonomy type: a caller that already references the loader should not
         /// have to reach into Proteomics for the string. Read the terms themselves from
@@ -166,12 +172,25 @@ namespace UsefulProteomicsDatabases
         /// They may also be read in separately from a ptmlist text file, and then input as allKnownModifications.
         /// If protein modifications are specified both in the mzLibProteinDb XML file and in allKnownModifications, they are collapsed into a HashSet of Modifications before generating Protein entries.
         /// </summary>
-        [SuppressMessage("Microsoft.Usage", "CA2202:Do not dispose objects multiple times")]
         public static List<Protein> LoadProteinXML(string proteinDbLocation, bool generateTargets, DecoyType decoyType, IEnumerable<Modification> allKnownModifications,
             bool isContaminant, IEnumerable<string> modTypesToExclude, out Dictionary<string, Modification> unknownModifications, int maxThreads = -1,
             int maxHeterozygousVariants = 4, int minAlleleDepth = 1, bool addTruncations = false, string decoyIdentifier = "DECOY",
             string entrapmentIdentifier = DefaultEntrapmentIdentifier, bool isEntrapment = false)
         {
+            return LoadProteinXML(proteinDbLocation, generateTargets, decoyType, allKnownModifications, isContaminant, modTypesToExclude,
+                out unknownModifications, out _, maxThreads, maxHeterozygousVariants, minAlleleDepth, addTruncations, decoyIdentifier,
+                entrapmentIdentifier, isEntrapment);
+        }
+
+        /// <inheritdoc cref="LoadProteinXML(string, bool, DecoyType, IEnumerable{Modification}, bool, IEnumerable{string}, out Dictionary{string, Modification}, int, int, int, bool, string, string, bool)"/>
+        /// <param name="errors">Warnings about the database that did not stop it loading, such as replaced residues.</param>
+        [SuppressMessage("Microsoft.Usage", "CA2202:Do not dispose objects multiple times")]
+        public static List<Protein> LoadProteinXML(string proteinDbLocation, bool generateTargets, DecoyType decoyType, IEnumerable<Modification> allKnownModifications,
+            bool isContaminant, IEnumerable<string> modTypesToExclude, out Dictionary<string, Modification> unknownModifications, out List<string> errors,
+            int maxThreads = -1, int maxHeterozygousVariants = 4, int minAlleleDepth = 1, bool addTruncations = false, string decoyIdentifier = "DECOY",
+            string entrapmentIdentifier = DefaultEntrapmentIdentifier, bool isEntrapment = false)
+        {
+            errors = new List<string>();
             List<Modification> prespecified = GetPtmListFromProteinXml(proteinDbLocation);
             allKnownModifications = allKnownModifications ?? new List<Modification>();
             modTypesToExclude = modTypesToExclude ?? new List<string>();
@@ -186,6 +205,7 @@ namespace UsefulProteomicsDatabases
             List<Protein> targets = new List<Protein>();
             List<Protein> decoys = new List<Protein>();
             unknownModifications = new Dictionary<string, Modification>();
+            var unrecognizedResidues = new UnrecognizedResidueTally('X');
 
             using var database = DecompressedDatabase.For(proteinDbLocation, ".xml");
             string newProteinDbLocation = database.Location;
@@ -194,7 +214,7 @@ namespace UsefulProteomicsDatabases
             {
                 Regex substituteWhitespace = new Regex(@"\s+");
 
-                ProteinXmlEntry block = new ProteinXmlEntry();
+                ProteinXmlEntry block = new ProteinXmlEntry { UnrecognizedResidues = unrecognizedResidues };
 
                 using (XmlReader xml = XmlReader.Create(uniprotXmlFileStream))
                 {
@@ -244,6 +264,11 @@ namespace UsefulProteomicsDatabases
             // Mirroring an already-expanded target keeps the variant character of the null, which is the point
             // of building decoys through the same pipeline: the reversal of a variant protein still contains
             // that variant's junction, so variant peptides still have decoys to be scored against.
+            if (unrecognizedResidues.ToWarning(proteinDbLocation) is string unrecognizedResidueWarning)
+            {
+                errors.Add(unrecognizedResidueWarning);
+            }
+
             var expandedTargets = targets
                 .SelectMany(p => p.GetVariantBioPolymers(maxHeterozygousVariants, minAlleleDepth))
                 .ToList();
@@ -327,6 +352,7 @@ namespace UsefulProteomicsDatabases
             string organismId = null;
             List<Tuple<string, string>> geneName = new List<Tuple<string, string>>();
             errors = new List<string>();
+            var unrecognizedResidues = new UnrecognizedResidueTally('X');
             Regex substituteWhitespace = new Regex(@"\s+");
             int headerCount = 0;
             int headersWithoutAccession = 0;
@@ -402,7 +428,7 @@ namespace UsefulProteomicsDatabases
 
                         // sanitize the sequence to replace unexpected characters with X (unknown amino acid)
                         // sometimes strange characters get added by RNA sequencing software, etc.
-                        sequence = SanitizeAminoAcidSequence(sequence, 'X');
+                        sequence = unrecognizedResidues.Sanitize(sequence, accession);
 
                         if (unique_accessions.Contains(accession)) //this will happen for isoforms
                         {
@@ -475,6 +501,10 @@ namespace UsefulProteomicsDatabases
             if (headersWithoutAccession > 0)
             {
                 errors.Add($"Warning: {headersWithoutAccession} of {headerCount} FASTA headers did not match the accession regex, so the whole header line was used as the accession: {proteinDbLocation}");
+            }
+            if (unrecognizedResidues.ToWarning(proteinDbLocation) is string unrecognizedResidueWarning)
+            {
+                errors.Add(unrecognizedResidueWarning);
             }
             if (!targets.Any())
             {
@@ -641,17 +671,48 @@ namespace UsefulProteomicsDatabases
 
         public static string SanitizeAminoAcidSequence(string originalSequence, char replacementCharacter)
         {
-            string cleaned = UnicodeRegex.Replace(originalSequence, replacementCharacter.ToString());
+            return SanitizeAminoAcidSequence(originalSequence, replacementCharacter, null);
+        }
 
+        /// <summary>
+        /// Replaces every character that is not a recognized residue with <paramref name="replacementCharacter"/>.
+        /// A run of non-ASCII characters becomes a single replacement.
+        /// </summary>
+        /// <param name="replacements">If not null, receives each replaced character, or non-ASCII run, and how many
+        /// times it was replaced. Occurrences of <paramref name="replacementCharacter"/> itself are not counted.</param>
+        public static string SanitizeAminoAcidSequence(string originalSequence, char replacementCharacter, IDictionary<string, int> replacements)
+        {
+            string replacement = replacementCharacter.ToString();
+            string cleaned = replacements == null
+                ? UnicodeRegex.Replace(originalSequence, replacement)
+                : UnicodeRegex.Replace(originalSequence, match =>
+                {
+                    Increment(replacements, match.Value);
+                    return replacement;
+                });
+
+            char[] chars = null;
             for (int r = 0; r < cleaned.Length; r++)
             {
-                if (!Residue.TryGetResidue(cleaned[r], out Residue res))
+                char c = cleaned[r];
+                if (c == replacementCharacter || Residue.TryGetResidue(c, out _))
                 {
-                    cleaned = cleaned.Replace(cleaned[r], replacementCharacter);
+                    continue;
+                }
+                chars ??= cleaned.ToCharArray();
+                chars[r] = replacementCharacter;
+                if (replacements != null)
+                {
+                    Increment(replacements, c.ToString());
                 }
             }
 
-            return cleaned;
+            return chars == null ? cleaned : new string(chars);
+
+            static void Increment(IDictionary<string, int> counts, string key)
+            {
+                counts[key] = counts.TryGetValue(key, out int n) ? n + 1 : 1;
+            }
         }
 
         public static FastaHeaderType DetectFastaHeaderFormat(string line)
