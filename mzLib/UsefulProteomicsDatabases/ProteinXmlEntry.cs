@@ -47,6 +47,8 @@ namespace UsefulProteomicsDatabases
         public bool ReadingGene { get; set; }
         public bool ReadingOrganism { get; set; }
         public UniProtSequenceAttributes SequenceAttributes { get; set; } = null; // this is used to store the sequence attributes from the <sequence> element, if present
+        // Survives Clear(): it totals over the whole database, not one entry.
+        internal UnrecognizedResidueTally UnrecognizedResidues { get; init; }
         private List<(int, string)> AnnotatedMods = new List<(int position, string originalModificationID)>();
         private List<(int, string)> AnnotatedVariantMods = new List<(int position, string originalModificationID)>();
         // Captured isoform/sequence identifier from <location sequence="...">
@@ -485,7 +487,8 @@ namespace UsefulProteomicsDatabases
             {
                 // sanitize the sequence to replace unexpected characters with X (unknown amino acid)
                 // sometimes strange characters get added by RNA sequencing software, etc.
-                Sequence = ProteinDbLoader.SanitizeAminoAcidSequence(Sequence, 'X');
+                Sequence = UnrecognizedResidues?.Sanitize(Sequence, Accession)
+                    ?? ProteinDbLoader.SanitizeAminoAcidSequence(Sequence, 'X');
 
                 ParseAnnotatedMods(OneBasedModifications, modTypesToExclude, unknownModifications, AnnotatedMods);
                 // Prune any sequence variants whose coordinates exceed the known sequence length
