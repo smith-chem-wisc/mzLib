@@ -20,7 +20,7 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     private bool _disposed;
 
     protected override int MaxSequenceLength => ChronologerSequenceFormatSchema.MaxSequenceLength;
-    public override string PredictorName => "Chronologer";
+    public override string PredictorName { get; } = "Chronologer";
     public override SeparationType SeparationType => SeparationType.HPLC;
 
     /// <summary>
@@ -51,9 +51,11 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     }
 
     /// <summary>A predictor for fine-tuned weights embedded in this assembly, with the slot map they were trained with.</summary>
-    private ChronologerRetentionTimePredictor(SequenceConversionHandlingMode sequenceHandlingMode, ChronologerUserSlots userSlots, string embeddedWeights)
+    private ChronologerRetentionTimePredictor(SequenceConversionHandlingMode sequenceHandlingMode, ChronologerUserSlots userSlots, string embeddedWeights,
+        string predictorName)
         : base(sequenceHandlingMode)
     {
+        PredictorName = predictorName;
         _model = new Chronologer(vocabulary: Chronologer.VocabularyFor(userSlots), embeddedWeights: embeddedWeights);
         _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
     }
@@ -93,7 +95,7 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>
     public static ChronologerRetentionTimePredictor CreatePtm(
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
-        new(sequenceHandlingMode, ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)), PtmWeightsFile);
+        new(sequenceHandlingMode, ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)), PtmWeightsFile, nameof(PredictorType.ChronologerPtm));
 
     /// <summary>
     /// <see cref="CreatePtm"/> on the iRT scale the Biognosys iRT kit defines: its % acetonitrile through the straight line
