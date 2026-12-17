@@ -63,6 +63,15 @@ public class TestChronologerPtm
         });
     }
 
+    /// <summary>A report that names the predictor (MetaMorpheus's results.txt) can tell the two sets of weights apart.</summary>
+    [Test]
+    public void ItReportsItsOwnName()
+    {
+        using var ptm = ChronologerRetentionTimePredictor.CreatePtm();
+
+        Assert.That(ptm.PredictorName, Is.EqualTo(nameof(PredictorType.ChronologerPtm)));
+    }
+
     /// <summary>
     /// The embedded weights load while another process holds files of their names open in the temporary directory. MetaMorpheus
     /// runs started together collided there: the loser's predictor threw, and its PEP used a worse model with only a warning.
