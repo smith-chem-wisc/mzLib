@@ -50,6 +50,14 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
         _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
     }
 
+    /// <summary>A predictor for fine-tuned weights embedded in this assembly, with the slot map they were trained with.</summary>
+    private ChronologerRetentionTimePredictor(SequenceConversionHandlingMode sequenceHandlingMode, ChronologerUserSlots userSlots, string embeddedWeights)
+        : base(sequenceHandlingMode)
+    {
+        _model = new Chronologer(vocabulary: Chronologer.VocabularyFor(userSlots), embeddedWeights: embeddedWeights);
+        _slotSerializer = new ChronologerSequenceSerializer(lookup: null, userSlots);
+    }
+
     /// <summary>The modification-aware weights shipped beside the published ones, and the slot map they were trained with.</summary>
     internal const string PtmWeightsFile = "Chronologer_PTM_20261212_TorchSharp.dat";
     internal const string PtmSlotsFile = "Chronologer_PTM_20261212.slots.tsv";
@@ -85,7 +93,7 @@ public class ChronologerRetentionTimePredictor : RetentionTimePredictor
     /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers.</param>
     public static ChronologerRetentionTimePredictor CreatePtm(
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
-        new(sequenceHandlingMode, Chronologer.ExtractEmbedded(PtmWeightsFile), ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)));
+        new(sequenceHandlingMode, ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)), PtmWeightsFile);
 
     /// <summary>
     /// <see cref="CreatePtm"/> on the iRT scale the Biognosys iRT kit defines: its % acetonitrile through the straight line
