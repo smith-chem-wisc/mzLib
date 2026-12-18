@@ -45,8 +45,12 @@ namespace Chemistry
         private const double defaultFineResolution = 0.01;
         private const double defaultMinProbability = 1e-200;
         private const double defaultMolecularWeightResolution = 1e-12;
-        private static readonly double[] factorLnArray = new double[50003];
-        private static int _factorLnTop = 1;
+        /// <summary>
+        /// ln(n!) for n = 0..FactorLnTableSize-1. Filled once by the static initializer, so it is
+        /// read-only afterwards and safe to share between threads.
+        /// </summary>
+        private const int FactorLnTableSize = 50003;
+        private static readonly double[] factorLnArray = BuildFactorLnTable();
         private readonly double[] masses;
         private readonly double[] intensities;
 
@@ -380,18 +384,36 @@ namespace Chemistry
             }
         }
 
+        private static double[] BuildFactorLnTable()
+        {
+            var table = new double[FactorLnTableSize];
+            for (int i = 2; i < table.Length; i++)
+            {
+                table[i] = table[i - 1] + Math.Log(i);
+            }
+            return table;
+        }
+
+        /// <summary>
+        /// ln(n!). Thread-safe: reads a table built once at type initialization. Beyond the table
+        /// (more than 50,002 atoms of one element) it uses the Stirling series, which is accurate
+        /// to double precision there.
+        /// </summary>
         private static double FactorLn(int n)
         {
             if (n <= 1)
             {
                 return 0;
             }
-            while (_factorLnTop <= n)
+            if (n < FactorLnTableSize)
             {
-                int j = _factorLnTop++;
-                factorLnArray[j + 1] = factorLnArray[j] + Math.Log(_factorLnTop);
+                return factorLnArray[n];
             }
-            return factorLnArray[n];
+            double x = n;
+            double inv = 1.0 / x;
+            double inv2 = inv * inv;
+            return x * Math.Log(x) - x + 0.5 * Math.Log(2 * Math.PI * x)
+                   + inv * (1.0 / 12 - inv2 * (1.0 / 360 - inv2 / 1260));
         }
 
         private static IsotopicDistribution CalculateFineGrain(List<List<Composition>> elementalComposition, double _mwResolution, double _mergeFineResolution, double _fineResolution, double _fineMinProb)
