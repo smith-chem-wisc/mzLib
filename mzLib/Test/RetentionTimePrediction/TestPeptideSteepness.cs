@@ -16,7 +16,7 @@ namespace Test.RetentionTimePrediction;
 /// </summary>
 [TestFixture]
 [ExcludeFromCodeCoverage]
-public class TestChronologerSteepness
+public class TestPeptideSteepness
 {
     private sealed record SequenceOnly(string FullSequence, string BaseSequence) : IRetentionPredictable
     {
@@ -29,7 +29,7 @@ public class TestChronologerSteepness
     [SetUp]
     public void SetUp()
     {
-        _dir = Path.Combine(Path.GetTempPath(), "TestChronologerSteepness_" + Guid.NewGuid().ToString("N"));
+        _dir = Path.Combine(Path.GetTempPath(), "TestPeptideSteepness_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_dir);
     }
 
@@ -59,7 +59,7 @@ public class TestChronologerSteepness
         string weights = TrainedWeights(out var peptides);
         using var encoder = new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull); // encoding does not depend on the weights
         var expected = ChronologerTrainer.PredictVectors(peptides.Select(p => encoder.Encode(p, out _)!).ToList(), weights, outputs: 2);
-        using var predictor = new ChronologerSteepnessPredictor(weights, latentFactors: 2);
+        using var predictor = new PeptideSteepnessPredictor(weights, latentFactors: 2);
 
         var results = predictor.PredictCovariates(peptides);
 
@@ -70,7 +70,7 @@ public class TestChronologerSteepness
             Assert.That(results[i].Peptide, Is.SameAs(peptides[i]));
             Assert.That(covariates.Count, Is.EqualTo(3));
             Assert.That(covariates[0], Is.EqualTo(Math.Pow(peptides[i].BaseSequence.Length, -0.44)).Within(1e-12));
-            Assert.That(covariates[0], Is.EqualTo(ChronologerSteepnessPredictor.LengthFactor(peptides[i].BaseSequence)).Within(1e-12));
+            Assert.That(covariates[0], Is.EqualTo(PeptideSteepnessPredictor.LengthFactor(peptides[i].BaseSequence)).Within(1e-12));
             Assert.That(covariates[1], Is.EqualTo(expected[i][0]).Within(1e-5));
             Assert.That(covariates[2], Is.EqualTo(expected[i][1]).Within(1e-5));
         }
@@ -81,7 +81,7 @@ public class TestChronologerSteepness
     public void ARefusalHasNoCovariates()
     {
         string weights = TrainedWeights(out _);
-        using var predictor = new ChronologerSteepnessPredictor(weights, latentFactors: 2);
+        using var predictor = new PeptideSteepnessPredictor(weights, latentFactors: 2);
 
         var result = predictor.PredictCovariates([new SequenceOnly("PEPXIDEK", "PEPXIDEK")]).Single();
 
@@ -93,23 +93,23 @@ public class TestChronologerSteepness
     public void ItValidatesAndDisposes()
     {
         string weights = TrainedWeights(out var peptides);
-        Assert.Throws<ArgumentNullException>(() => new ChronologerSteepnessPredictor(null!, 2));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new ChronologerSteepnessPredictor(weights, 0));
+        Assert.Throws<ArgumentNullException>(() => new PeptideSteepnessPredictor(null!, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PeptideSteepnessPredictor(weights, 0));
 
-        var predictor = new ChronologerSteepnessPredictor(weights, latentFactors: 2);
+        var predictor = new PeptideSteepnessPredictor(weights, latentFactors: 2);
         Assert.Throws<ArgumentNullException>(() => predictor.PredictCovariates(null!));
         predictor.Dispose();
         predictor.Dispose();
         Assert.Throws<ObjectDisposedException>(() => predictor.PredictCovariates(peptides));
-        Assert.Throws<ArgumentNullException>(() => ChronologerSteepnessPredictor.LengthFactor(null!));
-        Assert.Throws<ArgumentException>(() => ChronologerSteepnessPredictor.LengthFactor(""), "no residue, no length factor");
+        Assert.Throws<ArgumentNullException>(() => PeptideSteepnessPredictor.LengthFactor(null!));
+        Assert.Throws<ArgumentException>(() => PeptideSteepnessPredictor.LengthFactor(""), "no residue, no length factor");
     }
 
     /// <summary>Only a complete row that says yes switches a class on; comments and the other columns are ignored.</summary>
     [Test]
     public void ASwitchTableNamesTheClassesSwitchedOn()
     {
-        var on = ChronologerSteepnessPredictor.ParseAppliesTable(
+        var on = PeptideSteepnessPredictor.ParseAppliesTable(
             "# a comment\r\nlabel_class\tpeptidoform_class\ttest_rows\tapplies\r\n" +
             "TMT\tOxidation\t300\tyes\r\nTMT\tMethylation\t300\tno\r\nTMTpro\tOxidation\r\n");
 
@@ -122,7 +122,7 @@ public class TestChronologerSteepness
     [TestCase("label_class\tpeptidoform_class\nTMT\tOxidation")]
     public void ASwitchTableWithoutItsColumnsIsRefused(string tsv)
     {
-        Assert.Throws<FormatException>(() => ChronologerSteepnessPredictor.ParseAppliesTable(tsv));
+        Assert.Throws<FormatException>(() => PeptideSteepnessPredictor.ParseAppliesTable(tsv));
     }
 
     /// <summary>
@@ -134,7 +134,7 @@ public class TestChronologerSteepness
     [TestCase("[Common Artifact:Carbamyl on X]PEPTIDEK", "PEPTIDEK")]
     public void TheShippedModelGivesCovariatesWhereChronologerPtmPredicts(string fullSequence, string baseSequence)
     {
-        using var steepness = ChronologerSteepnessPredictor.CreatePtm();
+        using var steepness = PeptideSteepnessPredictor.CreatePtm();
         using var ptm = ChronologerRetentionTimePredictor.CreatePtm();
         var peptide = new SequenceOnly(fullSequence, baseSequence);
 
@@ -145,7 +145,7 @@ public class TestChronologerSteepness
         Assert.That(result.Covariates, Is.Not.Null);
         Assert.That(result.Covariates!.Count, Is.EqualTo(3));
         Assert.That(result.Covariates.All(double.IsFinite), Is.True);
-        Assert.That(result.Covariates[0], Is.EqualTo(ChronologerSteepnessPredictor.LengthFactor(baseSequence)));
+        Assert.That(result.Covariates[0], Is.EqualTo(PeptideSteepnessPredictor.LengthFactor(baseSequence)));
     }
 
     /// <summary>
@@ -159,7 +159,7 @@ public class TestChronologerSteepness
     public void TheShippedModelRefusesAModificationItsWeightsNeverLearned()
     {
         var peptide = new SequenceOnly("PEPTIDEK[Common Biological:Formylation on K]M[Common Variable:Oxidation on M]EK", "PEPTIDEKMEK");
-        using var steepness = ChronologerSteepnessPredictor.CreatePtm();
+        using var steepness = PeptideSteepnessPredictor.CreatePtm();
         using var ptm = ChronologerRetentionTimePredictor.CreatePtm();
 
         var result = steepness.PredictCovariates([peptide]).Single();
@@ -174,7 +174,7 @@ public class TestChronologerSteepness
     [Test]
     public void TheShippedModelsFactorsDifferFromPeptideToPeptide()
     {
-        using var steepness = ChronologerSteepnessPredictor.CreatePtm(SequenceConversionHandlingMode.ReturnNull);
+        using var steepness = PeptideSteepnessPredictor.CreatePtm(SequenceConversionHandlingMode.ReturnNull);
 
         var results = steepness.PredictCovariates([new SequenceOnly("PEPTIDEK", "PEPTIDEK"), new SequenceOnly("LLGLLAWWFLLK", "LLGLLAWWFLLK"),
             new SequenceOnly("PEPXIDEK", "PEPXIDEK")]);
@@ -192,7 +192,7 @@ public class TestChronologerSteepness
     {
         string weights = TrainedWeights(out _);
         var appliesTo = new HashSet<(string, string)> { (PeptidoformClasses.Unlabelled, "Oxidation") };
-        using var predictor = new ChronologerSteepnessPredictor(weights, latentFactors: 2, appliesTo: appliesTo);
+        using var predictor = new PeptideSteepnessPredictor(weights, latentFactors: 2, appliesTo: appliesTo);
 
         var results = predictor.PredictCovariates([
             new SequenceOnly("PEPTIDEK", "PEPTIDEK"),
@@ -218,7 +218,7 @@ public class TestChronologerSteepness
     [TestCase("PEPTIDEK[Trypsin Digested:GG (Ubiquitination Site) on K]GR", "PEPTIDEKGR")]
     public void TheShippedModelKeepsThePlainCalibrationWhereItsTestSplitSaidSo(string fullSequence, string baseSequence)
     {
-        using var steepness = ChronologerSteepnessPredictor.CreatePtm();
+        using var steepness = PeptideSteepnessPredictor.CreatePtm();
 
         var result = steepness.PredictCovariates([new SequenceOnly(fullSequence, baseSequence)]).Single();
 

@@ -15,6 +15,13 @@ namespace Chromatography.RetentionTimePrediction.Chronologer;
 /// <see cref="ChronologerTrainer.FineTuneVectors"/>.
 /// </para>
 /// <para>
+/// It is deliberately not called a Chronologer, and it is not an <see cref="IRetentionTimePredictor"/>: it predicts no
+/// retention time. The weights behind the factors are a fine-tune of Chronologer's backbone carrying an output layer of
+/// their own, published separately (see <c>THIRD-PARTY-NOTICES.md</c>). The published Chronologer, which
+/// <see cref="ChronologerRetentionTimePredictor"/> serves, is unchanged by any of this and is held to the values its own
+/// code predicts by <c>Test/RetentionTimePrediction/ChronologerPublishedReferenceTests.cs</c>.
+/// </para>
+/// <para>
 /// Peptides are encoded as a <see cref="ChronologerRetentionTimePredictor"/> encodes them (with the slot map, if given), so
 /// a peptide the encoder refuses has no covariates and carries the reason. Not thread-safe; the caller disposes it.
 /// </para>
@@ -25,7 +32,7 @@ namespace Chromatography.RetentionTimePrediction.Chronologer;
 /// a plain <see cref="RetentionTimeCalibration.IrtCalibration.Fit"/> of the same run.
 /// </para>
 /// </remarks>
-public sealed class ChronologerSteepnessPredictor : IDisposable
+public sealed class PeptideSteepnessPredictor : IDisposable
 {
     // Encoding does not depend on the weights: the published ones serve, in the vocabulary the slot map needs
     private readonly ChronologerRetentionTimePredictor _encoder;
@@ -41,7 +48,7 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
     /// <see cref="PeptidoformClasses"/> names them; unmodified peptides always. Null: every class.</param>
     /// <exception cref="ArgumentNullException"><paramref name="weightsPath"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="latentFactors"/> is less than 1.</exception>
-    public ChronologerSteepnessPredictor(string weightsPath, int latentFactors, ChronologerUserSlots? userSlots = null,
+    public PeptideSteepnessPredictor(string weightsPath, int latentFactors, ChronologerUserSlots? userSlots = null,
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull,
         IReadOnlySet<(string LabelClass, string PeptidoformClass)>? appliesTo = null)
     {
@@ -91,7 +98,7 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
     /// what a consumer handles already: no covariates means the plain
     /// <see cref="RetentionTimeCalibration.IrtCalibration.Fit"/> of the same run. Removing it instead would hand back the
     /// covariates of a peptide that is not the one asked about.</param>
-    public static ChronologerSteepnessPredictor CreatePtm(
+    public static PeptideSteepnessPredictor CreatePtm(
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull) =>
         new(Chronologer.ExtractEmbedded(PtmWeightsFile), latentFactors: 2,
             ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)), sequenceHandlingMode,

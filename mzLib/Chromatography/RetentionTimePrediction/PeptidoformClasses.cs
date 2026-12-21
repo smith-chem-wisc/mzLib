@@ -20,8 +20,11 @@ public static class PeptidoformClasses
     /// <summary>TMTpro (16- and 18-plex), written TMT16 or TMT18 in MetaMorpheus.</summary>
     public const string TmtPro = "TMTpro";
 
-    /// <summary>The class of a peptidoform with nothing but fixed chemistry and a label.</summary>
-    public const string Unmodified = "unmodified";
+    /// <summary>
+    /// The class of a peptidoform with nothing but fixed chemistry and a label. One value with
+    /// <see cref="RetentionTimeParity.Unmodified"/>, which is the class the parity judge measures every other against.
+    /// </summary>
+    public const string Unmodified = RetentionTimeParity.Unmodified;
 
     /// <summary>The class of a peptidoform whose modifications fall in more than one class.</summary>
     public const string TwoOrMoreTypes = "Two or more types";

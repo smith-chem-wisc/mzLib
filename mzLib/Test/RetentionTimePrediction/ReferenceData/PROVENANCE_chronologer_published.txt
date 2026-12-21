@@ -1,0 +1,29 @@
+chronologer_published_percent_acn.tsv
+  Retention times (% acetonitrile) predicted by Chronologer's own code, not by mzLib's port of it.
+  source  https://github.com/searlelab/chronologer at commit e518130ceb634e3b2cac240109f201fe795e553e
+          (2024-08-20, the repository's current head), Apache-2.0
+  weights models/Chronologer_20220601193755.pt, as that commit ships it
+          sha256 1a500c246b49a1a23643bce7f2df86d5a107359bf0ec34365531c73431b6c0b3
+          (mzLib embeds the same weights converted for TorchSharp, as
+          Chronologer_20220601193755_TorchSharp.dat, sha256
+          d5f7ca416ceee277fb854c6348e0c0ea05c9058a392a19b61f03c5bd221d36fa)
+  run     2026-12-21, PyTorch 2.14.0+cpu, Python 3.12.14, CPU, model.eval(), torch.no_grad(),
+          one peptide per forward pass
+  how     ReferenceData/make_chronologer_reference.py, which rebuilds the architecture from that
+          repository's own source (src/chronologer/model.py and chronologer_utils/core_layers.py)
+          and loads the published state dict with load_state_dict(strict=True), so every parameter
+          name and shape has to match. It also reproduces that repository's token table
+          (chronologer_utils/tensorize.py, residues and aa_to_int) and its zero padding to 52.
+          The script is committed for provenance and is never run by these tests; rerunning it
+          needs Python and PyTorch, which this repository does not depend on.
+
+  CodedPeptideSeq is Chronologer's own coded form (its tensorize.py vocabulary): the N-terminal
+  token, one character per residue, then '_'. The 38 rows cover every token the published weights
+  know -- all 20 canonical residues, all 17 modified-residue codes, all 7 terminal tokens, 4 of the
+  10 untrained user slots -- plus a 50-mer at the length limit and eight peptides from the
+  Biognosys iRT kit and common standards.
+
+  Pred_HI is written to 7 significant digits because the model computes in float32, which carries
+  about that many. Do not tighten the test's tolerance past float32: libtorch and PyTorch choose
+  different convolution kernels, and PyTorch's own batch-1 and batched predictions differ by up to
+  1.9e-6 % ACN on these same peptides.

@@ -187,7 +187,7 @@ two files rather than needing macOS and Linux equivalents of them.
 - **Licence:** Apache-2.0, as Chronologer's weights.
 - **Embedded in:** `Chromatography.dll` (`Chromatography/RetentionTimePrediction/Chronologer/`): the weights, the slot map they
   were trained with (`Chronologer_PTM_steepness_r4_20261207.slots.tsv`) and the table of the modification classes they are
-  switched on for (`Chronologer_PTM_steepness_r4_20261207.applies.tsv`), loaded by `ChronologerSteepnessPredictor.CreatePtm`.
+  switched on for (`Chronologer_PTM_steepness_r4_20261207.applies.tsv`), loaded by `PeptideSteepnessPredictor.CreatePtm`.
 - **What was changed:** ChronologerPtm's backbone (round 4 of the iRT project's fine-tuning, the round before the weights
   above) with its one-value output layer replaced by a two-value one, trained with `ChronologerTrainer.FineTuneVectors` on how
   each peptide's retention residual changes from run to run across public ProteomeXchange deposits reanalysed by MetaMorpheus.
