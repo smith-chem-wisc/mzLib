@@ -39,7 +39,7 @@ public class TestPeptidoformClasses
     {
         Assert.That(PeptidoformClasses.Unlabelled, Is.EqualTo("unlabelled"));
         Assert.That(PeptidoformClasses.TwoOrMoreTypes, Is.EqualTo("Two or more types"));
-        Assert.That(RetentionTimeParity.Unmodified, Is.EqualTo("unmodified"));
+        Assert.That(PeptidoformClasses.Unmodified, Is.EqualTo("unmodified"));
         Assert.Throws<ArgumentNullException>(() => PeptidoformClasses.LabelClassOf(null!));
         Assert.Throws<ArgumentNullException>(() => PeptidoformClasses.PeptidoformClassOf(null!));
     }

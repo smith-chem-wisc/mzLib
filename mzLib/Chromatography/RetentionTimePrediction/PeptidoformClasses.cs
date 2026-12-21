@@ -3,7 +3,7 @@ using Omics.Modifications;
 namespace Chromatography.RetentionTimePrediction;
 
 /// <summary>
-/// The classes the retention-time parity contract judges (<see cref="RetentionTimeParity"/>), read from a MetaMorpheus
+/// The classes a retention-time model is judged and calibrated by, read from a MetaMorpheus
 /// full sequence: its label class (unlabelled, TMT, TMTpro, iTRAQ) and its modification class. Modification names fold
 /// into classes (all methylations are "Methylation"); fixed cysteine chemistry and labels count as unmodified; a
 /// peptidoform whose modifications share one class is in that class, otherwise in <see cref="TwoOrMoreTypes"/>; metal
@@ -19,6 +19,9 @@ public static class PeptidoformClasses
 
     /// <summary>TMTpro (16- and 18-plex), written TMT16 or TMT18 in MetaMorpheus.</summary>
     public const string TmtPro = "TMTpro";
+
+    /// <summary>The class of a peptidoform with nothing but fixed chemistry and a label.</summary>
+    public const string Unmodified = "unmodified";
 
     /// <summary>The class of a peptidoform whose modifications fall in more than one class.</summary>
     public const string TwoOrMoreTypes = "Two or more types";
@@ -50,7 +53,7 @@ public static class PeptidoformClasses
     }
 
     /// <summary>
-    /// The modification class: <see cref="RetentionTimeParity.Unmodified"/> when nothing but fixed chemistry and the label
+    /// The modification class: <see cref="Unmodified"/> when nothing but fixed chemistry and the label
     /// remains, the one class when every modification shares it, <see cref="TwoOrMoreTypes"/> otherwise.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="fullSequence"/> is null.</exception>
@@ -60,7 +63,7 @@ public static class PeptidoformClasses
         var classes = Labels(fullSequence).Select(ModificationClassOf).Where(c => c.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         return classes.Length switch
         {
-            0 => RetentionTimeParity.Unmodified,
+            0 => Unmodified,
             1 => classes[0],
             _ => TwoOrMoreTypes,
         };

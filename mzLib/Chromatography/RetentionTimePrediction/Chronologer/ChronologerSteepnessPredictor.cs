@@ -147,7 +147,7 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
         if (_appliesTo is null)
             return true;
         string peptidoformClass = PeptidoformClasses.PeptidoformClassOf(fullSequence);
-        return peptidoformClass == RetentionTimeParity.Unmodified
+        return peptidoformClass == PeptidoformClasses.Unmodified
                || _appliesTo.Contains((PeptidoformClasses.LabelClassOf(fullSequence), peptidoformClass));
     }
 
