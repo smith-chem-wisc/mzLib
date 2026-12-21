@@ -103,6 +103,19 @@ public class Prosit2026MetaMorpheusPTMTests
         Assert.That(p.FragmentIntensities, Is.EqualTo(Predict(Input("PEKAK")).Single().FragmentIntensities).Within(1e-6));
     }
 
+    /// <summary>
+    /// The remnant is a lysine's, so at a terminus there is no residue to carry its label. Refuse it by name: reported as a bare
+    /// peptide it would say the ubiquitin site was not there.
+    /// </summary>
+    [Test]
+    public void Predict_ALabelledRemnantWithNoResidueToCarryIt_IsRefusedByName()
+    {
+        var p = Predict(Input("[Trypsin Digested:TMT18-GG (Ubiquitination Site) on K]PEPTIDEK")).Single();
+        Assert.That(p.ValidatedFullSequence, Is.Null);
+        Assert.That(p.FragmentIntensities, Is.Null);
+        Assert.That(p.Warning!.Message, Does.Contain("TMT18-GG (Ubiquitination Site) on K").And.Contains("its label was not kept"));
+    }
+
     [Test]
     public void Predict_KeepsTheOrderAndSaysWhatItRefuses()
     {
