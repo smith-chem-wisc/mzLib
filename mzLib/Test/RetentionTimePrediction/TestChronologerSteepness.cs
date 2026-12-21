@@ -101,7 +101,30 @@ public class TestChronologerSteepness
         predictor.Dispose();
         predictor.Dispose();
         Assert.Throws<ObjectDisposedException>(() => predictor.PredictCovariates(peptides));
+        Assert.Throws<ArgumentNullException>(() => ChronologerSteepnessPredictor.LengthFactor(null!));
+        Assert.Throws<ArgumentException>(() => ChronologerSteepnessPredictor.LengthFactor(""), "no residue, no length factor");
     }
+
+    /// <summary>Only a complete row that says yes switches a class on; comments and the other columns are ignored.</summary>
+    [Test]
+    public void ASwitchTableNamesTheClassesSwitchedOn()
+    {
+        var on = ChronologerSteepnessPredictor.ParseAppliesTable(
+            "# a comment\r\nlabel_class\tpeptidoform_class\ttest_rows\tapplies\r\n" +
+            "TMT\tOxidation\t300\tyes\r\nTMT\tMethylation\t300\tno\r\nTMTpro\tOxidation\r\n");
+
+        Assert.That(on, Is.EquivalentTo(new[] { ("TMT", "Oxidation") }));
+    }
+
+    [TestCase("")]
+    [TestCase("peptidoform_class\tapplies\nOxidation\tyes")]
+    [TestCase("label_class\tapplies\nTMT\tyes")]
+    [TestCase("label_class\tpeptidoform_class\nTMT\tOxidation")]
+    public void ASwitchTableWithoutItsColumnsIsRefused(string tsv)
+    {
+        Assert.Throws<FormatException>(() => ChronologerSteepnessPredictor.ParseAppliesTable(tsv));
+    }
+
     /// <summary>
     /// The shipped steepness model goes with ChronologerPtm: the same encoder and slots, so it gives covariates wherever
     /// ChronologerPtm predicts and the model applies, the label and modifications the published weights refuse included.

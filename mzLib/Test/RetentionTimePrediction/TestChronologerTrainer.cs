@@ -316,6 +316,38 @@ public class TestChronologerTrainer
         Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
             [new(peptide, new[] { 1.0, 2.0 }), new(new SequenceOnly("PEPTIDER", "PEPTIDER"), new[] { 1.0 })], weights), "one width for every example");
         Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([new(peptide, Array.Empty<double>())], weights), "at least one output");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([], weights), "no example");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([new(peptide, null!)], weights), "no targets");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
+            [new(peptide, new[] { 1.0 }), new(new SequenceOnly("PEPTIDER", "PEPTIDER"), null!)], weights), "no targets on a later example");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
+            [new(new SequenceOnly("PEPXIDEK", "PEPXIDEK"), new[] { 1.0 })], weights), "nothing the encoder accepts");
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Chronologer(outputs: 0));
+        Assert.That(File.Exists(weights), Is.False, "nothing was trained or written");
+    }
+
+    /// <summary>
+    /// A vector model trained with a slot map encodes the slotted modification, saves the map beside its weights, and
+    /// refuses an example whose target is not a number.
+    /// </summary>
+    [Test]
+    public void AVectorModelTrainsASlottedModificationAndSavesItsSlots()
+    {
+        var slots = new ChronologerUserSlots([(0.98, 'N', 'f')]);
+        var examples = Peptides(30, 13).Select(p => new ChronologerVectorTrainingExample(p, new[] { 1.0, 2.0 })).ToList();
+        examples.Add(new ChronologerVectorTrainingExample(
+            new SequenceOnly("PEPTIDEN[Common Artifact:Deamidation on N]K", "PEPTIDENK"), new[] { 1.0, 2.0 }));
+        examples.Add(new ChronologerVectorTrainingExample(new SequenceOnly("PEPTIDEK", "PEPTIDEK"), new[] { 1.0, double.NaN }));
+        string weights = Path.Combine(_dir, "vectorslots.dat");
+
+        var result = ChronologerTrainer.FineTuneVectors(examples, weights,
+            new ChronologerTrainingOptions(Epochs: 1, BatchSize: 16, Threads: 1), userSlots: slots);
+
+        Assert.That(result.Examples, Is.EqualTo(31), "the slotted peptide was encoded");
+        Assert.That(result.Refused, Is.EqualTo(1), "the target that is not a number");
+        Assert.That(ChronologerUserSlots.ParseTsv(File.ReadAllText(ChronologerTrainer.SlotsPathFor(weights))).Entries, Is.EqualTo(slots.Entries));
+        var predicted = ChronologerTrainer.PredictVectors(Tokens([examples[0].Peptide]), weights, outputs: 2, slots);
+        Assert.That(predicted.Single(), Has.Length.EqualTo(2));
     }
 
     private static double Pearson(double[] x, double[] y)
