@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using NUnit.Framework;
+using Omics.BioPolymer;
 using Proteomics;
 using UsefulProteomicsDatabases.Ensembl;
 
@@ -259,9 +260,10 @@ namespace Test.FileReadingTests
                 "accession", "entry_accession", "isoform", "namespace", "outcome", "n_genes", "gene_id", "versioned_gene_id",
                 "gene_symbol", "gene_biotype", "off_primary_genes", "uniprot_gene_name", "source", "search_database_sha256",
                 "gene_set_release", "gene_set_sha256", "ensembl_xref_agrees", "ensembl_xref_info_type", "ensembl_xref_sha256",
-                "ensembl_xref_agreement",
+                "ensembl_xref_agreement", "ncbi_gene_id", "ncbi_gene_xref_sha256",
             }), "appended after the columns the table already had, each of which keeps its name and position");
-            Assert.That(lines.Skip(1).Select(l => l.Split('\t').Last()), Is.EqualTo(new[] { "disagrees", "agrees", "silent", "" }),
+            int agreement = lines[0].Split('\t').ToList().IndexOf("ensembl_xref_agreement");
+            Assert.That(lines.Skip(1).Select(l => l.Split('\t')[agreement]), Is.EqualTo(new[] { "disagrees", "agrees", "silent", "" }),
                 "P11111's XML gene, then the gene only the xref links, then P22222, then a row without a gene (an empty cell)");
         }
 
@@ -349,6 +351,107 @@ namespace Test.FileReadingTests
 
             Assert.That(withXref.Select(r => (r.Accession, r.Outcome, r.GeneCount, r.GeneId, r.VersionedGeneId, r.OffPrimaryGenes)),
                 Is.EqualTo(without.Select(r => (r.Accession, r.Outcome, r.GeneCount, r.GeneId, r.VersionedGeneId, r.OffPrimaryGenes))));
+        }
+
+        // ---- through NCBI Gene: only for an entry neither direct source links ----
+
+        private EnsemblXrefTable NcbiGeneTable() => EnsemblXrefTable.Load(WriteGz("Rattus_norvegicus.GRCr8.116.entrez.tsv.gz",
+            Header +
+            Row("ENSG00000000002", "ENST2", "84027", "EntrezGene", "DEPENDENT") +
+            Row("ENSG00000000003", "ENST3", "500", "EntrezGene", "DEPENDENT") +
+            Row("ENSG00000000001", "ENST1", "500", "EntrezGene", "DEPENDENT") +
+            Row("ENSG00000000099", "ENST99", "500", "EntrezGene", "DEPENDENT") +
+            Row("ENSG00000000099", "ENST99", "600", "EntrezGene", "DEPENDENT")));
+
+        private static DatabaseReference NcbiGene(string id) => new("GeneID", id, new List<Tuple<string, string>>());
+
+        private EnsemblGeneResolver WithNcbiGenes() => new(_genes, XrefOnlyTable(), NcbiGeneTable());
+
+        [Test]
+        public void UnlinkedEntry_IsReachedThroughItsNcbiGene_AndKeepsItsOutcome()
+        {
+            var resolver = WithNcbiGenes();
+            var rows = resolver.Resolve(Entry("P88888", NcbiGene("84027")), "sha");
+
+            Assert.That(rows.Select(r => (r.Outcome, r.GeneCount, r.GeneId, r.Source, r.NcbiGeneId)), Is.EqualTo(new[]
+            {
+                (GeneResolutionOutcome.NotInSource, 0, (string)null, EnsemblGeneResolver.SearchDatabaseSource, (string)null),
+                (GeneResolutionOutcome.NotInSource, 0, "ENSG00000000002", EnsemblGeneResolver.NcbiGeneSource, "84027"),
+            }), "the search database still links no gene; the added row says how one was found");
+            Assert.That((rows[1].VersionedGeneId, rows[1].EnsemblXrefAgrees, rows[1].EnsemblXrefAgreement),
+                Is.EqualTo(("ENSG00000000002.1", (bool?)false, (EnsemblXrefAgreement?)EnsemblXrefAgreement.Silent)),
+                "Ensembl's accession cross-reference has never heard of P88888");
+            Assert.That(rows.Select(r => r.NcbiGeneXrefSha256), Is.All.EqualTo(resolver.NcbiGenes.SourceSha256));
+        }
+
+        [Test]
+        public void ADirectLink_IsNeverSecondGuessedByNcbiGene()
+        {
+            var linkedByDatabase = Entry("P99999", Transcript("ENST1.1", "ENSG00000000001.1"), NcbiGene("84027"));
+            var linkedByXref = Entry("P55555", Transcript("ENST55.1", "ENSG00000055001.1"), NcbiGene("84027"));
+
+            foreach (var protein in new[] { linkedByDatabase, linkedByXref })
+            {
+                var rows = WithNcbiGenes().Resolve(protein, "sha");
+                Assert.That(rows.Select(r => r.Source), Has.None.EqualTo(EnsemblGeneResolver.NcbiGeneSource), protein.Accession);
+                Assert.That(rows.Select(r => r.GeneId), Has.None.EqualTo("ENSG00000000002"), protein.Accession);
+            }
+        }
+
+        [Test]
+        public void NcbiGenes_GiveEveryGeneInTheSet_OnceEach()
+        {
+            var several = WithNcbiGenes().Resolve(Entry("P88888", NcbiGene("500"), NcbiGene("84027"), NcbiGene("500")), "sha");
+            Assert.That(several.Where(r => r.GeneId != null).Select(r => (r.GeneId, r.NcbiGeneId)), Is.EqualTo(new[]
+            {
+                ("ENSG00000000001", "500"), ("ENSG00000000002", "84027"), ("ENSG00000000003", "500"),
+            }), "never a pick; the gene outside the set is left out");
+
+            var none = WithNcbiGenes().Resolve(Entry("P88888", NcbiGene("600"), NcbiGene("700")), "sha").Single();
+            Assert.That((none.Outcome, none.GeneId, none.NcbiGeneId), Is.EqualTo((GeneResolutionOutcome.NotInSource, (string)null, (string)null)),
+                "600 reaches only a gene outside the set, and Ensembl does not know 700");
+        }
+
+        [Test]
+        public void NcbiGeneRow_DisagreesWhereEnsemblLinksTheAccessionElsewhere()
+        {
+            var row = WithNcbiGenes().Resolve(Entry("P66666", NcbiGene("84027")), "sha").Single(r => r.GeneId != null);
+
+            Assert.That((row.Source, row.EnsemblXrefAgreement), Is.EqualTo((EnsemblGeneResolver.NcbiGeneSource, (EnsemblXrefAgreement?)EnsemblXrefAgreement.Disagrees)),
+                "the cross-reference links P66666 to a gene outside the set, and that stays visible");
+        }
+
+        [Test]
+        public void NcbiGenes_AContaminantGainsNone_AndAVariantUsesItsEntrys()
+        {
+            var contaminant = new Protein("PEPTIDEK", "P88888", isContaminant: true, databaseReferences: new List<DatabaseReference> { NcbiGene("84027") });
+            Assert.That(WithNcbiGenes().Resolve(contaminant, "sha").Single().GeneId, Is.Null);
+
+            var entry = new Protein("PEPTIDEK", "P88888", databaseReferences: new List<DatabaseReference> { NcbiGene("84027") },
+                sequenceVariations: new List<SequenceVariation> { new(1, "P", "A", "") });
+            var variant = entry.GetVariantBioPolymers().Single(p => p.AppliedSequenceVariations.Count > 0);
+            Assert.That(WithNcbiGenes().Resolve(variant, "sha").Where(r => r.GeneId != null).Select(r => (r.Accession, r.GeneId)),
+                Is.EqualTo(new[] { ("P88888_P1A", "ENSG00000000002") }));
+        }
+
+        [Test]
+        public void WithoutTheNcbiGeneTable_EveryRowIsWhatItWas_AndWithItOnlyRowsAreAdded()
+        {
+            var proteins = XrefOnlyProteins().Append(Entry("P00001", NcbiGene("84027"))).ToList();
+            var without = new EnsemblGeneResolver(_genes, XrefOnlyTable()).ResolveAll(proteins, "sha").ToList();
+            var with = WithNcbiGenes().ResolveAll(proteins, "sha").ToList();
+
+            Assert.That(without.Select(r => (r.NcbiGeneId, r.NcbiGeneXrefSha256)), Is.All.EqualTo(((string)null, (string)null)));
+            Assert.That(with.Where(r => r.Source != EnsemblGeneResolver.NcbiGeneSource).Select(r => r with { NcbiGeneXrefSha256 = null }), Is.EqualTo(without));
+            Assert.That(with.Count, Is.EqualTo(without.Count + 1));
+        }
+
+        [Test]
+        public void ProteinNcbiGeneIds_AreDistinctAndInOrdinalOrder()
+        {
+            Assert.That(Entry("P1", NcbiGene("9"), NcbiGene("10"), NcbiGene("9"), new DatabaseReference("geneid", "3", null)).NcbiGeneIds,
+                Is.EqualTo(new[] { "10", "9" }));
+            Assert.That(Entry("P1").NcbiGeneIds, Is.Not.Null.And.Empty);
         }
 
         [Test]
