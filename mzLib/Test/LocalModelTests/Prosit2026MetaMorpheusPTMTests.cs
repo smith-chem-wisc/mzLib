@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using PredictionClients.Koina.AbstractClasses;
 using PredictionClients.Koina.SupportedModels;
+using Omics.SequenceConversion;
 using PredictionClients.LocalModels;
 using static TorchSharp.torch;
 
@@ -76,6 +77,30 @@ public class Prosit2026MetaMorpheusPTMTests
         var modified = Predict(Input(sequence) with { SequenceParser = Readers.ProForma.ProFormaSequenceParser.Instance }).Single();
         Assert.That(modified.FragmentAnnotations, Has.Count.EqualTo(7 * 2 * 2).And.Unique);
         Assert.That(modified.FragmentIntensities, Is.Not.EqualTo(Predict(Input("PEPTIDEK")).Single().FragmentIntensities).Within(1e-5));
+    }
+
+    /// <summary>One modification in mzLib and two in Koina's notation, on one lysine; the peptide's other label stays a label.</summary>
+    [TestCase("TMT18", "[UNIMOD:2016]")]
+    [TestCase("TMT10", "[UNIMOD:737]")]
+    public void Predict_ALabelledUbiquitinRemnant_IsTheLabelThenGg(string kit, string unimod)
+    {
+        string label = $"[Multiplex Label:{kit} on K]", remnant = $"[Trypsin Digested:{kit}-GG (Ubiquitination Site) on K]";
+        string sequence = $"[Multiplex Label:{kit} on X]PEK{remnant}AK{label}";
+        var p = Predict(Input(sequence, 3)).Single();
+        Assert.That(p.ValidatedFullSequence, Is.EqualTo($"{unimod}-PEK{unimod}[UNIMOD:121]AK{unimod}"));
+        Assert.That(p.CleanedFullSequence, Is.EqualTo(sequence));
+        Assert.That(p.FragmentIntensities, Is.Not.EqualTo(Predict(Input(sequence.Replace(remnant, label), 3)).Single().FragmentIntensities).Within(1e-5));
+        Assert.That(p.FragmentIntensities, Is.Not.EqualTo(Predict(Input(sequence.Replace(remnant, "[Trypsin Digested:GG (Ubiquitination Site) on K]"), 3)).Single().FragmentIntensities).Within(1e-5));
+    }
+
+    /// <summary>The mode that predicts the bare peptide must not leave a remnant's GG behind on it.</summary>
+    [Test]
+    public void Predict_ALabelledRemnantWithoutItsModifications_IsThePlainPeptide()
+    {
+        var model = new Prosit2026MetaMorpheusPTM(Weights) { ModHandlingMode = SequenceConversionHandlingMode.UsePrimarySequence };
+        var p = model.Predict([Input("PEK[Trypsin Digested:TMT18-GG (Ubiquitination Site) on K]AK")]).Single();
+        Assert.That(p.ValidatedFullSequence, Is.EqualTo("PEKAK"));
+        Assert.That(p.FragmentIntensities, Is.EqualTo(Predict(Input("PEKAK")).Single().FragmentIntensities).Within(1e-6));
     }
 
     [Test]
