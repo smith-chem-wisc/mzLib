@@ -125,6 +125,29 @@ public class TestChronologerSteepness
         Assert.That(result.Covariates[0], Is.EqualTo(ChronologerSteepnessPredictor.LengthFactor(baseSequence)));
     }
 
+    /// <summary>
+    /// The shipped steepness weights are paired with the slot map they were trained with, not with ChronologerPtm's
+    /// current one. ChronologerPtm has gained slots since (formylation on K, N-ethylmaleimide on C, and the TMT-combined
+    /// GG forms), and the steepness model's rows for those tokens were never trained, so it refuses such a peptide
+    /// rather than read an untrained row. ChronologerPtm itself still predicts it, and the class here is one the switch
+    /// turns on, so the refusal is the encoder's and not the switch's.
+    /// </summary>
+    [Test]
+    public void TheShippedModelRefusesAModificationItsWeightsNeverLearned()
+    {
+        var peptide = new SequenceOnly("PEPTIDEK[Common Biological:Formylation on K]M[Common Variable:Oxidation on M]EK", "PEPTIDEKMEK");
+        using var steepness = ChronologerSteepnessPredictor.CreatePtm();
+        using var ptm = ChronologerRetentionTimePredictor.CreatePtm();
+
+        var result = steepness.PredictCovariates([peptide]).Single();
+
+        Assert.That(ptm.PredictRetentionTimeEquivalent(peptide, out _), Is.Not.Null, "premise: ChronologerPtm's slot map places it");
+        Assert.That(PeptidoformClasses.PeptidoformClassOf(peptide.FullSequence), Is.EqualTo(PeptidoformClasses.TwoOrMoreTypes),
+            "premise: a class the shipped switch turns on");
+        Assert.That(result.Covariates, Is.Null);
+        Assert.That(result.FailureReason, Is.EqualTo(RetentionTimeFailureReason.IncompatibleModifications));
+    }
+
     [Test]
     public void TheShippedModelsFactorsDifferFromPeptideToPeptide()
     {
