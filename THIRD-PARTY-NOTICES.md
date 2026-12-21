@@ -195,9 +195,9 @@ two files rather than needing macOS and Linux equivalents of them.
   (`IrtCalibration.FitWithCovariates`), a peptide's sensitivity to the gradient's steepness. Its slot map is ChronologerPtm's
   of that round, so it is narrower than the one shipped with the weights above. The Chronologer authors have not reviewed or
   endorsed this adaptation.
-- **Published:** with the training deposits, the licence and a statement of the changes, beside the ChronologerPtm weights:
-  <!-- DOI PENDING: cut the Zenodo version carrying these weights before this PR opens, then put its version DOI here -->
-  every version of the record, one per set of weights, is at https://doi.org/10.5281/zenodo.25065418.
+- **Published:** with the training deposits, the licence and a statement of the changes, beside the ChronologerPtm weights.
+  These weights are version 2.1, https://doi.org/10.5281/zenodo.25500000; every version of the record is at
+  https://doi.org/10.5281/zenodo.25065418.
 - **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
   prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
 
