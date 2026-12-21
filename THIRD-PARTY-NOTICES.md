@@ -180,6 +180,27 @@ two files rather than needing macOS and Linux equivalents of them.
 - **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
   prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
 
+## ChronologerPtm steepness model — `Chronologer_PTM_steepness_r4_20261207_TorchSharp.dat` and its tables
+
+- **Publisher:** Smith Lab, University of Wisconsin–Madison, adapting Chronologer (Searle Lab, above) by way of
+  ChronologerPtm (above).
+- **Licence:** Apache-2.0, as Chronologer's weights.
+- **Embedded in:** `Chromatography.dll` (`Chromatography/RetentionTimePrediction/Chronologer/`): the weights, the slot map they
+  were trained with (`Chronologer_PTM_steepness_r4_20261207.slots.tsv`) and the table of the modification classes they are
+  switched on for (`Chronologer_PTM_steepness_r4_20261207.applies.tsv`), loaded by `ChronologerSteepnessPredictor.CreatePtm`.
+- **What was changed:** ChronologerPtm's backbone (round 4 of the iRT project's fine-tuning, the round before the weights
+  above) with its one-value output layer replaced by a two-value one, trained with `ChronologerTrainer.FineTuneVectors` on how
+  each peptide's retention residual changes from run to run across public ProteomeXchange deposits reanalysed by MetaMorpheus.
+  It predicts no retention time: its two values are covariates for a run's calibration
+  (`IrtCalibration.FitWithCovariates`), a peptide's sensitivity to the gradient's steepness. Its slot map is ChronologerPtm's
+  of that round, so it is narrower than the one shipped with the weights above. The Chronologer authors have not reviewed or
+  endorsed this adaptation.
+- **Published:** with the training deposits, the licence and a statement of the changes, beside the ChronologerPtm weights:
+  <!-- DOI PENDING: cut the Zenodo version carrying these weights before this PR opens, then put its version DOI here -->
+  every version of the record, one per set of weights, is at https://doi.org/10.5281/zenodo.25065418.
+- **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
+  prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
+
 ## Thermo Fisher CommonCore — `ThermoFisher.CommonCore.*.dll`
 
 - **Publisher:** Thermo Fisher Scientific

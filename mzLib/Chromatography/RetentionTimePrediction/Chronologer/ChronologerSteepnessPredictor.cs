@@ -56,8 +56,15 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
         _model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), latentFactors);
     }
 
-    /// <summary>The steepness weights shipped beside ChronologerPtm's: two factors, trained with its slot map.</summary>
+    /// <summary>The steepness weights shipped beside ChronologerPtm's: two factors.</summary>
     internal const string PtmWeightsFile = "Chronologer_PTM_steepness_r4_20261207_TorchSharp.dat";
+
+    /// <summary>
+    /// The slot map <see cref="PtmWeightsFile"/> was trained with, embedded beside it. It is ChronologerPtm's of the round
+    /// these weights came from, and deliberately not <see cref="ChronologerRetentionTimePredictor.PtmSlotsFile"/>, which has
+    /// gained slots since: a token this map does not hold indexes an embedding row these weights never trained.
+    /// </summary>
+    internal const string PtmSlotsFile = "Chronologer_PTM_steepness_r4_20261207.slots.tsv";
 
     /// <summary>The classes the shipped steepness weights are switched on for.</summary>
     internal const string PtmAppliesFile = "Chronologer_PTM_steepness_r4_20261207.applies.tsv";
@@ -66,22 +73,28 @@ public sealed class ChronologerSteepnessPredictor : IDisposable
     /// The steepness model that goes with <see cref="ChronologerRetentionTimePredictor.CreatePtm"/>: two factors, from
     /// ChronologerPtm's backbone with a new two-output layer, trained on how each peptide's residual changes from run to
     /// run in the iRT project's training runs (every label and modification class; each peptide's constant offset kept out,
-    /// so the factors are steepness alone). It encodes as ChronologerPtm does, with its slot map, and refuses what it refuses.
-    /// It is switched on for unmodified peptides and for the modification classes its test split showed it did not widen
-    /// (an embedded table); every other class has no covariates (<see cref="RetentionTimeFailureReason.NotApplicable"/>).
+    /// so the factors are steepness alone). It encodes with the slot map those weights were trained with
+    /// (<see cref="PtmSlotsFile"/>), so a modification they never learned leaves a peptide without covariates rather than
+    /// reading an untrained token. It is switched on for unmodified peptides and for the modification classes its test
+    /// split showed it did not widen (an embedded table); every other class has no covariates
+    /// (<see cref="RetentionTimeFailureReason.NotApplicable"/>).
     /// </summary>
     /// <remarks>
     /// With these covariates and drift (<see cref="RetentionTimeCalibration.IrtCalibration.FitWithCovariates"/>), a run's
-    /// calibration of ChronologerPtm's % acetonitrile came to 0.85 and 0.96 of Prosit 2025's unmodified spread on 30- and
-    /// 60-minute gradients (PXD022589's HF-X series), from 1.22 and 1.15 with a plain calibration, and was better than the
-    /// plain calibration in 657 of 663 held-out DDA runs of every gradient length (iRT project, D22 round 4, D25).
+    /// calibration of ChronologerPtm's % acetonitrile came to 0.87 and 0.98 of Prosit 2025's unmodified spread on 30- and
+    /// 60-minute gradients (PXD022589's HF-X series), from 1.26 and 1.19 with a plain calibration, and was better than the
+    /// plain calibration in 660 of 663 held-out DDA runs of every gradient length (iRT project, D22 round 4, D25, measured
+    /// with the ChronologerPtm weights shipped beside them).
     /// </remarks>
-    /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor a slot covers; the
-    /// default is ChronologerPtm's, so the two refuse the same peptides.</param>
+    /// <param name="sequenceHandlingMode">What to do with a modification neither the alphabet nor
+    /// <see cref="PtmSlotsFile"/> covers. The default refuses it, which is what the switch table was measured with and
+    /// what a consumer handles already: no covariates means the plain
+    /// <see cref="RetentionTimeCalibration.IrtCalibration.Fit"/> of the same run. Removing it instead would hand back the
+    /// covariates of a peptide that is not the one asked about.</param>
     public static ChronologerSteepnessPredictor CreatePtm(
-        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.RemoveIncompatibleElements) =>
+        SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull) =>
         new(Chronologer.ExtractEmbedded(PtmWeightsFile), latentFactors: 2,
-            ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(ChronologerRetentionTimePredictor.PtmSlotsFile)), sequenceHandlingMode,
+            ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)), sequenceHandlingMode,
             ParseAppliesTable(Chronologer.ReadEmbeddedText(PtmAppliesFile)));
 
     /// <summary>The factors the model predicts, after the length factor.</summary>
