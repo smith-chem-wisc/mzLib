@@ -189,6 +189,10 @@ public class TestChronologerSteepness
     [TestCase("PEPTIDER[Common Biological:Citrullination on R]K", "PEPTIDERK")]
     [TestCase("PEPS[Common Biological:Phosphorylation on S]IDEK", "PEPSIDEK")]
     [TestCase("[Multiplex Label:TMT18 on X]PEPS[Common Biological:Phosphorylation on S]IDEK[Multiplex Label:TMT18 on K]", "PEPSIDEK")]
+    // Switched off against the ChronologerPtm weights the model ships beside, where an earlier table read the same rule
+    // against the round before them and switched both on
+    [TestCase("[Multiplex Label:TMT18 on X]PEPTK[Common Biological:Acetylation on K]IDER", "PEPTKIDER")]
+    [TestCase("PEPTIDEK[Trypsin Digested:GG (Ubiquitination Site) on K]GR", "PEPTIDEKGR")]
     public void TheShippedModelKeepsThePlainCalibrationWhereItsTestSplitSaidSo(string fullSequence, string baseSequence)
     {
         using var steepness = ChronologerSteepnessPredictor.CreatePtm();
