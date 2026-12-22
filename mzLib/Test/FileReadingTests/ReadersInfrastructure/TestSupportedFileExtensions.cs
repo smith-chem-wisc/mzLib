@@ -71,6 +71,7 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut_PG_Pivot_Report.tsv", SupportedFileType.SpectronautPivotReport);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut_PTMSiteReport.tsv", SupportedFileType.SpectronautPtmSiteReport);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut19_ConditionSetup.tsv", SupportedFileType.SpectronautConditionSetup);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut19_candidates.tsv", SupportedFileType.SpectronautCandidates);
         }
 
         private static IEnumerable<SupportedFileType> EnumTestCases() => Enum.GetValues<SupportedFileType>();
