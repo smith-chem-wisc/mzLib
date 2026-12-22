@@ -4,8 +4,12 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Omics.Modifications;
 using Proteomics;
+using Proteomics.ProteolyticDigestion;
+using UsefulProteomicsDatabases;
 using UsefulProteomicsDatabases.Annotation;
+using UsefulProteomicsDatabases.EntrapmentGeneration;
 using UsefulProteomicsDatabases.GeneOntology;
 
 namespace Test.FileReadingTests
@@ -67,6 +71,35 @@ namespace Test.FileReadingTests
 
         private static GoAnnotationGroup Group(string members, bool contaminant = false, double q = 0.001, string name = null) =>
             new(name ?? members, members.Split('|'), false, contaminant, q);
+
+        /// <summary>
+        /// A database the entrapment generator wrote and the loader read back, both given
+        /// <paramref name="entrapmentIdentifier"/>: P10000, a nuclear target; its shuffled partner, with P10000's GO
+        /// copied onto it as older generators did; and Q99999, a GAPDH taken as a foreign-proteome entry.
+        /// </summary>
+        internal static List<Protein> GeneratedDatabase(string entrapmentIdentifier)
+        {
+            var target = new Protein("SYKALADQMNLLLSKGGVDTTPFAWENDRQISTLGGYK", "P10000",
+                databaseReferences: new List<DatabaseReference> { Go(Nucleus, "ECO:0000314") });
+            var gapdh = new Protein("MVRVAINGFGRIGRLVMRIALSRPNVEVVALNDPFITNDYAAYMFK", "Q99999",
+                databaseReferences: new List<DatabaseReference> { Go(Gapdh, "ECO:0000269") });
+            var shuffled = new Protein(EntrapmentProteinGenerator.Create(target, new DigestionParams("trypsin"),
+                    new HashSet<string>(), entrapmentIdentifier: entrapmentIdentifier),
+                databaseReferences: target.DatabaseReferences.ToList());
+            var foreign = EntrapmentProteinGenerator.CreateForeign(gapdh, entrapmentIdentifier);
+
+            string path = Path.Combine(TestContext.CurrentContext.WorkDirectory, $"GoGeneratedEntrapment_{Guid.NewGuid():N}.xml");
+            try
+            {
+                ProteinDbWriter.WriteXmlDatabase(null, new List<Protein> { target, shuffled, foreign }, path);
+                return ProteinDbLoader.LoadProteinXML(path, true, DecoyType.None, new List<Modification>(), false,
+                    new List<string>(), out _, entrapmentIdentifier: entrapmentIdentifier);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
 
         // ---- (c) the member resolver: presence in the database only, no GO ----
 
@@ -164,6 +197,40 @@ namespace Test.FileReadingTests
             Assert.That(resolver.Resolve("P1").IsEntrapment, Is.False);
         }
 
+        [TestCase("Random")]
+        [TestCase("Trap")]
+        [TestCase("Trap_foreign")]
+        public void Resolver_Entrapment_AbsentFromTheDatabase_IsLabelledUnderTheDatabasesIdentifier(string identifier)
+        {
+            // Nothing in the database marks these members, so only their names can: another fold of P10000's partner,
+            // a foreign entry, and a partner under the default identifier, which marks entrapment whatever is given.
+            var absent = new[] { $"{identifier}_P10000_f1", $"{identifier}_foreign_Q88888", "Random_P10000_f1" };
+            var resolver = new MemberResolver(GeneratedDatabase(identifier), identifier);
+
+            foreach (string member in absent)
+            {
+                Assert.That(resolver.Resolve(member),
+                    Is.EqualTo(new MemberResolution(member, null, MemberResolutionKind.NoEntry, true, null)), member);
+            }
+            Assert.That(resolver.Resolve("P20000").IsEntrapment, Is.False);
+            Assert.That(resolver.Resolve("P10000").IsEntrapment, Is.False);
+        }
+
+        [Test]
+        public void Resolver_EntrapmentIdentifier_ChangesTheLabelOnly()
+        {
+            var database = GeneratedDatabase("Trap");
+            var members = database.Select(p => p.Accession)
+                .Concat(new[] { "P10000-2", "P10000_A20T", "Trap_P10000_f1", "Trap_foreign_Q88888", "Q9ZZZ9" }).ToList();
+
+            var withIt = new MemberResolver(database, "Trap").ResolveAll(members);
+            var withoutIt = new MemberResolver(database).ResolveAll(members);
+
+            Assert.That(withIt.Select(r => r with { IsEntrapment = false }), Is.EqualTo(withoutIt.Select(r => r with { IsEntrapment = false })));
+            Assert.That(withIt.Where(r => r.IsEntrapment).Select(r => r.Accession), Is.EqualTo(new[]
+                { "Trap_P10000_f0", "Trap_P10000_f1", "Trap_foreign_Q88888", "Trap_foreign_Q99999" }));
+        }
+
         [Test]
         public void Resolver_DecoysAreNotEntries()
         {
@@ -186,6 +253,8 @@ namespace Test.FileReadingTests
             Assert.Throws<ArgumentNullException>(() => new MemberResolver(null));
             Assert.Throws<ArgumentException>(() => new MemberResolver(Array.Empty<Protein>()).Resolve(""));
             Assert.Throws<ArgumentNullException>(() => new MemberResolver(Array.Empty<Protein>()).ResolveAll(null));
+            Assert.Catch<ArgumentException>(() => new MemberResolver(Array.Empty<Protein>(), ""));
+            Assert.Catch<ArgumentException>(() => new MemberResolver(Array.Empty<Protein>(), null));
         }
 
         // ---- (a) a database's direct annotations ----
@@ -269,6 +338,42 @@ namespace Test.FileReadingTests
             Assert.That(rows.Where(r => r.Accession == "Random_foreign_Q99999").Select(r => r.GoId), Is.EqualTo(new[] { Gapdh }));
             Assert.That(rows.Where(r => r.Accession == "P04406").Select(r => r.GoId), Is.EqualTo(new[] { Nucleus }));
             Assert.That(annotation.UnresolvedGoIds, Is.Empty);
+        }
+
+        [TestCase("Random")]
+        [TestCase("Trap")]
+        [TestCase("Trap_foreign")] // its shuffled partner is Trap_foreign_P10000_f0, which must not read as a foreign entry
+        public void Accession_GeneratedDatabase_ForeignKeepsItsOwnTerms_ShuffledHasNone(string identifier)
+        {
+            var rows = new GoAccessionAnnotation(_go, GeneratedDatabase(identifier), DbSha, entrapmentIdentifier: identifier).Rows();
+
+            Assert.That(rows.Select(r => (r.Accession, r.GoId)), Is.EquivalentTo(new[]
+            {
+                ("P10000", Nucleus),
+                ($"{identifier}_P10000_f0", (string)null),
+                ($"{identifier}_foreign_Q99999", Gapdh),
+            }));
+        }
+
+        [TestCase("Trap_X_foreign_1_f0", "Trap", false)] // a shuffled partner whose target's accession holds the marker
+        [TestCase("trap_foreign_Q99999", "Trap", false)] // not as the generator spells it
+        [TestCase("Trap_foreign_Q99999", "Random", true)] // marked by the loader, under an identifier the caller did not give
+        [TestCase("Random_P10000_f0", "Trap", false)] // the default identifier still marks entrapment when another is given
+        [TestCase("Random_foreign_Q99999", "Trap", false)] // foreign under the default identifier, not under the one given
+        public void Accession_EntrapmentNotShownToBeForeignUnderTheIdentifier_IsATermlessRow(string accession, string identifier, bool marked)
+        {
+            var protein = new Protein("PEPTIDEK", accession, isEntrapment: marked,
+                databaseReferences: new List<DatabaseReference> { Go(Nucleus) });
+            var rows = new GoAccessionAnnotation(_go, new[] { protein }, DbSha, entrapmentIdentifier: identifier).Rows();
+
+            Assert.That(rows.Select(r => r.GoId), Is.EqualTo(new string[] { null }));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void Accession_RefusesAMissingEntrapmentIdentifier(string identifier)
+        {
+            Assert.Catch<ArgumentException>(() => new GoAccessionAnnotation(_go, Array.Empty<Protein>(), DbSha, entrapmentIdentifier: identifier));
         }
 
         // ---- round trips ----
