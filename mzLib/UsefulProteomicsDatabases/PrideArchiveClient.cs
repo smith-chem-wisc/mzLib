@@ -1395,12 +1395,18 @@ namespace UsefulProteomicsDatabases
         private async Task<IReadOnlyList<string>> DownloadCheckedAsync(string accession, string destinationDirectory,
             List<PrideArchiveFile> selected, bool overwrite, bool verifyMd5, CancellationToken cancellationToken)
         {
-            var downloadedPaths = new List<string>();
             if (selected.Count == 0)
-                return downloadedPaths;
+                return Array.Empty<string>();
 
             IReadOnlyDictionary<string, PrideFileChecksum> checksums =
                 await GetFileChecksumsAsync(accession, cancellationToken).ConfigureAwait(false);
+            return await DownloadCheckedAsync(destinationDirectory, selected, checksums, overwrite, verifyMd5, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<IReadOnlyList<string>> DownloadCheckedAsync(string destinationDirectory, List<PrideArchiveFile> selected,
+            IReadOnlyDictionary<string, PrideFileChecksum> checksums, bool overwrite, bool verifyMd5, CancellationToken cancellationToken)
+        {
+            var downloadedPaths = new List<string>();
             foreach (PrideArchiveFile file in selected)
             {
                 cancellationToken.ThrowIfCancellationRequested();

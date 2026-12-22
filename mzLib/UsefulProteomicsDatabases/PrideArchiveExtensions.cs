@@ -194,6 +194,45 @@ namespace UsefulProteomicsDatabases
                 && normalized.Any(ext => f.FileName.EndsWith(ext, StringComparison.OrdinalIgnoreCase)));
         }
 
+        private static readonly string[] SdrfExtensions = { ".tsv", ".txt", ".csv", ".xlsx", ".sdrf" };
+
+        /// <summary>
+        /// Whether <paramref name="file"/> is offered as an SDRF: PRIDE files it as "EXPERIMENTAL DESIGN", or its name contains
+        /// "sdrf" and ends .tsv, .txt, .csv, .xlsx or .sdrf (any case).
+        /// </summary>
+        /// <remarks>
+        /// Both are needed: PRIDE files some submitters' SDRFs as "OTHER" (PXD073954's <c>HEK_RiboTag_SDRF.tsv</c>). The endings
+        /// leave out files made from an SDRF, such as <c>sdrf_openms_design_msstats_in.csv.gz</c>. A match is not proof:
+        /// PXD082794's <c>SDRF.csv</c> is a list of sample names, so check what is in the file.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="file"/> is null.</exception>
+        public static bool IsSdrf(this PrideArchiveFile file)
+        {
+            if (file == null)
+                throw new ArgumentNullException(nameof(file));
+            return string.Equals(file.FileCategory?.Value, "EXPERIMENTAL DESIGN", StringComparison.OrdinalIgnoreCase)
+                || (file.FileName != null
+                    && file.FileName.Contains("sdrf", StringComparison.OrdinalIgnoreCase)
+                    && SdrfExtensions.Any(e => file.FileName.EndsWith(e, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        /// <summary>
+        /// Whether <paramref name="file"/> is an SDRF PRIDE added after submission, rather than the submitter's own. PRIDE has no
+        /// field for this; it is read from the name PRIDE gives them, <c>PXD012345_community_annotated.sdrf.tsv</c>.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="file"/> is null.</exception>
+        public static bool IsCommunityAnnotatedSdrf(this PrideArchiveFile file)
+        {
+            if (file == null)
+                throw new ArgumentNullException(nameof(file));
+            return file.FileName != null && file.FileName.EndsWith("_community_annotated.sdrf.tsv", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The files of a manifest that are offered as an SDRF (<see cref="IsSdrf"/>), in manifest order (nulls ignored).</summary>
+        /// <exception cref="ArgumentNullException">The sequence is null.</exception>
+        public static IEnumerable<PrideArchiveFile> WhereSdrf(this IEnumerable<PrideArchiveFile> files) =>
+            (files ?? throw new ArgumentNullException(nameof(files))).Where(f => f != null && f.IsSdrf());
+
         /// <summary>The total size in bytes of the files in a manifest (nulls ignored).</summary>
         /// <exception cref="ArgumentNullException">The sequence is null.</exception>
         public static long TotalSizeBytes(this IEnumerable<PrideArchiveFile> files)
