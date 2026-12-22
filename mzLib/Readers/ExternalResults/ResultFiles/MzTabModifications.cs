@@ -43,11 +43,65 @@ internal static class MzTabModifications
     internal sealed record Placed(Dictionary<int, Modification> Mods, IReadOnlyList<MzTabUnresolvedModification> Unresolved);
 
     /// <summary>
+    /// Whether a PSM's peptide starts and ends its proteins, as their pre, post and start say. Null where they do not
+    /// say, or where the proteins disagree. It decides a fixed modification declared at "Protein N-term" or
+    /// "Protein C-term".
+    /// </summary>
+    /// <remarks>
+    /// A peptide starts its protein when pre is "-" or start is 1, and also when pre is "M" at start 2. MaxQuant puts its
+    /// "Protein N-term" modifications on the peptide that is left when the initiator Met is removed: in PXD011194,
+    /// N-terminal acetyl sits on MAAIRDYK (pre "-", start 1) and on ADFLLRPIK (pre "M", start 2). A peptide ends its
+    /// protein when post is "-".
+    /// </remarks>
+    /// <param name="StartsProtein">True when the peptide starts every protein it lies in, false when it starts none.</param>
+    /// <param name="EndsProtein">True when the peptide ends every protein it lies in, false when it ends none.</param>
+    internal readonly record struct ProteinTermini(bool? StartsProtein, bool? EndsProtein)
+    {
+        internal static ProteinTermini Of(IEnumerable<MzTabPsmProtein> proteins)
+        {
+            var list = proteins as IReadOnlyCollection<MzTabPsmProtein> ?? proteins.ToList();
+            return new ProteinTermini(Agreed(list.Select(Starts)), Agreed(list.Select(Ends)));
+        }
+
+        private static bool? Starts(MzTabPsmProtein protein)
+        {
+            if (protein.Pre == "-" || protein.Start == 1)
+            {
+                return true;
+            }
+
+            if (protein.Start == null)
+            {
+                // A residue before the peptide is not the protein's start, unless it is an initiator Met
+                return protein.Pre == null || protein.Pre.Equals("M", StringComparison.OrdinalIgnoreCase) ? null : false;
+            }
+
+            if (protein.Start == 2)
+            {
+                return protein.Pre == null ? null : protein.Pre.Equals("M", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return false;
+        }
+
+        private static bool? Ends(MzTabPsmProtein protein) => protein.Post == null ? null : protein.Post == "-";
+
+        private static bool? Agreed(IEnumerable<bool?> values)
+        {
+            var distinct = values.Distinct().Take(2).ToList();
+            return distinct.Count == 1 ? distinct[0] : null;
+        }
+    }
+
+    /// <summary>
     /// The modifications of <paramref name="cell"/> placed on <paramref name="baseSequence"/>, and the entries that
     /// could not be. When <paramref name="metadata"/> says the producer leaves fixed modifications out of its rows, the
     /// declared fixed modifications are added at every site the row leaves unmodified, or reported where they cannot be.
     /// </summary>
-    internal static Placed Place(string? cell, string baseSequence, MzTabMetadata metadata, UnimodModificationLookup lookup)
+    /// <param name="termini">Whether the peptide starts and ends its proteins, for a fixed modification declared at a
+    /// protein terminus. Unknown by default.</param>
+    internal static Placed Place(string? cell, string baseSequence, MzTabMetadata metadata, UnimodModificationLookup lookup,
+        ProteinTermini termini = default)
     {
         var mods = new Dictionary<int, Modification>();
         var unresolved = new List<MzTabUnresolvedModification>();
@@ -72,7 +126,7 @@ internal static class MzTabModifications
 
         if (metadata.OmitsFixedModificationsFromPsms)
         {
-            AddFixedModifications(metadata, baseSequence, mods, unresolved, lookup);
+            AddFixedModifications(metadata, baseSequence, termini, mods, unresolved, lookup);
         }
 
         return new Placed(mods, unresolved.ToArray());
@@ -247,7 +301,7 @@ internal static class MzTabModifications
     /// the row leaves unmodified. A declaration that cannot be applied is reported, so the PSM is not taken for
     /// fully resolved without it.
     /// </summary>
-    private static void AddFixedModifications(MzTabMetadata metadata, string baseSequence,
+    private static void AddFixedModifications(MzTabMetadata metadata, string baseSequence, ProteinTermini termini,
         Dictionary<int, Modification> mods, List<MzTabUnresolvedModification> unresolved, UnimodModificationLookup lookup)
     {
         foreach (var declaration in metadata.FixedModifications)
@@ -259,7 +313,7 @@ internal static class MzTabModifications
 
             string name = $"fixed_mod[{declaration.Index}]";
             var locations = new List<int>();
-            if (FixedModificationLocations(declaration, baseSequence, locations) is { } siteReason)
+            if (FixedModificationLocations(declaration, baseSequence, termini, locations) is { } siteReason)
             {
                 unresolved.Add(new MzTabUnresolvedModification(name, siteReason));
                 continue;
@@ -304,16 +358,18 @@ internal static class MzTabModifications
     /// <remarks>
     /// mzTab names a terminus in the site ("N-term", "C-term") or a residue, and qualifies it in the position:
     /// "Anywhere", "Any N-term", "Any C-term", "Protein N-term" or "Protein C-term". A residue at "Any N-term" applies
-    /// only when the peptide starts with it, and is placed at the N-terminus. A protein terminus is reported: whether a
-    /// peptide starts or ends its protein is not in the modifications, and a PSM can lie in several proteins.
+    /// only when the peptide starts with it, and is placed at the N-terminus. A protein terminus applies as the peptide's
+    /// terminus when <paramref name="termini"/> says the peptide starts (or ends) every protein it lies in, and not at all
+    /// when it starts (or ends) none. It is reported when pre, post and start do not say, or the proteins disagree.
     /// </remarks>
     private static string? FixedModificationLocations(MzTabModificationDeclaration declaration, string baseSequence,
-        List<int> locations)
+        ProteinTermini termini, List<int> locations)
     {
         string site = declaration.Site?.Trim() ?? "";
         string position = declaration.Position?.Trim() ?? "";
 
         char terminus;
+        bool onThisPeptide = true;
         if (position.Length == 0 || position.Equals("Anywhere", StringComparison.OrdinalIgnoreCase))
         {
             terminus = ' ';
@@ -326,9 +382,18 @@ internal static class MzTabModifications
         {
             terminus = 'C';
         }
-        else if (position.StartsWith("Protein ", StringComparison.OrdinalIgnoreCase))
+        else if (position.Equals("Protein N-term", StringComparison.OrdinalIgnoreCase)
+                 || position.Equals("Protein C-term", StringComparison.OrdinalIgnoreCase))
         {
-            return $"the position {position} depends on where the peptide lies in its protein, which this reader does not check";
+            terminus = char.ToUpperInvariant(position["Protein ".Length]);
+            bool? lies = terminus == 'N' ? termini.StartsProtein : termini.EndsProtein;
+            if (lies is not bool known)
+            {
+                return $"the position {position} depends on where the peptide lies in its proteins, and their "
+                       + (terminus == 'N' ? "pre and start do" : "post does") + " not settle it";
+            }
+
+            onThisPeptide = known;
         }
         else
         {
@@ -343,13 +408,22 @@ internal static class MzTabModifications
                 return $"the site {site} does not lie at the position {position}";
             }
 
-            locations.Add(siteTerminus == 'N' ? 0 : baseSequence.Length + 1);
+            if (onThisPeptide)
+            {
+                locations.Add(siteTerminus == 'N' ? 0 : baseSequence.Length + 1);
+            }
+
             return null;
         }
 
         if (site.Length != 1 || !char.IsLetter(site[0]))
         {
             return site.Length == 0 ? "the declaration has no site" : $"the site {site} is not a residue, N-term or C-term";
+        }
+
+        if (!onThisPeptide)
+        {
+            return null;
         }
 
         char residue = char.ToUpperInvariant(site[0]);
