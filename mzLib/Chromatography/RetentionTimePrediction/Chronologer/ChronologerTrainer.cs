@@ -239,9 +239,11 @@ public static class ChronologerTrainer
         options ??= new ChronologerTrainingOptions();
         ValidateOptions(options);
 
+        // Encoding does not depend on the weights: the published ones serve, in the vocabulary the slot map needs. The start
+        // weights can have another width, which a one-output predictor cannot load.
         using var encoder = userSlots is null
-            ? new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath)
-            : new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, startWeightsPath, userSlots);
+            ? new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull)
+            : new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, null, userSlots);
         var encoded = new List<(long[] Tokens, double[] Targets)>(examples.Count);
         int refused = 0;
         foreach (var example in examples)
