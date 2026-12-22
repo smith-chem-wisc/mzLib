@@ -132,3 +132,6 @@ mzLib/Test/Quantification/Differential/ReferenceData/PXD050610_cut_*.tsv -text
 # CASANOVO_PROVENANCE.md beside them. Kept as Casanovo wrote it.
 ###############################################################################
 mzLib/Test/FileReadingTests/ExternalFileTypes/Casanovo_5.2.2*.mztab -text
+# MaxQuant tables cut from CC0 PRIDE deposits, see
+# mzLib/Test/FileReadingTests/ExternalFileTypes/MaxQuant/MAXQUANT_PROVENANCE.md. Kept as MaxQuant wrote them (CRLF).
+mzLib/Test/FileReadingTests/ExternalFileTypes/MaxQuant/* -text

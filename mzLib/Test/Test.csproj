@@ -630,6 +630,24 @@
     <None Update="FileReadingTests\ExternalFileTypes\DiaNn2_report.parquet">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant2.1.0.0_PXD064681_msms.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant2.1.0.0_PXD064681_evidence.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant2.6.5.0_PXD058611_msms.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant2.6.5.0_PXD058611_evidence.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant1.5.1.2_PXD036532_msms.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant1.5.1.2_PXD036532_evidence.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="FileReadingTests\ExternalFileTypes\Spectronaut19_PG_Report.tsv">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

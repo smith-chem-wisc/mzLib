@@ -56,7 +56,9 @@ namespace Readers
         SpectronautTricReport,
         SpectronautPivotReport,
         SpectronautPtmSiteReport,
-        SpectronautConditionSetup
+        SpectronautConditionSetup,
+        MaxQuantMsms,
+        MaxQuantEvidence
     }
 
     public static class SupportedFileTypeExtensions
@@ -137,6 +139,9 @@ namespace Readers
                 // The same extension as CasanovoMzTab: ParseFileType tells them apart by content
                 SupportedFileType.MzTab => ".mztab",
                 SupportedFileType.MzTabGz => ".mztab.gz",
+                // MaxQuant's own names, but authors rename tables in deposits, so they are recognized by the header
+                SupportedFileType.MaxQuantMsms => "msms.txt",
+                SupportedFileType.MaxQuantEvidence => "evidence.txt",
                 // Spectronaut writes several report grains under the same "_Report.tsv" name (and as tab-text .xls or,
                 // from Spectronaut 10, comma .csv), so like DIA-NN's these are conventional names only: the grain is
                 // recognized by the header, never by the name. The TRIC, PTM site and condition setup names are
@@ -321,6 +326,13 @@ namespace Readers
                             if (line != null && line.StartsWith("#theoretical_digest", StringComparison.InvariantCultureIgnoreCase))
                                 return SupportedFileType.PytheasResult;
                         }
+
+                        // MaxQuant's tables, by header: authors rename them in deposits (proteinGroups_Urea.txt)
+                        switch (MaxQuantTables.Sniff(MaxQuantTables.ReadHeader(filePath)))
+                        {
+                            case MaxQuantTable.Msms: return SupportedFileType.MaxQuantMsms;
+                            case MaxQuantTable.Evidence: return SupportedFileType.MaxQuantEvidence;
+                        }
                     }
                     if (filePath.EndsWith(SupportedFileType.CruxResult.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.CruxResult;
@@ -425,6 +437,8 @@ namespace Readers
                 SupportedFileType.SiteOccupancyTsv => typeof(SiteOccupancyFile),
                 SupportedFileType.MzTab => typeof(MzTabFile),
                 SupportedFileType.MzTabGz => typeof(MzTabFile),
+                SupportedFileType.MaxQuantMsms => typeof(MaxQuantMsmsFile),
+                SupportedFileType.MaxQuantEvidence => typeof(MaxQuantEvidenceFile),
                 SupportedFileType.SpectronautProteinGroupReport => typeof(SpectronautProteinGroupReportFile),
                 SupportedFileType.SpectronautPrecursorReport => typeof(SpectronautPrecursorReportFile),
                 SupportedFileType.SpectronautTricReport => typeof(SpectronautTricReportFile),
