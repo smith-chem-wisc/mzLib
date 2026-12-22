@@ -65,7 +65,7 @@ namespace UsefulProteomicsDatabases
         public int MaxPages { get; init; } = 10000;
 
         /// <summary>
-        /// The longest keyword <see cref="SearchProjectsAsync"/> will send. PRIDE answers a very long
+        /// The longest keyword <see cref="SearchProjectsAsync(string, int, CancellationToken)"/> will send. PRIDE answers a very long
         /// keyword with HTTP 500 rather than a 400 or a 414 (observed at 2000 characters on
         /// 2026-08-21; 500 characters still answered 200), and a 500 is the one signature that cannot
         /// be told apart from an outage — <c>ExternalServiceTestHelper</c> reads it as "the service is
@@ -636,12 +636,11 @@ namespace UsefulProteomicsDatabases
         /// full metadata object is wanted.
         /// </para>
         /// <para>
-        /// Only <paramref name="keyword"/> is exposed. PRIDE also accepts <c>filter</c>,
-        /// <c>sortFields</c> and <c>sortDirection</c>, but validates NONE of them: a misspelled field
-        /// or an invalid direction returns 200 with unfiltered, unsorted results (verified live
+        /// To narrow by organism, instrument and the like, use the overload that takes a
+        /// <see cref="PrideSearchFilter"/>. PRIDE also accepts <c>sortFields</c> and <c>sortDirection</c>, but
+        /// validates neither: an invalid direction returns 200 with unsorted results (verified live
         /// 2026-07-23), so a caller typo would silently produce wrong data instead of an error. Those
-        /// parameters are deferred until they can be validated in C# — an enum for the direction, a
-        /// restricted set for the sort fields — so a mistake fails here rather than at PRIDE.
+        /// two are deferred until they can be validated in C#.
         /// </para>
         /// <para>
         /// A keyword is required. PRIDE treats an absent one as "browse the whole archive" (40 000+
@@ -659,7 +658,7 @@ namespace UsefulProteomicsDatabases
         /// 37 356 projects over 374 requests and roughly 355 MB, most of the archive. PRIDE offers no
         /// compression even when asked, so none of that can be traded away. Search narrowly;
         /// <paramref name="pageSize"/> changes only how many requests it takes, never how much comes
-        /// back. Narrowing beyond a keyword needs <c>filter</c>, which is deferred for the reason above.
+        /// back. To narrow beyond a keyword, use the overload with a <see cref="PrideSearchFilter"/>.
         /// </para>
         /// <para>
         /// The keyword is free text with AND-of-prefix-token semantics, and PRIDE supports no query
@@ -712,44 +711,9 @@ namespace UsefulProteomicsDatabases
         /// <c>total_records</c> reported more remained — a broken contract rather than an outage.
         /// </exception>
         /// <exception cref="OperationCanceledException">The operation was cancelled via <paramref name="cancellationToken"/>.</exception>
-        public async Task<List<PrideProjectSearchResult>> SearchProjectsAsync(string keyword, int pageSize = 100,
-            CancellationToken cancellationToken = default)
-        {
-            if (string.IsNullOrWhiteSpace(keyword))
-                throw new ArgumentException("A search keyword is required.", nameof(keyword));
-            if (keyword.Length > MaxKeywordLength)
-                throw new ArgumentException(
-                    $"A search keyword may be at most {MaxKeywordLength} characters, but this one is {keyword.Length}. " +
-                    "PRIDE answers a very long keyword with HTTP 500, which is indistinguishable from the service " +
-                    "being down.", nameof(keyword));
-            if (pageSize <= 0)
-                throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be positive.");
-
-            List<PrideProjectSearchResult> hits = await GetAllPagesAsync<PrideProjectSearchResult>(
-                page => $"search/projects?keyword={Uri.EscapeDataString(keyword)}&pageSize={pageSize}&page={page}",
-                pageSize,
-                $"keyword '{keyword}'",
-                cancellationToken).ConfigureAwait(false);
-
-            // PRIDE pages a LIVE index with no stable cursor, so the result set can change underneath a
-            // multi-page fetch. Verified live 2026-08-21: a project left the "liver" set mid-session and
-            // every record after it shifted up one position, which moves a record from page 1 into
-            // page 0's range after page 0 was already read. Publication does the same in reverse, and
-            // then a record is served on two consecutive pages.
-            //
-            // The shared pager cannot fix this, and deliberately does not try: it refuses to treat any
-            // FIELD as a record's identity because the file manifest it was written for has no unique
-            // key, so dropping "repeats" there would drop real files. That reasoning does not carry
-            // over. A search hit HAS a real identity — its accession is the very thing a caller would
-            // use to fetch the project — so two hits sharing one are the same project, not two projects
-            // that happen to look alike. Deduping here is therefore sound where it would not be there.
-            //
-            // Only the duplicate half is fixable. A record can equally be skipped, when the window
-            // slides the other way, and nothing short of a cursor the API does not offer would catch
-            // that. It is stated in the returns docs rather than papered over.
-            var seenAccessions = new HashSet<string>(StringComparer.Ordinal);
-            return hits.Where(hit => seenAccessions.Add(hit.Accession)).ToList();
-        }
+        public Task<List<PrideProjectSearchResult>> SearchProjectsAsync(string keyword, int pageSize = 100,
+            CancellationToken cancellationToken = default) =>
+            SearchProjectsAsync(keyword, filter: null, pageSize, cancellationToken);
 
         /// <summary>
         /// Downloads a single PRIDE file's bytes to <paramref name="destinationDirectory"/>, saved under the
