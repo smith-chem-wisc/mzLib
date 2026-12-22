@@ -27,21 +27,36 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
     /// rows and appends rows like their untrained slot '0'.
     /// </param>
     /// <param name="embeddedWeights">The embedded weights to load when <paramref name="weightsPath"/> is null.</param>
+    /// <param name="outputs">
+    /// Values the model predicts per peptide: 1 for a retention time; more for a vector of peptide properties (the iRT
+    /// project's steepness factors).
+    /// </param>
+    /// <param name="newOutputLayer">
+    /// Load every weight but the output layer, and start that layer at zero: a model of another width, or for another
+    /// target, from a trained backbone (the weights' own output layer is left unread).
+    /// </param>
     public Chronologer(string? weightsPath = null, bool evalMode = true, int vocabulary = PublishedVocabulary,
-        string embeddedWeights = PublishedWeightsFile)
+        string embeddedWeights = PublishedWeightsFile, int outputs = 1, bool newOutputLayer = false)
         : base(nameof(Chronologer))
     {
         if (vocabulary is not (PublishedVocabulary or ExtendedVocabulary))
             throw new ArgumentOutOfRangeException(nameof(vocabulary), vocabulary, $"Vocabulary is {PublishedVocabulary} or {ExtendedVocabulary}.");
+        if (outputs < 1)
+            throw new ArgumentOutOfRangeException(nameof(outputs), outputs, "A model predicts at least one value.");
         seq_embed = torch.nn.Embedding(vocabulary, 64, 0);
+        output = torch.nn.Linear(52 * 64, outputs);
+        Outputs = outputs;
 
         RegisterComponents();
+        string[] skip = newOutputLayer ? new[] { "output.weight", "output.bias" } : Array.Empty<string>();
         if (weightsPath != null)
-            load(weightsPath, strict: true);
+            load(weightsPath, strict: true, skip: skip);
         else if (embeddedWeights == PublishedWeightsFile && vocabulary != PublishedVocabulary)
-            LoadPublishedIntoExtendedVocabulary();
+            LoadPublishedIntoExtendedVocabulary(skip);
         else
-            LoadEmbedded(embeddedWeights);
+            LoadEmbedded(embeddedWeights, skip);
+        if (newOutputLayer)
+            ZeroOutputLayer();
 
         if (evalMode)
         {
@@ -161,12 +176,13 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
         userSlots?.UsesExtendedSlots == true ? ExtendedVocabulary : PublishedVocabulary;
 
     /// <summary>
-    /// The published weights into an extended model: every parameter but the embedding loads as it is; the embedding keeps
-    /// the published rows, and each appended row starts as the published (untrained) slot '0'.
+    /// The published weights into an extended model: every parameter but the embedding (and any in <paramref name="skip"/>)
+    /// loads as it is; the embedding keeps the published rows, and each appended row starts as the published (untrained)
+    /// slot '0'.
     /// </summary>
-    private void LoadPublishedIntoExtendedVocabulary()
+    private void LoadPublishedIntoExtendedVocabulary(string[] skip)
     {
-        LoadEmbedded(PublishedWeightsFile, skip: "seq_embed.weight");
+        LoadEmbedded(PublishedWeightsFile, skip.Append("seq_embed.weight").ToArray());
         using var published = new Chronologer();
         using var noGrad = torch.no_grad();
         var source = published.seq_embed.weight!;
@@ -219,7 +235,18 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
     private torch.nn.Module<torch.Tensor, torch.Tensor> relu = torch.nn.ReLU(inplace: true);
     private torch.nn.Module<torch.Tensor, torch.Tensor> dropout = torch.nn.Dropout(0.01);
     private torch.nn.Module<torch.Tensor, torch.Tensor> flatten = torch.nn.Flatten(1);
-    private torch.nn.Module<torch.Tensor, torch.Tensor> output = torch.nn.Linear(52 * 64, 1);
+    private torch.nn.Module<torch.Tensor, torch.Tensor> output;
+
+    /// <summary>Values the model predicts per peptide.</summary>
+    internal int Outputs { get; }
+
+    /// <summary>A new output layer starts at zero: before training, every output is 0.</summary>
+    private void ZeroOutputLayer()
+    {
+        using var noGrad = torch.no_grad();
+        foreach (var parameter in output.parameters())
+            parameter.zero_();
+    }
 
     protected override void Dispose(bool disposing)
     {
