@@ -479,7 +479,7 @@ public sealed record SetVerdict
         double Cdf(double t) => double.IsPositiveInfinity(df) ? Normal.CDF(0, 1, t) : StudentT.CDF(0, 1, df, t);
         double Upper(double bound) => 1 - Cdf((b - bound) / se); // H0: β̄ ≤ bound
         double Lower(double bound) => Cdf((b - bound) / se);     // H0: β̄ ≥ bound
-        double tq = double.IsPositiveInfinity(df) ? Normal.InvCDF(0, 1, 1 - Alpha) : StudentT.InvCDF(0, 1, df, 1 - Alpha);
+        double tq = StudentTDistribution.Quantile(1 - Alpha, df);
         double low = b - tq * se, high = b + tq * se;
         double fm = attenuated ? f * mrnaMean!.Value : double.NaN;
         string R(double v) => v.ToString("R", CultureInfo.InvariantCulture);
