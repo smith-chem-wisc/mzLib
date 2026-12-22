@@ -58,17 +58,22 @@ namespace UsefulProteomicsDatabases.GeneOntology
         /// from its protein and lists it in <see cref="UnresolvedGoIds"/>, so one term newer than a pinned go.obo
         /// does not cost the whole run. A protein whose only terms were dropped then has no GO.
         /// </param>
+        /// <param name="entrapmentIdentifier">The entrapment identifier the database was written and loaded with. A
+        /// foreign-proteome entry is recognised, and keeps its GO, only under this one.</param>
         /// <exception cref="ArgumentNullException">ontology or annotationProteins is null.</exception>
+        /// <exception cref="ArgumentException">entrapmentIdentifier is null or empty.</exception>
         /// <exception cref="InvalidDataException">
         /// Unless <paramref name="skipUnknownGoIds"/>, a protein cites a GO id absent from the ontology release --
         /// usually a UniProt release newer than the pinned go.obo. Every missing id is named. A term that is
         /// merely obsolete is kept.
         /// </exception>
         public GoAccessionAnnotation(GeneOntologyGraph ontology, IEnumerable<Protein> annotationProteins,
-            string annotationDbSha256, bool skipUnknownGoIds = false)
+            string annotationDbSha256, bool skipUnknownGoIds = false,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             Ontology = ontology ?? throw new ArgumentNullException(nameof(ontology));
             ArgumentNullException.ThrowIfNull(annotationProteins);
+            ArgumentException.ThrowIfNullOrEmpty(entrapmentIdentifier);
             AnnotationDbSha256 = annotationDbSha256;
 
             var missing = new SortedSet<string>(StringComparer.Ordinal);
@@ -83,7 +88,7 @@ namespace UsefulProteomicsDatabases.GeneOntology
                     terms = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
                     _direct.Add(protein.Accession, terms);
                 }
-                if (OwnsNoGo(protein))
+                if (OwnsNoGo(protein, entrapmentIdentifier))
                 {
                     continue;
                 }
@@ -118,9 +123,19 @@ namespace UsefulProteomicsDatabases.GeneOntology
         /// An entrapment entry that cannot be shown to own its GO: entrapment by the loader's rule or the database's
         /// mark, and not a foreign-proteome entry. Its references are ignored, unknown ids included.
         /// </summary>
-        private static bool OwnsNoGo(Protein protein) =>
-            (protein.IsEntrapment || ProteinDbLoader.IsEntrapmentAccession(protein.Accession))
-            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _);
+        /// <remarks>
+        /// A foreign entry is recognised only by the exact form the generator gives it under
+        /// <paramref name="entrapmentIdentifier"/>. The foreign marker alone is not enough, because a shuffled partner can
+        /// hold it: Trap_X_foreign_1_f0 is the partner of target X_foreign_1. The default identifier marks entrapment
+        /// whichever identifier is given, so giving another never hands a Random_ partner its target's GO.
+        /// The identifier has to be the database's own: give Trap for a database written under Trap_foreign, and its partner
+        /// Trap_foreign_P10000_f0 has the form of a foreign entry.
+        /// </remarks>
+        private static bool OwnsNoGo(Protein protein, string entrapmentIdentifier) =>
+            (ProteinDbLoader.IsEntrapmentAccession(protein.Accession, entrapmentIdentifier)
+             || ProteinDbLoader.IsEntrapmentAccession(protein.Accession)
+             || protein.IsEntrapment)
+            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _, entrapmentIdentifier);
 
         /// <summary>The release terms were resolved against.</summary>
         public GeneOntologyGraph Ontology { get; }
