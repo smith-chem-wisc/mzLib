@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
 using Chromatography.RetentionTimePrediction;
 using Chromatography.RetentionTimePrediction.Chronologer;
@@ -38,6 +39,74 @@ public class TestChronologerPtm
 
         Assert.That(published.PredictRetentionTimeEquivalent(peptide, out _), Is.Null, "premise: the published weights refuse it");
         Assert.That(ptm.PredictRetentionTimeEquivalent(peptide, out _), Is.Not.Null.And.Matches<double?>(v => double.IsFinite(v!.Value)));
+    }
+
+    /// <summary>
+    /// The ubiquitin remnant labelled after digestion, named as mzLib's Mods.txt names it, encodes to its own slot in either
+    /// mode. Without the name, RemoveIncompatibleElements (the mode MetaMorpheus uses) would drop the remnant and encode a
+    /// bare K, with no error.
+    /// </summary>
+    [TestCase("TMT18-GG", "-PEPTIDEhGR_")]
+    [TestCase("TMT10-GG", "-PEPTIDEiGR_")]
+    public void ItEncodesTheLabelledUbiquitinRemnantToItsSlot(string remnant, string expected)
+    {
+        var peptide = new SequenceOnly($"PEPTIDEK[Trypsin Digested:{remnant} (Ubiquitination Site) on K]GR", "PEPTIDEKGR");
+        Assert.Multiple(() =>
+        {
+            foreach (var mode in new[] { SequenceConversionHandlingMode.ReturnNull, SequenceConversionHandlingMode.RemoveIncompatibleElements })
+            {
+                using var ptm = ChronologerRetentionTimePredictor.CreatePtm(mode);
+
+                Assert.That(ptm.GetFormattedSequence(peptide, out var failureReason), Is.EqualTo(expected), mode.ToString());
+                Assert.That(failureReason, Is.Null, mode.ToString());
+            }
+        });
+    }
+
+    /// <summary>A report that names the predictor (MetaMorpheus's results.txt) can tell the two sets of weights apart.</summary>
+    [Test]
+    public void ItReportsItsOwnName()
+    {
+        using var ptm = ChronologerRetentionTimePredictor.CreatePtm();
+
+        Assert.That(ptm.PredictorName, Is.EqualTo(nameof(PredictorType.ChronologerPtm)));
+    }
+
+    /// <summary>
+    /// The embedded weights load while another process holds files of their names open in the temporary directory. MetaMorpheus
+    /// runs started together collided there: the loser's predictor threw, and its PEP used a worse model with only a warning.
+    /// </summary>
+    [Test, NonParallelizable] // it moves the process's temporary directory, so as not to lock a file a real search may want
+    public void TheEmbeddedWeightsLoadWhileAnotherProcessHoldsTheirNamesInTheTemporaryDirectory()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "TestChronologerPtm_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        var original = new[] { "TMP", "TEMP", "TMPDIR" }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        try
+        {
+            foreach (string name in original.Keys)
+                Environment.SetEnvironmentVariable(name, temp);
+            Assert.That(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Is.EqualTo(temp), "premise: the temporary directory moved");
+            using var published = new FileStream(Path.Combine(temp, Chronologer.PublishedWeightsFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var ptm = new FileStream(Path.Combine(temp, ChronologerRetentionTimePredictor.PtmWeightsFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var steepness = new FileStream(Path.Combine(temp, PeptideSteepnessPredictor.PtmWeightsFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            var slots = ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(ChronologerRetentionTimePredictor.PtmSlotsFile));
+
+            Assert.Multiple(() =>
+            {
+                Assert.DoesNotThrow(() => new ChronologerRetentionTimePredictor().Dispose(), "the published weights");
+                Assert.DoesNotThrow(() => ChronologerRetentionTimePredictor.CreatePtm().Dispose(), "ChronologerPtm's weights");
+                Assert.DoesNotThrow(() => PeptideSteepnessPredictor.CreatePtm().Dispose(), "the steepness weights shipped beside ChronologerPtm's");
+                Assert.DoesNotThrow(() => new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, weightsPath: null, slots).Dispose(),
+                    "the published weights, extended for user slots");
+            });
+        }
+        finally
+        {
+            foreach (var (name, value) in original)
+                Environment.SetEnvironmentVariable(name, value);
+            Directory.Delete(temp, recursive: true);
+        }
     }
 
     [Test]

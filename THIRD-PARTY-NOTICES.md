@@ -42,6 +42,17 @@ here because NuGet consumers receive the compiled assemblies rather than this re
   (`UsefulProteomicsDatabases/Resources/taxonomy_nodes.tsv.gz`,
   `UsefulProteomicsDatabases/Resources/proteome_taxa.tsv.gz`)
 
+## PRIDE submission validation rules — `pride-submission-validation.json`
+
+- **Publisher:** EMBL-EBI PRIDE Team / PRIDE-Archive
+- **Source:** https://github.com/PRIDE-Archive/pride-resources (`guidelines/pride-submission-validation.yaml`)
+- **Pinned version:** `version: "2.4.7"`, commit `cc87830f52b2b9b210b8d35ff99258dd8191d6e3` (2026-12-07)
+- **Licence:** Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+- **Changes:** converted from YAML to JSON (comments dropped, anchors expanded); the content is otherwise
+  PRIDE's. The YAML itself is kept beside it in the repository and is not shipped.
+- **Embedded in:** `UsefulProteomicsDatabases.dll`
+  (`UsefulProteomicsDatabases/Resources/pride-submission-validation.json`)
+
 ---
 
 # Redistributed native libraries
@@ -163,8 +174,30 @@ two files rather than needing macOS and Linux equivalents of them.
   64 rows, for modifications the published alphabet lacks (the slot map); GG on K was retrained with two TMT-labelled forms added;
   methylation on K and R was retrained without ester-like calls; and slots for formylation on K and N-ethylmaleimide on C were added.
   The Chronologer authors have not reviewed or endorsed this adaptation.
-- **Published:** with the training deposits, the licence and a statement of the changes, at https://doi.org/10.5281/zenodo.25065418
-  (the record's every version; one version per set of weights).
+- **Published:** with the training deposits, the licence and a statement of the changes. These weights are version 2.0,
+  https://doi.org/10.5281/zenodo.25166734; every version of the record, one per set of weights, is at
+  https://doi.org/10.5281/zenodo.25065418.
+- **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
+  prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
+
+## ChronologerPtm steepness model — `Chronologer_PTM_steepness_r4_20261207_TorchSharp.dat` and its tables
+
+- **Publisher:** Smith Lab, University of Wisconsin–Madison, adapting Chronologer (Searle Lab, above) by way of
+  ChronologerPtm (above).
+- **Licence:** Apache-2.0, as Chronologer's weights.
+- **Embedded in:** `Chromatography.dll` (`Chromatography/RetentionTimePrediction/Chronologer/`): the weights, the slot map they
+  were trained with (`Chronologer_PTM_steepness_r4_20261207.slots.tsv`) and the table of the modification classes they are
+  switched on for (`Chronologer_PTM_steepness_r4_20261207.applies.tsv`), loaded by `PeptideSteepnessPredictor.CreatePtm`.
+- **What was changed:** ChronologerPtm's backbone (round 4 of the iRT project's fine-tuning, the round before the weights
+  above) with its one-value output layer replaced by a two-value one, trained with `ChronologerTrainer.FineTuneVectors` on how
+  each peptide's retention residual changes from run to run across public ProteomeXchange deposits reanalysed by MetaMorpheus.
+  It predicts no retention time: its two values are covariates for a run's calibration
+  (`IrtCalibration.FitWithCovariates`), a peptide's sensitivity to the gradient's steepness. Its slot map is ChronologerPtm's
+  of that round, so it is narrower than the one shipped with the weights above. The Chronologer authors have not reviewed or
+  endorsed this adaptation.
+- **Published:** with the training deposits, the licence and a statement of the changes, beside the ChronologerPtm weights.
+  These weights are version 2.1, https://doi.org/10.5281/zenodo.25500000; every version of the record is at
+  https://doi.org/10.5281/zenodo.25065418.
 - **Citation:** Chronologer's, above: Wilburn, D. B. et al. Deep learning from harmonized peptide libraries enables retention time
   prediction of diverse post translational modifications. *bioRxiv* (2023), https://doi.org/10.1101/2023.05.30.542978.
 

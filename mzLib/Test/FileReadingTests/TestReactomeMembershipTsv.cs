@@ -18,7 +18,7 @@ namespace Test.FileReadingTests
     {
         private const string Head =
             "#!reactome_membership_format 1\n" +
-            "#!definition kegg:DEF-REACTOME-MEMBERSHIP v1\n" +
+            "#!definition kegg:DEF-REACTOME-MEMBERSHIP v2\n" +
             "#!annotation_db_sha256 0123abcd\n" +
             "accession\torganism\tpathway_id\tmolecule\tsequence_accession\tinherited\tstatus\n";
 
@@ -65,7 +65,7 @@ namespace Test.FileReadingTests
             var table = ReactomeMembershipTsv.Read(WriteFile("t1.tsv", w => ReactomeMembershipTsv.Write(w, annotation)));
 
             Assert.That(table.Header["reactome_membership_format"], Is.EqualTo("1"));
-            Assert.That(table.Header["definition"], Is.EqualTo("kegg:DEF-REACTOME-MEMBERSHIP v1"));
+            Assert.That(table.Header["definition"], Is.EqualTo("kegg:DEF-REACTOME-MEMBERSHIP v2"));
             Assert.That(table.Header["annotation_db_sha256"], Is.EqualTo(DbSha));
             Assert.That(table.Header["species_codes"], Is.EqualTo("NCBITaxon:9606=HSA"));
             Assert.That(table.Header["unvalidated_organisms"], Is.EqualTo("NCBITaxon:10116=3;NCBITaxon:559292=1;NCBITaxon:9031=12"));
@@ -104,6 +104,7 @@ namespace Test.FileReadingTests
         [TestCase(ReactomeMembershipStatus.Annotated, "annotated")]
         [TestCase(ReactomeMembershipStatus.NoReference, "no_reference")]
         [TestCase(ReactomeMembershipStatus.SpeciesNotCovered, "species_not_covered")]
+        [TestCase(ReactomeMembershipStatus.ShuffledEntrapment, "shuffled_entrapment")]
         public void StatusName_IsLowercaseSnake(ReactomeMembershipStatus status, string name)
         {
             Assert.That(ReactomeMembershipTsv.StatusName(status), Is.EqualTo(name));
@@ -184,6 +185,7 @@ namespace Test.FileReadingTests
         [TestCase("P1\tNCBITaxon:9606\tR-HSA-1\t\t\tfalse\tannotated_ish\n", "status 'annotated_ish'")]
         [TestCase("P1\tNCBITaxon:9606\t\t\t\t\tannotated\n", "carries no pathway")]
         [TestCase("P1\tNCBITaxon:9606\tR-HSA-1\t\t\tfalse\tno_reference\n", "carries a pathway")]
+        [TestCase("Random_P1_f0\tNCBITaxon:9606\tR-HSA-1\t\t\tfalse\tshuffled_entrapment\n", "carries a pathway")]
         [TestCase("P1\tNCBITaxon:9606\tR-HSA-1\t\t\tfalse\tannotated\nP1\tNCBITaxon:9606\t\t\t\t\tno_reference\n", "pathway-less row and another row")]
         [TestCase("P1\tNCBITaxon:9606\t\t\t\t\tno_reference\nP1\tNCBITaxon:9606\tR-HSA-1\t\t\tfalse\tannotated\n", "pathway-less row and another row")]
         [TestCase("P1\tNCBITaxon:9606\tR-HSA-1\tP1-2\tQ9\tfalse\tannotated\n", "sequence_accession 'Q9'")]
@@ -209,7 +211,7 @@ namespace Test.FileReadingTests
         [TestCase("#!reactome_membership_format 2\n#!definition kegg:DEF-REACTOME-MEMBERSHIP v1\n#!annotation_db_sha256 x\n", "must be 1")]
         [TestCase("#!reactome_membership_format 1\n#!annotation_db_sha256 x\n", "'definition' is missing")]
         [TestCase("#!reactome_membership_format 1\n#!definition kegg:DEF-REACTOME-MEMBERSHIP v1\n", "'annotation_db_sha256' is missing")]
-        [TestCase("#!reactome_membership_format 1\n#!definition kegg:DEF-REACTOME-MEMBERSHIP v2\n#!annotation_db_sha256 x\n", "definition")]
+        [TestCase("#!reactome_membership_format 1\n#!definition kegg:DEF-REACTOME-MEMBERSHIP v1\n#!annotation_db_sha256 x\n", "definition must be 'kegg:DEF-REACTOME-MEMBERSHIP v2'")]
         [TestCase("#!reactome_membership_format 1\n#!definition kegg:DEF-REACTOME-MEMBERSHIP v1\n#!annotation_db_sha256 x\n#!organism NCBITaxon:9606\n", "unknown header key 'organism'")]
         public void Readers_RefuseAHeader(string header, string fragment)
         {
@@ -226,7 +228,8 @@ namespace Test.FileReadingTests
                 "P1\tNCBITaxon:9606\tR-HSA-1\tP1-2\tP1\tfalse\tannotated\n" +
                 "P1\tNCBITaxon:9606\tR-HSA-1\tP1-3\tP1-3\tfalse\tannotated\n" +
                 "P1-4\tNCBITaxon:9606\tR-HSA-2\t\t\ttrue\tannotated\n" +
-                "P2\t\t\t\t\t\tspecies_not_covered\n");
+                "P2\t\t\t\t\t\tspecies_not_covered\n" +
+                "Random_P1_f0\tNCBITaxon:9606\t\t\t\t\tshuffled_entrapment\n");
 
             var rows = ReactomeMembershipTsv.Read(path).Rows;
 
@@ -236,6 +239,7 @@ namespace Test.FileReadingTests
                 new ReactomeMembershipRow("P1", "NCBITaxon:9606", "R-HSA-1", "P1-3", "P1-3", false, ReactomeMembershipStatus.Annotated),
                 new ReactomeMembershipRow("P1-4", "NCBITaxon:9606", "R-HSA-2", null, null, true, ReactomeMembershipStatus.Annotated),
                 new ReactomeMembershipRow("P2", null, null, null, null, null, ReactomeMembershipStatus.SpeciesNotCovered),
+                new ReactomeMembershipRow("Random_P1_f0", "NCBITaxon:9606", null, null, null, null, ReactomeMembershipStatus.ShuffledEntrapment),
             }));
         }
 

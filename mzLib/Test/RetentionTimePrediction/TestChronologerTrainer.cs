@@ -274,4 +274,114 @@ public class TestChronologerTrainer
         Assert.That(actual[0], Is.EqualTo(expected[0]).Within(1e-5), "residue slot");
         Assert.That(actual[1], Is.EqualTo(expected[1]).Within(1e-5), "N-terminal slot");
     }
+
+    /// <summary>
+    /// A model with several outputs, started from a one-output model's backbone, as D22's steepness factors start from
+    /// ChronologerPtm's: its new output layer learns each target.
+    /// </summary>
+    [Test]
+    public void AVectorModelLearnsEachTargetFromAScalarBackbone()
+    {
+        var peptides = Peptides(256, 11);
+        var examples = peptides.Select(p => new ChronologerVectorTrainingExample(p,
+            new[] { 10.0 * p.BaseSequence.Count(c => c == 'S') / p.BaseSequence.Length, p.BaseSequence.Length / 5.0 })).ToList();
+        string weights = Path.Combine(_dir, "vector.dat");
+
+        var result = ChronologerTrainer.FineTuneVectors(examples, weights,
+            new ChronologerTrainingOptions(Epochs: 30, BatchSize: 64, LearningRate: 1e-3, OutlierQuantile: 1, Threads: 1));
+
+        Assert.That(result.Examples, Is.EqualTo(256));
+        Assert.That(result.EpochMeanAbsoluteError[^1], Is.LessThan(0.5 * result.EpochMeanAbsoluteError[0]));
+        var predicted = ChronologerTrainer.PredictVectors(Tokens(peptides), weights, outputs: 2);
+        for (int k = 0; k < 2; k++)
+            Assert.That(Pearson(predicted.Select(v => v[k]).ToArray(), examples.Select(e => e.Targets[k]).ToArray()), Is.GreaterThan(0.8), $"output {k}");
+    }
+
+    [Test]
+    public void ANewOutputLayerStartsAtZero()
+    {
+        using var model = ChronologerTrainer.StartModel(null, null, evalMode: true, outputs: 2, newOutputLayer: true);
+
+        var predicted = ChronologerTrainer.PredictVectorsWith(model, Tokens(Peptides(20, 12)));
+
+        Assert.That(predicted.All(v => v.Length == 2 && v.All(x => x == 0)), Is.True);
+    }
+
+    [Test]
+    public void VectorTargetsAreValidated()
+    {
+        var peptide = new SequenceOnly("PEPTIDEK", "PEPTIDEK");
+        string weights = Path.Combine(_dir, "v.dat");
+        Assert.Throws<ArgumentNullException>(() => ChronologerTrainer.FineTuneVectors(null!, weights));
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
+            [new(peptide, new[] { 1.0, 2.0 }), new(new SequenceOnly("PEPTIDER", "PEPTIDER"), new[] { 1.0 })], weights), "one width for every example");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([new(peptide, Array.Empty<double>())], weights), "at least one output");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([], weights), "no example");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors([new(peptide, null!)], weights), "no targets");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
+            [new(peptide, new[] { 1.0 }), new(new SequenceOnly("PEPTIDER", "PEPTIDER"), null!)], weights), "no targets on a later example");
+        Assert.Throws<ArgumentException>(() => ChronologerTrainer.FineTuneVectors(
+            [new(new SequenceOnly("PEPXIDEK", "PEPXIDEK"), new[] { 1.0 })], weights), "nothing the encoder accepts");
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Chronologer(outputs: 0));
+        Assert.That(File.Exists(weights), Is.False, "nothing was trained or written");
+    }
+
+    /// <summary>
+    /// A vector model trained with a slot map encodes the slotted modification, saves the map beside its weights, and
+    /// refuses an example whose target is not a number.
+    /// </summary>
+    [Test]
+    public void AVectorModelTrainsASlottedModificationAndSavesItsSlots()
+    {
+        var slots = new ChronologerUserSlots([(0.98, 'N', 'f')]);
+        var examples = Peptides(30, 13).Select(p => new ChronologerVectorTrainingExample(p, new[] { 1.0, 2.0 })).ToList();
+        examples.Add(new ChronologerVectorTrainingExample(
+            new SequenceOnly("PEPTIDEN[Common Artifact:Deamidation on N]K", "PEPTIDENK"), new[] { 1.0, 2.0 }));
+        examples.Add(new ChronologerVectorTrainingExample(new SequenceOnly("PEPTIDEK", "PEPTIDEK"), new[] { 1.0, double.NaN }));
+        string weights = Path.Combine(_dir, "vectorslots.dat");
+
+        var result = ChronologerTrainer.FineTuneVectors(examples, weights,
+            new ChronologerTrainingOptions(Epochs: 1, BatchSize: 16, Threads: 1), userSlots: slots);
+
+        Assert.That(result.Examples, Is.EqualTo(31), "the slotted peptide was encoded");
+        Assert.That(result.Refused, Is.EqualTo(1), "the target that is not a number");
+        Assert.That(ChronologerUserSlots.ParseTsv(File.ReadAllText(ChronologerTrainer.SlotsPathFor(weights))).Entries, Is.EqualTo(slots.Entries));
+        var predicted = ChronologerTrainer.PredictVectors(Tokens([examples[0].Peptide]), weights, outputs: 2, slots);
+        Assert.That(predicted.Single(), Has.Length.EqualTo(2));
+    }
+
+    /// <summary>
+    /// A vector model continues training from its own saved weights, keeping its output layer. The encoder must not load
+    /// those weights: they have two outputs, and the predictor it is built from has one. With and without a slot map.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AVectorModelContinuesTrainingFromItsSavedWeights(bool slotted)
+    {
+        var slots = slotted ? new ChronologerUserSlots([(0.98, 'N', 'f')]) : null;
+        var examples = Peptides(32, 14).Select(p => new ChronologerVectorTrainingExample(p, new[] { 1.0, 2.0 })).ToList();
+        string first = Path.Combine(_dir, "first.dat"), second = Path.Combine(_dir, "second.dat");
+        var options = new ChronologerTrainingOptions(Epochs: 1, BatchSize: 16, LearningRate: 1e-3, OutlierQuantile: 1, Threads: 1);
+        ChronologerTrainer.FineTuneVectors(examples, first, options, userSlots: slots);
+
+        var result = ChronologerTrainer.FineTuneVectors(examples, second, options with { FrozenParameterPrefixes = ["output."] },
+            startWeightsPath: first, userSlots: slots, newOutputLayer: false);
+
+        Assert.That(result.Examples, Is.EqualTo(32));
+        int vocabulary = Chronologer.VocabularyFor(slots);
+        using var before = new Chronologer(first, vocabulary: vocabulary, outputs: 2);
+        using var after = new Chronologer(second, vocabulary: vocabulary, outputs: 2);
+        var b = before.named_parameters().ToDictionary(p => p.name, p => p.parameter);
+        var a = after.named_parameters().ToDictionary(p => p.name, p => p.parameter);
+        Assert.That(b["output.weight"].abs().sum().item<float>(), Is.GreaterThan(0), "premise: the first training moved its new layer off zero");
+        Assert.That(a["output.weight"].allclose(b["output.weight"], 0, 0), Is.True, "the output layer was read from the saved model, not started again");
+        Assert.That(a["conv_layer_1.weight"].allclose(b["conv_layer_1.weight"], 0, 0), Is.False, "training went on");
+    }
+
+    private static double Pearson(double[] x, double[] y)
+    {
+        double mx = x.Average(), my = y.Average();
+        double sxy = x.Zip(y, (a, b) => (a - mx) * (b - my)).Sum();
+        return sxy / Math.Sqrt(x.Sum(a => (a - mx) * (a - mx)) * y.Sum(b => (b - my) * (b - my)));
+    }
 }

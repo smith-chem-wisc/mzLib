@@ -12,7 +12,7 @@ using static Test.FileReadingTests.TestReactomeMembership;
 namespace Test.FileReadingTests
 {
     /// <summary>
-    /// The acceptance test of kegg:DEF-REACTOME-MEMBERSHIP v1. The stored tables -- a search's member resolution (c),
+    /// The acceptance test of kegg:DEF-REACTOME-MEMBERSHIP v2. The stored tables -- a search's member resolution (c),
     /// the database's Reactome membership (T1) and KEGG gene links (T4) -- are written to disk and read back, joined by
     /// equality only as a catalog view would, and compared with a hand-written expectation. Reactome has no production
     /// group annotator, so the expectation is written by hand to be independent of the code under test.
@@ -56,7 +56,8 @@ namespace Test.FileReadingTests
         /// <summary>
         /// Groups over <see cref="TestReactomeMembership.Fixture"/>: each status on the ladder; a contaminant group whose
         /// member is a target entry, and one with no pathway; a group whose only annotated member is foreign-proteome
-        /// entrapment; members absent from the database (a collision counter, an entrapment copy, a contaminant); an
+        /// entrapment; a shuffled entrapment copy the database holds (Random_P11111_f0) and one it does not
+        /// (Random_P22222_f0); members absent from the database (a collision counter, a contaminant); an
         /// isoform the database holds as its own entry and one it does not; the displayed isoform written as its own id
         /// (the X-1 corner); variants of isoforms; and organisms kept unfiltered.
         /// </summary>
@@ -78,6 +79,8 @@ namespace Test.FileReadingTests
             G("G14", "CON_P02768"),
             G("G15", "P77777|P77777-2|P77777-3"),
             G("G16", "P77777-3"),
+            G("G17", "Random_P22222_f0"),
+            G("G18", "Random_Q11111_f0|P55555"),
         };
 
         private static readonly string[] None = Array.Empty<string>();
@@ -104,7 +107,9 @@ namespace Test.FileReadingTests
             ["Q33333"] = new("annotated", new[] { "R-HSA-4003" }), // rat is unvalidated: kept unfiltered
             ["Q44441"] = new("annotated", new[] { "R-GGA-5001", "R-GGA-5002", "R-GGA-5003" }),
             ["Random_foreign_Q99999"] = new("annotated", new[] { "R-SCE-7001" }),
-            ["Random_P11111_f0"] = new("no_entry", None), // entrapment never borrows its target's rows
+            ["Random_P11111_f0"] = new("no_reference", None), // in the database, shuffled: its copied references are not its own
+            ["Random_P22222_f0"] = new("no_entry", None), // entrapment never borrows its target's rows
+            ["Random_Q11111_f0"] = new("species_not_covered", None), // shuffled too, and no mouse entry carries a reference
             ["CON_P02768"] = new("no_entry", None),
         };
 
@@ -130,6 +135,8 @@ namespace Test.FileReadingTests
             ["G14"] = new("no_entry", 1, C(), None), // the same member as G4 without the group flag: contaminant is the flag's
             ["G15"] = new("annotated", 3, C(("R-HSA-7701", "P77777-2")), None),
             ["G16"] = new("no_reference", 1, C(), None),
+            ["G17"] = new("no_entry", 1, C(), new[] { "Random_P22222_f0" }),
+            ["G18"] = new("species_not_covered", 2, C(), new[] { "Random_Q11111_f0" }),
         };
 
         /// <summary>The stored tables of one database and one search, through files only.</summary>
@@ -148,7 +155,9 @@ namespace Test.FileReadingTests
         /// The catalog view's member join, from the stored tables with equality joins only: whole-entry rows on
         /// annotated_as, isoform rows on sequence_accession, DISTINCT. no_entry when (c) says so; annotated when any row
         /// carries a pathway; otherwise the status of the annotated_as entry, except that an annotated entry gives
-        /// no_reference (D20: its references are scoped to other isoforms).
+        /// no_reference (D20: its references are scoped to other isoforms), and a shuffled_entrapment one gives what an
+        /// entry with no reference reads: no_reference when its organism is covered, species_not_covered when not.
+        /// Entrapment is a label on the member, not its status.
         /// </summary>
         internal static Dictionary<string, MemberAnswer> JoinMembers(AnnotationTable<MemberResolution> c, AnnotationTable<ReactomeMembershipRow> t1)
         {
@@ -156,6 +165,12 @@ namespace Test.FileReadingTests
             var isoform = t1.Rows.Where(r => r.SequenceAccession != null).ToLookup(r => r.SequenceAccession, StringComparer.Ordinal);
             var entryStatus = t1.Rows.GroupBy(r => r.Accession, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => ReactomeMembershipTsv.StatusName(g.First().Status), StringComparer.Ordinal);
+            // An organism is covered when an entry of it has a reference of its own: some entry then carries one, or reads
+            // no_reference because the species check dropped them all.
+            var covered = t1.Rows
+                .Where(r => r.Inherited == false || r.Status == ReactomeMembershipStatus.NoReference)
+                .Select(r => r.Organism)
+                .ToHashSet(StringComparer.Ordinal);
 
             var answers = new Dictionary<string, MemberAnswer>(StringComparer.Ordinal);
             foreach (var r in c.Rows)
@@ -171,10 +186,15 @@ namespace Test.FileReadingTests
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(p => p, StringComparer.Ordinal)
                     .ToArray();
-                string entry = entryStatus[r.AnnotatedAs];
+                string status = entryStatus[r.AnnotatedAs] switch
+                {
+                    "annotated" => "no_reference",
+                    "shuffled_entrapment" => covered.Contains(whole[r.AnnotatedAs].First().Organism) ? "no_reference" : "species_not_covered",
+                    var entry => entry
+                };
                 answers[r.Accession] = pathways.Length > 0
                     ? new MemberAnswer("annotated", pathways)
-                    : new MemberAnswer(entry == "annotated" ? "no_reference" : entry, None);
+                    : new MemberAnswer(status, None);
             }
             return answers;
         }
@@ -315,6 +335,23 @@ namespace Test.FileReadingTests
         }
 
         [Test]
+        public void Join_ShuffledMember_HasNoPathways()
+        {
+            // go's D39: the shuffled copy is in the database with its target's references copied onto it. It takes none of
+            // them, neither a pathway nor a KEGG id, reads no_reference as a member, and is still named as entrapment.
+            var (_, t1, t4) = StoredTables(Fixture(), "shuffled");
+            var groups = JoinAll(out var members);
+
+            Assert.That(t1.Rows.Where(r => r.Accession == "Random_P11111_f0").Select(r => (r.PathwayId, r.Status)),
+                Is.EqualTo(new[] { ((string)null, ReactomeMembershipStatus.ShuffledEntrapment) }));
+            Assert.That(t4.Rows.Select(r => r.Accession), Does.Not.Contain("Random_P11111_f0"));
+            Assert.That(members["Random_P11111_f0"].Status, Is.EqualTo("no_reference"));
+            Assert.That(members["Random_P11111_f0"].Pathways, Is.Empty);
+            Assert.That(groups["G10"].Carriers.Values.SelectMany(v => v), Does.Not.Contain("Random_P11111_f0"));
+            Assert.That(groups["G10"].Entrapment, Is.EqualTo(new[] { "Random_P11111_f0" }));
+        }
+
+        [Test]
         public void Fixture_ReachesEveryStatusAndRule()
         {
             var (c, t1, _) = StoredTables(Fixture());
@@ -328,6 +365,7 @@ namespace Test.FileReadingTests
             Assert.That(t1.Header["unvalidated_organisms"].Split(';'), Has.Length.EqualTo(3));
             Assert.That(c.Rows.Select(r => r.Kind).Distinct(), Is.EquivalentTo(Enum.GetValues<MemberResolutionKind>()));
             Assert.That(c.Rows.Any(r => r.IsEntrapment && r.Kind == MemberResolutionKind.NoEntry), "an entrapment copy absent");
+            Assert.That(c.Rows.Any(r => r.Accession == "Random_P11111_f0" && r.Kind == MemberResolutionKind.Self), "a shuffled copy present");
             Assert.That(c.Rows.Any(r => r.IsEntrapment && r.Kind == MemberResolutionKind.Self), "a foreign entrapment entry");
             Assert.That(members.Values.Select(m => m.Status).Distinct(),
                 Is.EquivalentTo(new[] { "annotated", "no_entry", "no_reference", "species_not_covered" }));

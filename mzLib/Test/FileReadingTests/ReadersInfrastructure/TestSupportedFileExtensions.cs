@@ -46,6 +46,12 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Ms2Align_FlashDeconvOpenMs3.0.0_ms2.msalign", SupportedFileType.Ms2Align);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Casanovo_5.2.2.mztab", SupportedFileType.CasanovoMzTab);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Casanovo_5.0.0.mztab", SupportedFileType.CasanovoMzTab);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MzTab\OpenMS3.7_ProteomicsLFQ_1_out.mzTab", SupportedFileType.MzTab);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MzTab\MaxQuant1.6.3.1_PXD011194_excerpt.mzTab", SupportedFileType.MzTab);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MzTab\ProteomeDiscoverer2.5_MSV000096151_excerpt.mzTab", SupportedFileType.MzTab);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MzTab\MassIVE_MSV000078886_excerpt.mzTab", SupportedFileType.MzTab);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MzTab\Mascot2.3_jmzTab_small_excerpt.mzTab", SupportedFileType.MzTab);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MzTab\PrideConverter_jmzTab_PRIDE_Example.mzTab", SupportedFileType.MzTab);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\DiaNn_LongFormat_report.tsv", SupportedFileType.DiaNnReport);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\DiaNn2_report.parquet", SupportedFileType.DiaNnReportParquet);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\PXD000070.sdrf.tsv", SupportedFileType.Sdrf);
@@ -59,6 +65,12 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MetaMorpheus_RNA_AllQuantifiedOligos.tsv", SupportedFileType.FlashLFQQuantifiedOligo);
             yield return new TestCaseData(@"FileReadingTests\DeNovoMapping\TestData\DeNovo_H1N1_C1_3_MappingSummary.tsv", SupportedFileType.DenovoMappingResult);
             yield return new TestCaseData(@"FileReadingTests\TestData\SiteOccupancy\Example_AllSiteOccupancy.tsv", SupportedFileType.SiteOccupancyTsv);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut19_PG_Report.tsv", SupportedFileType.SpectronautProteinGroupReport);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\SpectronautPrecursor_pep_Report.tsv", SupportedFileType.SpectronautPrecursorReport);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut_TRICReport.tsv", SupportedFileType.SpectronautTricReport);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut_PG_Pivot_Report.tsv", SupportedFileType.SpectronautPivotReport);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut_PTMSiteReport.tsv", SupportedFileType.SpectronautPtmSiteReport);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut19_ConditionSetup.tsv", SupportedFileType.SpectronautConditionSetup);
         }
 
         private static IEnumerable<SupportedFileType> EnumTestCases() => Enum.GetValues<SupportedFileType>();
@@ -105,6 +117,8 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         [TestCase(@"FileReadingTests\ExternalFileTypes\FraggerPsm_FragPipev21.1_psm.tsv", SupportedFileType.MsFraggerPsm)]
         [TestCase(@"FileReadingTests\ExternalFileTypes\DiaNn_LongFormat_report.tsv", SupportedFileType.DiaNnReport)]
         [TestCase(@"FileReadingTests\ExternalFileTypes\DiaNn2_report.parquet", SupportedFileType.DiaNnReportParquet)]
+        [TestCase(@"FileReadingTests\ExternalFileTypes\Spectronaut_TRICReport.tsv", SupportedFileType.SpectronautTricReport)]
+        [TestCase(@"FileReadingTests\ExternalFileTypes\SpectronautPrecursor_pep_Report.tsv", SupportedFileType.SpectronautPrecursorReport)]
         public static void TestIQuantifiableResultFileReaderWorks(string filePath, SupportedFileType expectedType)
         {
             IQuantifiableResultFile resultFile = FileReader.ReadQuantifiableResultFile(filePath);
