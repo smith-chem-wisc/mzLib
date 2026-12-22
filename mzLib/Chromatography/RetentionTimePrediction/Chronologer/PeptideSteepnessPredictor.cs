@@ -27,7 +27,9 @@ namespace Chromatography.RetentionTimePrediction.Chronologer;
 /// </para>
 /// <para>
 /// A model can be switched on for some classes only (<see cref="PeptidoformClasses"/>): unmodified peptides always have
-/// covariates, and a modification class only when the switch names it. A peptide of a class switched off has none, with
+/// covariates, and a modification class only when the switch names it. "Always" means in every label class, including one
+/// the switch has no rows for: the shipped table was measured on unlabelled, TMT and TMTpro peptides, so an unmodified
+/// iTRAQ or DiLeu peptide has covariates no test split checked. A peptide of a class switched off has none, with
 /// <see cref="RetentionTimeFailureReason.NotApplicable"/>, and a consumer calibrates it as it would without the model: with
 /// a plain <see cref="RetentionTimeCalibration.IrtCalibration.Fit"/> of the same run.
 /// </para>

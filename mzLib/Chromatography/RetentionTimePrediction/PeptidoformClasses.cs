@@ -100,6 +100,13 @@ public static class PeptidoformClasses
     }
 
     /// <summary>The class of one modification label; empty for a label, or fixed chemistry that counts as unmodified.</summary>
+    /// <remarks>
+    /// The first test that matches decides, so the order is the rule: a name holding two classes' words goes to the earlier
+    /// one ("Methylmalonylation" holds "methyl" and "malonyl", and is Methylation). Put a new class above any class whose word
+    /// its name contains, as Hydroxybutyrylation sits above Butyrylation and Hydroxylation. A class drives the steepness
+    /// switch (<see cref="Chronologer.PeptideSteepnessPredictor"/>), so a name folded into the wrong one changes which
+    /// peptides have covariates.
+    /// </remarks>
     private static string ModificationClassOf(string label)
     {
         if (IsLabel(label)) return "";
