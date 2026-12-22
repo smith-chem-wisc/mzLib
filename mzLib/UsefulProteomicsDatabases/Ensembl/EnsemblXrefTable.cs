@@ -18,6 +18,9 @@ namespace UsefulProteomicsDatabases.Ensembl
     /// included -- while this table assigns it where Ensembl's own mapping puts it. Neither is dropped;
     /// the resolver reports per gene whether this table agrees.
     ///
+    /// Ensembl's NCBI Gene dump (Species.Assembly.Release.entrez.tsv.gz) has the same layout and loads the same way,
+    /// its accessions being NCBI Gene ids. The resolver uses it for entries neither direct source links.
+    ///
     /// The dump has one row per TRANSCRIPT, so a pair can appear many times with different evidence;
     /// the strongest is kept (DIRECT, an assertion, over SEQUENCE_MATCH and INFERRED_PAIR, inferences).
     /// </summary>

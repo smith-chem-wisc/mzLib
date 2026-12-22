@@ -26,21 +26,22 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
     /// user-slot map goes beyond the ten digits. The published weights load into either: an extended model keeps their 55
     /// rows and appends rows like their untrained slot '0'.
     /// </param>
-    public Chronologer(string? weightsPath = null, bool evalMode = true, int vocabulary = PublishedVocabulary)
+    /// <param name="embeddedWeights">The embedded weights to load when <paramref name="weightsPath"/> is null.</param>
+    public Chronologer(string? weightsPath = null, bool evalMode = true, int vocabulary = PublishedVocabulary,
+        string embeddedWeights = PublishedWeightsFile)
         : base(nameof(Chronologer))
     {
         if (vocabulary is not (PublishedVocabulary or ExtendedVocabulary))
             throw new ArgumentOutOfRangeException(nameof(vocabulary), vocabulary, $"Vocabulary is {PublishedVocabulary} or {ExtendedVocabulary}.");
         seq_embed = torch.nn.Embedding(vocabulary, 64, 0);
-        bool published = weightsPath == null;
-        if (weightsPath == null)
-            weightsPath = ExtractEmbedded(PublishedWeightsFile);
 
         RegisterComponents();
-        if (published && vocabulary != PublishedVocabulary)
-            LoadPublishedIntoExtendedVocabulary(weightsPath);
+        if (weightsPath != null)
+            load(weightsPath, strict: true);
+        else if (embeddedWeights == PublishedWeightsFile && vocabulary != PublishedVocabulary)
+            LoadPublishedIntoExtendedVocabulary();
         else
-            LoadWeights(weightsPath);
+            LoadEmbedded(embeddedWeights);
 
         if (evalMode)
         {
@@ -107,14 +108,14 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
     internal const string PublishedWeightsFile = "Chronologer_20220601193755_TorchSharp.dat";
 
     /// <summary>
-    /// A file embedded beside this class, written to the temporary directory, since TorchSharp loads weights from a path.
+    /// A file embedded beside this class, read in place: a copy on disk could collide with another process's.
     /// When the assembly does not embed it, the copy under Resources beside the application.
     /// </summary>
     /// <exception cref="FileNotFoundException">Neither the embedded file nor the copy exists.</exception>
-    internal static string ExtractEmbedded(string fileName)
+    private static Stream OpenEmbedded(string fileName)
     {
         var info = Assembly.GetExecutingAssembly().GetName();
-        using var resourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{info.Name}.RetentionTimePrediction.Chronologer.{fileName}");
+        var resourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{info.Name}.RetentionTimePrediction.Chronologer.{fileName}");
         if (resourceStream == null)
         {
             string copy = Path.Combine(AppContext.BaseDirectory, "Resources", fileName);
@@ -123,12 +124,9 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
                 throw new FileNotFoundException($"Chronologer file {fileName} not found at expected location: {copy}. " +
                     $"Please ensure the resource file is correctly embedded or provide a valid path to the weights file.");
             }
-            return copy;
+            return File.OpenRead(copy);
         }
-        string extracted = Path.Combine(Path.GetTempPath(), fileName);
-        using var fileStream = new FileStream(extracted, FileMode.Create, FileAccess.Write);
-        resourceStream.CopyTo(fileStream);
-        return extracted;
+        return resourceStream;
     }
 
     /// <summary>The text of a file embedded beside this class (a slot map that belongs with embedded weights).</summary>
@@ -143,11 +141,13 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
     }
 
     /// <summary>
-    /// Loads pre-trained weights from the file.
+    /// Loads pre-trained weights embedded in this assembly.
     /// </summary>
-    private void LoadWeights(string weightsPath)
+    /// <param name="skip">Parameters to leave as they are.</param>
+    private void LoadEmbedded(string fileName, params string[] skip)
     {
-        load(weightsPath, strict: true);
+        using var weights = OpenEmbedded(fileName);
+        load(weights, strict: true, skip: skip);
     }
 
     /// <summary>The token rows of the published weights: 54 tokens and padding.</summary>
@@ -164,10 +164,10 @@ internal sealed class Chronologer : torch.nn.Module<torch.Tensor, torch.Tensor>,
     /// The published weights into an extended model: every parameter but the embedding loads as it is; the embedding keeps
     /// the published rows, and each appended row starts as the published (untrained) slot '0'.
     /// </summary>
-    private void LoadPublishedIntoExtendedVocabulary(string weightsPath)
+    private void LoadPublishedIntoExtendedVocabulary()
     {
-        load(weightsPath, strict: true, skip: new[] { "seq_embed.weight" });
-        using var published = new Chronologer(weightsPath, evalMode: true);
+        LoadEmbedded(PublishedWeightsFile, skip: "seq_embed.weight");
+        using var published = new Chronologer();
         using var noGrad = torch.no_grad();
         var source = published.seq_embed.weight!;
         var target = seq_embed.weight!;

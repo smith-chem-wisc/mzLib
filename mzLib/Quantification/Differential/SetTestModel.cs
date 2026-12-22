@@ -159,6 +159,11 @@ public static class SetMemberStateFromRow
     /// <summary>None of the above.</summary>
     public const string Tested = "tested";
 
+    /// <summary>The fewest samples with a value on each side for a member to be complete (see <see cref="Incomplete"/>).</summary>
+    public const int CompleteMinimumSamples = 2;
+    /// <summary>The smallest share of each side's samples with a value for a member to be complete.</summary>
+    public const double CompleteMinimumShare = 0.5;
+
     /// <summary>
     /// Reads each resolved member's final state, in the contract's order: <see cref="TooFew"/>, the two
     /// <c>seen_one_side</c> states, <see cref="Incomplete"/> (no-change predictions only), else <see cref="Tested"/>.
@@ -218,7 +223,8 @@ public static class SetMemberStateFromRow
     }
 
     /// <summary>Fewer than half, or fewer than 2, of the side's samples have a value.</summary>
-    internal static bool IncompleteSide(int withValue, int sideSize) => withValue < 2 || 2 * withValue < sideSize;
+    internal static bool IncompleteSide(int withValue, int sideSize) =>
+        withValue < CompleteMinimumSamples || withValue < CompleteMinimumShare * sideSize;
 
     private static int SamplesWithValue(ObservationTable table, string group, IReadOnlyList<string> samples)
     {

@@ -50,7 +50,13 @@ namespace Readers
         DenovoMappingResult,
         SiteOccupancyTsv,
         MzTab,
-        MzTabGz
+        MzTabGz,
+        SpectronautProteinGroupReport,
+        SpectronautPrecursorReport,
+        SpectronautTricReport,
+        SpectronautPivotReport,
+        SpectronautPtmSiteReport,
+        SpectronautConditionSetup
     }
 
     public static class SupportedFileTypeExtensions
@@ -131,9 +137,33 @@ namespace Readers
                 // The same extension as CasanovoMzTab: ParseFileType tells them apart by content
                 SupportedFileType.MzTab => ".mztab",
                 SupportedFileType.MzTabGz => ".mztab.gz",
+                // Spectronaut writes several report grains under the same "_Report.tsv" name (and as tab-text .xls or,
+                // from Spectronaut 10, comma .csv), so like DIA-NN's these are conventional names only: the grain is
+                // recognized by the header, never by the name. The TRIC, PTM site and condition setup names are
+                // Spectronaut's own and are also recognized as suffixes.
+                SupportedFileType.SpectronautProteinGroupReport => "_Report.tsv",
+                SupportedFileType.SpectronautPrecursorReport => "_Report.tsv",
+                SupportedFileType.SpectronautPivotReport => "_Report.tsv",
+                SupportedFileType.SpectronautTricReport => "_TRICReport.tsv",
+                SupportedFileType.SpectronautPtmSiteReport => "PTMSiteReport.tsv",
+                SupportedFileType.SpectronautConditionSetup => "_ConditionSetup.tsv",
                 _ => throw new MzLibException("File type not supported")
             };
         }
+
+        /// <summary>
+        /// The Spectronaut report type a header belongs to, or null when no Spectronaut reader claims it. Shared by the
+        /// .tsv, .xls and .csv branches of <see cref="ParseFileType"/>, because Spectronaut has written all three.
+        /// </summary>
+        private static SupportedFileType? SpectronautReportType(IReadOnlyCollection<string> header) => SpectronautReports.Sniff(header) switch
+        {
+            SpectronautGrain.Tric => SupportedFileType.SpectronautTricReport,
+            SpectronautGrain.PtmSite => SupportedFileType.SpectronautPtmSiteReport,
+            SpectronautGrain.Precursor => SupportedFileType.SpectronautPrecursorReport,
+            SpectronautGrain.ProteinGroup => SupportedFileType.SpectronautProteinGroupReport,
+            SpectronautGrain.Pivot => SupportedFileType.SpectronautPivotReport,
+            _ => null,
+        };
         public static SupportedFileType ParseFileType(this string filePath)
         {
             switch (Path.GetExtension(filePath).ToLower())
@@ -167,7 +197,18 @@ namespace Readers
                 case ".csv":
                     if (filePath.EndsWith(SupportedFileType.TopFDMzrt.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.TopFDMzrt;
+                    // Spectronaut 10 exported reports as comma-separated .csv, and R re-saves quote every string. The
+                    // header is read only when the file is there, so a missing path still says "not supported".
+                    if (File.Exists(filePath) && SpectronautReportType(SpectronautReports.ReadHeader(filePath, out _)) is { } csvSpectronaut)
+                        return csvSpectronaut;
                     throw new MzLibException("Csv file type not supported");
+
+                case ".xls":
+                    // Spectronaut names its tab-separated text exports .xls (they are not Excel workbooks), and
+                    // deposits from 2022 to 2024 still use the name.
+                    if (File.Exists(filePath) && SpectronautReportType(SpectronautReports.ReadHeader(filePath, out _)) is { } xlsSpectronaut)
+                        return xlsSpectronaut;
+                    throw new MzLibException("Xls file type not supported");
 
                 case ".tsv":
                 {
@@ -224,6 +265,12 @@ namespace Readers
                         return SupportedFileType.DenovoMappingResult;
                     if (filePath.EndsWith(SupportedFileType.SiteOccupancyTsv.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
                         return SupportedFileType.SiteOccupancyTsv;
+                    if (filePath.EndsWith(SupportedFileType.SpectronautConditionSetup.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                        return SupportedFileType.SpectronautConditionSetup;
+                    if (filePath.EndsWith(SupportedFileType.SpectronautTricReport.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                        return SupportedFileType.SpectronautTricReport;
+                    if (filePath.EndsWith(SupportedFileType.SpectronautPtmSiteReport.GetFileExtension(), StringComparison.InvariantCultureIgnoreCase))
+                        return SupportedFileType.SpectronautPtmSiteReport;
 
                         // these tsv cases are just .tsv and need an extra step to determine the type
                         // currently need to distinguish between FlashDeconvTsv and MsFraggerPsm
@@ -254,6 +301,10 @@ namespace Readers
                     // A de novo mapping summary under a name other than *MappingSummary.tsv.
                     if (DeNovoMappingResultFile.HasMappingSummaryColumns(tsvHeaders))
                         return SupportedFileType.DenovoMappingResult;
+                    // Spectronaut writes several report grains under the one name "<date>_<time>_<analysis>_Report.tsv",
+                    // and its schemas are configurable, so the grain is read from the header.
+                    if (SpectronautReportType(SpectronautReports.SplitHeader(firstLine, out _)) is { } tsvSpectronaut)
+                        return tsvSpectronaut;
 
                     throw new MzLibException("Tsv file type not supported");
                 }
@@ -374,6 +425,12 @@ namespace Readers
                 SupportedFileType.SiteOccupancyTsv => typeof(SiteOccupancyFile),
                 SupportedFileType.MzTab => typeof(MzTabFile),
                 SupportedFileType.MzTabGz => typeof(MzTabFile),
+                SupportedFileType.SpectronautProteinGroupReport => typeof(SpectronautProteinGroupReportFile),
+                SupportedFileType.SpectronautPrecursorReport => typeof(SpectronautPrecursorReportFile),
+                SupportedFileType.SpectronautTricReport => typeof(SpectronautTricReportFile),
+                SupportedFileType.SpectronautPivotReport => typeof(SpectronautPivotReportFile),
+                SupportedFileType.SpectronautPtmSiteReport => typeof(SpectronautPtmSiteReportFile),
+                SupportedFileType.SpectronautConditionSetup => typeof(SpectronautConditionSetupFile),
                 _ => throw new MzLibException("File type not supported")
             };
         }
