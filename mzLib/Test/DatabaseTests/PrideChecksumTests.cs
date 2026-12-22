@@ -716,13 +716,13 @@ public class PrideChecksumTests
         {
             Assert.That(damaged.BytesRead, Is.LessThanOrEqualTo(81_920), "the copy loop's first read held the text, and it stopped there");
             Assert.That(handler.Requests, Has.Count.EqualTo(2));
-            Assert.That(handler.Requests[1].Headers.Range, Is.Null, "the damaged start is never resumed");
+            Assert.That(handler.Requests[1].Headers.Range, Is.Null, "the text was in the first read, so nothing good was on disk to resume");
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
         });
     }
 
     [Test]
-    public void DownloadWithChecksum_EbiErrorTextInAResumedTail_IsReportedAtItsOffsetInTheFile()
+    public void DownloadWithChecksum_EbiErrorTextInAResumedTail_IsReportedAtItsOffsetInTheFile_AndTheGoodStartIsKept()
     {
         // An earlier call left 2,048 clean bytes; the resumed rest brings EBI's text at byte 3,000 of the file.
         byte[] clean = RawBytes(4096);
@@ -746,7 +746,7 @@ public class PrideChecksumTests
         Assert.Multiple(() =>
         {
             Assert.That(exception!.Message, Does.Contain("at byte 3000,"), "the offset is the file's, not the resumed stream's");
-            Assert.That(File.Exists(Destination + ".partial"), Is.False);
+            Assert.That(File.ReadAllBytes(Destination + ".partial"), Is.EqualTo(clean[..2048]), "the next call resumes it");
         });
     }
 
@@ -789,11 +789,12 @@ public class PrideChecksumTests
     }
 
     [Test]
-    public async Task DownloadWithChecksum_EbiErrorTextInTheResumedStart_IsFoundAndDownloadedAgainFromZero()
+    public async Task DownloadWithChecksum_EbiErrorTextAcrossADrop_IsFoundAndCutWhereItStarts()
     {
         // Attempt 1 delivers the start, which ends with the first 8 bytes of EBI's text, and drops; attempt 2 resumes
         // with the rest of it. The scan carries attempt 1's last bytes into attempt 2, so the text is found where it
-        // straddles the drop, and attempt 3 fetches the file afresh. (Text wholly inside attempt 1 stops attempt 1.)
+        // straddles the drop, the 8 bytes on disk are cut off, and attempt 3 resumes there. (Text wholly inside attempt 1 stops
+        // attempt 1.)
         byte[] clean = RawBytes(1_000_000);
         byte[] damaged = Damaged(clean, 2040);
         var restStream = new CountingStream(damaged[2048..]);
@@ -813,7 +814,10 @@ public class PrideChecksumTests
                     rest.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
                     return rest;
                 default:
-                    return Download(clean);
+                    long from = request.Headers.Range!.Ranges.Single().From!.Value;
+                    var last = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(clean[(int)from..]) };
+                    last.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, clean.Length - 1, clean.Length);
+                    return last;
             }
         });
         using var client = ClientWithRetries(handler);
@@ -825,13 +829,13 @@ public class PrideChecksumTests
         {
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
             Assert.That(handler.Requests, Has.Count.EqualTo(3));
-            Assert.That(handler.Requests[2].Headers.Range, Is.Null);
+            Assert.That(handler.Requests[2].Headers.Range!.Ranges.Single().From, Is.EqualTo(2040));
             Assert.That(restStream.BytesRead, Is.LessThanOrEqualTo(81_920), "attempt 2 stopped at its first read, where the text was completed");
         });
     }
 
     [Test]
-    public async Task DownloadWithChecksum_EbiErrorTextInAPartialFromAnEarlierCall_IsFoundAndDownloadedAgainFromZero()
+    public async Task DownloadWithChecksum_EbiErrorTextInAPartialFromAnEarlierCall_IsFoundAndCutWhereItStarts()
     {
         // An earlier call left the damaged start on disk with its validator. This call resumes it, so the bytes it
         // streams are only the rest: the file must be read again to be checked.
@@ -839,12 +843,11 @@ public class PrideChecksumTests
         Directory.CreateDirectory(_tempDir);
         File.WriteAllBytes(Destination + ".partial", Damaged(clean, 1000)[..2048]);
         File.WriteAllText(Destination + ".partial" + PrideArchiveClient.ValidatorSuffix, "\"v1\"");
-        var handler = new StubHandler(_ =>
+        var handler = new StubHandler(request =>
         {
-            if (_responses++ > 0)
-                return Download(clean);
-            var rest = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(clean[2048..]) };
-            rest.Content.Headers.ContentRange = new ContentRangeHeaderValue(2048, clean.Length - 1, clean.Length);
+            int from = (int)request.Headers.Range!.Ranges.Single().From!.Value;
+            var rest = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(clean[from..]) };
+            rest.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, clean.Length - 1, clean.Length);
             rest.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
             return rest;
         });
@@ -858,7 +861,7 @@ public class PrideChecksumTests
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(clean));
             Assert.That(handler.Requests, Has.Count.EqualTo(2));
             Assert.That(handler.Requests[0].Headers.Range!.Ranges.Single().From, Is.EqualTo(2048));
-            Assert.That(handler.Requests[1].Headers.Range, Is.Null);
+            Assert.That(handler.Requests[1].Headers.Range!.Ranges.Single().From, Is.EqualTo(1000));
         });
     }
 
