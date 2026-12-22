@@ -213,15 +213,11 @@ internal static class MzTabModifications
         {
             // MassIVE's converter writes nominal masses ("CHEMMOD:+1"). One Da of uncertainty spans many Unimod
             // entries, and +1 sits within 0.01 Da of Label:13C(1) (1.00335), so a whole number names nothing.
-            int point = value.IndexOf('.');
-            int decimals = point < 0 ? 0 : value.Length - point - 1;
-            if (decimals < 2)
+            if (PsiModificationLocation.MassTolerance(value) is not double tolerance)
             {
                 return $"{identifier} at location {location} gives the mass with fewer than two decimals, too coarse to name one modification";
             }
 
-            // Good to one unit in the last decimal place, rounded or cut off: 0.01 Da for two decimals
-            double tolerance = Math.Max(PreciseMassTolerance, Math.Pow(10, -decimals));
             return PsiModificationLocation.TryAddByMass(mods, baseSequence, location, identifier, mass, tolerance, lookup, out string? reason)
                 ? null
                 : reason;

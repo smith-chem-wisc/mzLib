@@ -103,5 +103,16 @@ public class CasanovoMzTabRecord : ISpectralMatch
     [Ignore] public string FullSequence { get; internal set; } = string.Empty;
     [Ignore] public string FileNameWithoutExtension { get; internal set; } = string.Empty;
 
+    /// <summary>
+    /// False when a modification of the peptidoform could not be resolved, such as Casanovo's unnamed N-terminal
+    /// <c>[+25.980265]-</c>, which no single Unimod modification matches. The PSM is kept, with
+    /// <see cref="AllModsOneIsNterminus"/> empty, <see cref="FullSequence"/> empty and the reason in
+    /// <see cref="UnresolvedModificationReason"/>, so a partial peptidoform never passes for a whole one.
+    /// </summary>
+    [Ignore] public bool ModificationsResolved { get; internal set; } = true;
+
+    /// <summary>Why the peptidoform's modifications could not be resolved; null when they were.</summary>
+    [Ignore] public string? UnresolvedModificationReason { get; internal set; }
+
     #endregion
 }

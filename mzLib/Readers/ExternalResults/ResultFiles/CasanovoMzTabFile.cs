@@ -1,5 +1,6 @@
 ﻿using CsvHelper;
 using CsvHelper.Configuration;
+using MzLibUtil;
 using Omics;
 using Readers.ExternalResults.IndividualResultRecords;
 using System.Globalization;
@@ -125,8 +126,17 @@ public class CasanovoMzTabFile : ResultFile<CasanovoMzTabRecord>, IResultFile
                 rec.BaseSequence = IBioPolymerWithSetMods.GetBaseSequenceFromFullSequence(peptidoform);
                 if (LoadModificationInformation)
                 {
-                    rec.AllModsOneIsNterminus = ModificationConverter.GetModificationDictionaryFromFullSequence(peptidoform);
-                    rec.FullSequence = IBioPolymerWithSetMods.DetermineFullSequence(rec.BaseSequence, rec.AllModsOneIsNterminus);
+                    try
+                    {
+                        rec.AllModsOneIsNterminus = ModificationConverter.GetModificationDictionaryFromFullSequence(peptidoform);
+                        rec.FullSequence = IBioPolymerWithSetMods.DetermineFullSequence(rec.BaseSequence, rec.AllModsOneIsNterminus);
+                    }
+                    catch (MzLibException e)
+                    {
+                        // Kept and flagged, as MzTabFile keeps a PSM whose modifications do not resolve
+                        rec.ModificationsResolved = false;
+                        rec.UnresolvedModificationReason = e.Message;
+                    }
                 }
             }
 
