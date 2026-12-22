@@ -350,6 +350,34 @@ public class TestChronologerTrainer
         Assert.That(predicted.Single(), Has.Length.EqualTo(2));
     }
 
+    /// <summary>
+    /// A vector model continues training from its own saved weights, keeping its output layer. The encoder must not load
+    /// those weights: they have two outputs, and the predictor it is built from has one. With and without a slot map.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AVectorModelContinuesTrainingFromItsSavedWeights(bool slotted)
+    {
+        var slots = slotted ? new ChronologerUserSlots([(0.98, 'N', 'f')]) : null;
+        var examples = Peptides(32, 14).Select(p => new ChronologerVectorTrainingExample(p, new[] { 1.0, 2.0 })).ToList();
+        string first = Path.Combine(_dir, "first.dat"), second = Path.Combine(_dir, "second.dat");
+        var options = new ChronologerTrainingOptions(Epochs: 1, BatchSize: 16, LearningRate: 1e-3, OutlierQuantile: 1, Threads: 1);
+        ChronologerTrainer.FineTuneVectors(examples, first, options, userSlots: slots);
+
+        var result = ChronologerTrainer.FineTuneVectors(examples, second, options with { FrozenParameterPrefixes = ["output."] },
+            startWeightsPath: first, userSlots: slots, newOutputLayer: false);
+
+        Assert.That(result.Examples, Is.EqualTo(32));
+        int vocabulary = Chronologer.VocabularyFor(slots);
+        using var before = new Chronologer(first, vocabulary: vocabulary, outputs: 2);
+        using var after = new Chronologer(second, vocabulary: vocabulary, outputs: 2);
+        var b = before.named_parameters().ToDictionary(p => p.name, p => p.parameter);
+        var a = after.named_parameters().ToDictionary(p => p.name, p => p.parameter);
+        Assert.That(b["output.weight"].abs().sum().item<float>(), Is.GreaterThan(0), "premise: the first training moved its new layer off zero");
+        Assert.That(a["output.weight"].allclose(b["output.weight"], 0, 0), Is.True, "the output layer was read from the saved model, not started again");
+        Assert.That(a["conv_layer_1.weight"].allclose(b["conv_layer_1.weight"], 0, 0), Is.False, "training went on");
+    }
+
     private static double Pearson(double[] x, double[] y)
     {
         double mx = x.Average(), my = y.Average();
