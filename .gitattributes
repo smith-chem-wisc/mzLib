@@ -105,6 +105,10 @@ mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzTab -text
 mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzML -text
 
 ###############################################################################
+# MaxQuant settings files from CC0 PRIDE deposits, see
+# mzLib/Test/FileReadingTests/ExternalFileTypes/MaxQuantSettings/MAXQUANT_SETTINGS_PROVENANCE.md.
+mzLib/Test/FileReadingTests/ExternalFileTypes/MaxQuantSettings/* -text
+
 # Spectronaut exports cut from public MassIVE deposits, see
 # mzLib/Test/FileReadingTests/ExternalFileTypes/SPECTRONAUT_PROVENANCE.md. Every kept
 # line is the deposited bytes, CRLF included, so the readers are tested against what
