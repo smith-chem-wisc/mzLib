@@ -202,7 +202,8 @@ public static class ChronologerTrainer
     internal static Chronologer StartModel(string? startWeightsPath, ChronologerUserSlots? userSlots, bool evalMode, int outputs = 1,
         bool newOutputLayer = false)
     {
-        var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots), outputs, newOutputLayer);
+        var model = new Chronologer(startWeightsPath, evalMode, Chronologer.VocabularyFor(userSlots), outputs: outputs,
+            newOutputLayer: newOutputLayer);
         if (startWeightsPath is null && userSlots is not null)
             foreach (var (_, residue, slot) in userSlots.Entries)
                 model.CopyEmbeddingRow(
@@ -261,7 +262,7 @@ public static class ChronologerTrainer
     internal static double[][] PredictVectors(IReadOnlyList<long[]> tokens, string? weightsPath, int outputs, ChronologerUserSlots? userSlots = null)
     {
         ArgumentNullException.ThrowIfNull(tokens);
-        using var model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), outputs);
+        using var model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), outputs: outputs);
         return PredictVectorsWith(model, tokens);
     }
 

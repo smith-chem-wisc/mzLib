@@ -51,8 +51,15 @@ public sealed class PeptideSteepnessPredictor : IDisposable
     public PeptideSteepnessPredictor(string weightsPath, int latentFactors, ChronologerUserSlots? userSlots = null,
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull,
         IReadOnlySet<(string LabelClass, string PeptidoformClass)>? appliesTo = null)
+        : this(weightsPath ?? throw new ArgumentNullException(nameof(weightsPath)), Chronologer.PublishedWeightsFile, latentFactors,
+            userSlots, sequenceHandlingMode, appliesTo)
     {
-        ArgumentNullException.ThrowIfNull(weightsPath);
+    }
+
+    /// <summary>A model from a file, or, when <paramref name="weightsPath"/> is null, from weights embedded in this assembly.</summary>
+    private PeptideSteepnessPredictor(string? weightsPath, string embeddedWeights, int latentFactors, ChronologerUserSlots? userSlots,
+        SequenceConversionHandlingMode sequenceHandlingMode, IReadOnlySet<(string LabelClass, string PeptidoformClass)>? appliesTo)
+    {
         if (latentFactors < 1)
             throw new ArgumentOutOfRangeException(nameof(latentFactors), latentFactors, "A steepness model has at least one factor.");
         LatentFactors = latentFactors;
@@ -60,7 +67,7 @@ public sealed class PeptideSteepnessPredictor : IDisposable
         _encoder = userSlots is null
             ? new ChronologerRetentionTimePredictor(sequenceHandlingMode)
             : new ChronologerRetentionTimePredictor(sequenceHandlingMode, null, userSlots);
-        _model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), latentFactors);
+        _model = new Chronologer(weightsPath, evalMode: true, Chronologer.VocabularyFor(userSlots), embeddedWeights, outputs: latentFactors);
     }
 
     /// <summary>The steepness weights shipped beside ChronologerPtm's: two factors.</summary>
@@ -100,7 +107,7 @@ public sealed class PeptideSteepnessPredictor : IDisposable
     /// covariates of a peptide that is not the one asked about.</param>
     public static PeptideSteepnessPredictor CreatePtm(
         SequenceConversionHandlingMode sequenceHandlingMode = SequenceConversionHandlingMode.ReturnNull) =>
-        new(Chronologer.ExtractEmbedded(PtmWeightsFile), latentFactors: 2,
+        new(null, PtmWeightsFile, latentFactors: 2,
             ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(PtmSlotsFile)), sequenceHandlingMode,
             ParseAppliesTable(Chronologer.ReadEmbeddedText(PtmAppliesFile)));
 
