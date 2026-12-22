@@ -1,0 +1,25 @@
+Protein Group	Protein Accession	Position	Residue	Modification	Sample	Run	Grouping	State	Occupancy	Modified Quantity	Covering Quantity	Ceiling	Modified Evidence	Covering Evidence	Evidence Unit	Modified Floor	Occupancy Bound	Isomer Reported
+P1|P2|P3	P1	0		Acetylation on X	A-calib	A-calib	run	covered_zero			123756.7		0	2	psm			
+P1|P2|P3	P1	3	D	Phosphorylation on D	A-calib	A-calib	run	quantified	0.9975758888205649	123456.7	123756.7	false	1	2	psm			
+P1|P2|P3	P3	0		Acetylation on X	A-calib	A-calib	run	covered_zero			123756.7		0	2	psm			
+P1|P2|P3	P3	3	D	Phosphorylation on D	A-calib	A-calib	run	quantified	0.9975758888205649	123456.7	123756.7	false	1	2	psm			
+P1|P2|P3	P3	10		Amidation on X	A-calib	A-calib	run	quantified	0.25	50	200	false	1	2	psm			
+P1|P2|P3	P1	0		Acetylation on X	B-calib	B-calib	run	quantified	1	500	500	true	1	1	psm			
+P1|P2|P3	P1	3	D	Phosphorylation on D	B-calib	B-calib	run	covered_zero			500		0	1	psm			
+P1|P2|P3	P3	0		Acetylation on X	B-calib	B-calib	run	quantified	1	500	500	true	1	1	psm			
+P1|P2|P3	P3	3	D	Phosphorylation on D	B-calib	B-calib	run	covered_zero			500		0	1	psm			
+P1|P2|P3	P1	0		Acetylation on X	C-calib	C-calib	run	covered_zero			1000		0	2	psm			
+P1|P2|P3	P1	3	D	Phosphorylation on D	C-calib	C-calib	run	floor			1000		1	2	psm			
+P1|P2|P3	P3	0		Acetylation on X	C-calib	C-calib	run	covered_zero			1000		0	2	psm			
+P1|P2|P3	P3	3	D	Phosphorylation on D	C-calib	C-calib	run	floor			1000		1	2	psm			
+P1|P2|P3	P1	0		Acetylation on X	D-calib	D-calib	run	covered_zero					0	1	psm			
+P1|P2|P3	P1	3	D	Phosphorylation on D	D-calib	D-calib	run	count_only					1	1	psm			
+P1|P2|P3	P3	0		Acetylation on X	D-calib	D-calib	run	covered_zero					0	1	psm			
+P1|P2|P3	P3	3	D	Phosphorylation on D	D-calib	D-calib	run	count_only					1	1	psm			
+P20001|P20002	P20001	15	S	Phosphorylation on S	dia_run1	dia_run1	run	quantified	0.25000043749989065	250000.5	1000000.25	false	1	3	peptidoform			false
+P20001|P20002	P20001	22	T	Phosphorylation on T	dia_run1	dia_run1	run	quantified	1	420000	420000	true	2	2	peptidoform			true
+P20001|P20002	P20001	15	S	Phosphorylation on S	dia_run2	dia_run2	run	below_floor			800000		1	2	peptidoform	1200.5	0.0014983764987665385	false
+P20001|P20002	P20001	22	T	Phosphorylation on T	dia_run2	dia_run2	run	below_floor			600000		1	3	peptidoform			false
+P20001|P20002	P20001	31	K	N6-acetyllysine on K	dia_run2	dia_run2	run	identified_only			50000		1	2	peptidoform			false
+P20001|P20002	P20001	0		Acetylation on X	dia_run3	dia_run3	run	not_detected			900000		0	2	peptidoform			false
+	P20001	15	S	Phosphorylation on S	dia_run3	dia_run3	run	quantified	0.25	125000	500000	false	1	2	peptidoform			false
