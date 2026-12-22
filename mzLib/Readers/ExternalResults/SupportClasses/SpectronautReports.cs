@@ -141,9 +141,6 @@ namespace Readers
             return SpectronautGrain.None;
         }
 
-        /// <summary>The grain of the file at <paramref name="filePath"/>; None for an empty file or a header no grain claims.</summary>
-        internal static SpectronautGrain SniffFile(string filePath) => Sniff(ReadHeader(filePath, out _));
-
         internal static string Describe(SpectronautGrain grain) => grain switch
         {
             SpectronautGrain.Tric => "TRIC report",
@@ -317,9 +314,6 @@ namespace Readers
                 ? value
                 : base.ConvertFromString(text, row, memberMapData);
         }
-
-        public override string? ConvertToString(object? value, IWriterRow row, MemberMapData memberMapData) =>
-            value is double d ? d.ToString(CultureInfo.InvariantCulture) : "";
     }
 
     /// <summary>An integer cell that may hold a "no value" token: null then.</summary>
@@ -332,9 +326,6 @@ namespace Readers
                 ? value
                 : base.ConvertFromString(text, row, memberMapData);
         }
-
-        public override string? ConvertToString(object? value, IWriterRow row, MemberMapData memberMapData) =>
-            value is int i ? i.ToString(CultureInfo.InvariantCulture) : "";
     }
 
     /// <summary>A boolean cell written <c>True</c>/<c>False</c> (reports), <c>TRUE</c>/<c>FALSE</c> (libraries) or <c>1</c>/<c>0</c>
@@ -350,8 +341,5 @@ namespace Readers
             if (trimmed == "0") return false;
             return base.ConvertFromString(text, row, memberMapData);
         }
-
-        public override string? ConvertToString(object? value, IWriterRow row, MemberMapData memberMapData) =>
-            value is bool b ? (b ? "True" : "False") : "";
     }
 }
