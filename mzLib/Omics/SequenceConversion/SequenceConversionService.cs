@@ -40,6 +40,10 @@ public class SequenceConversionService : ISequenceConversionService
         // that mark a Spectronaut sequence, so it would claim one
         service.RegisterParser(SpectronautSequenceParser.Instance);
 
+        // MaxQuant after Spectronaut, so an unmodified _PEPTIDE_ is still detected as Spectronaut; MaxQuant's round
+        // brackets are refused by the Spectronaut parser
+        service.RegisterParser(MaxQuantSequenceParser.Instance);
+
         // Register mzLib format
         service.RegisterParser(MzLibSequenceParser.Instance);
         service.RegisterSerializer(MzLibSequenceSerializer.Instance);
@@ -68,6 +72,9 @@ public class SequenceConversionService : ISequenceConversionService
 
         // Register Spectronaut (parser only); its MaxQuant-style names resolve through Unimod
         service.RegisterConverter(new SequenceConverter(SpectronautSequenceParser.Instance, new MzLibSequenceSerializer(SpectronautModificationLookup.Instance)));
+
+        // Register MaxQuant (parser only); its names are the ones Spectronaut took from it
+        service.RegisterConverter(new SequenceConverter(MaxQuantSequenceParser.Instance, new MzLibSequenceSerializer(SpectronautModificationLookup.Instance)));
 
         return service;
     }
