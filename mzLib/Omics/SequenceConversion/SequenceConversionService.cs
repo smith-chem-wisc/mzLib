@@ -36,6 +36,10 @@ public class SequenceConversionService : ISequenceConversionService
     {
         var service = new SequenceConversionService();
 
+        // Spectronaut first: DetectFormat asks the parsers in this order, and the mzLib parser skips the underscores
+        // that mark a Spectronaut sequence, so it would claim one
+        service.RegisterParser(SpectronautSequenceParser.Instance);
+
         // Register mzLib format
         service.RegisterParser(MzLibSequenceParser.Instance);
         service.RegisterSerializer(MzLibSequenceSerializer.Instance);
@@ -61,6 +65,9 @@ public class SequenceConversionService : ISequenceConversionService
         // Register MODOMICS
         service.RegisterParser(ModomicsSequenceParser.Instance);
         service.RegisterConverter(new SequenceConverter(ModomicsSequenceParser.Instance, new MzLibSequenceSerializer(ModomicsModificationLookup.Instance)));
+
+        // Register Spectronaut (parser only); its MaxQuant-style names resolve through Unimod
+        service.RegisterConverter(new SequenceConverter(SpectronautSequenceParser.Instance, new MzLibSequenceSerializer(SpectronautModificationLookup.Instance)));
 
         return service;
     }
