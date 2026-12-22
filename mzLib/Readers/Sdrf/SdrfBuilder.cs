@@ -62,6 +62,7 @@ namespace Readers
         private const string PxAccession = "comment[proteomexchange accession number]";
         private const string SoftwareColumn = "comment[software]";
         private const string SdrfVersionColumn = "comment[sdrf version]";
+        private const string SdrfTemplateColumn = "comment[sdrf template]";
 
         // The comment columns the builder writes itself; an extension comment may not reuse one, and
         // SdrfSampleCopy never copies one (the search writes its own).
@@ -69,7 +70,7 @@ namespace Readers
         {
             AcquisitionMethod, Label, Instrument, CleavageAgent, ModificationParameters, PrecursorTolerance,
             FragmentTolerance, DissociationMethod, FractionIdentifier, TechnicalReplicate, DataFile,
-            SearchedDataFile, PxAccession, SoftwareColumn, SdrfVersionColumn
+            SearchedDataFile, PxAccession, SoftwareColumn, SdrfVersionColumn, SdrfTemplateColumn
         };
 
         /// <summary>The one value SDRF defines for this column in an MS experiment.</summary>
@@ -424,7 +425,7 @@ namespace Readers
         private static bool IsComment(string column) => column.StartsWith("comment[", StringComparison.Ordinal);
         private static bool IsFactor(string column) => column.StartsWith("factor value[", StringComparison.Ordinal);
 
-        /// <summary>The assay and document columns, from <c>assay name</c> to <c>comment[sdrf version]</c>.</summary>
+        /// <summary>The assay and document columns, from <c>assay name</c> to <c>comment[sdrf template]</c>.</summary>
         private static void AddAssayColumns(List<string> names, int modificationSlots, bool searchedColumn, SdrfBuilderOptions options)
         {
             names.Add(AssayName);
@@ -445,6 +446,7 @@ namespace Readers
             if (!string.IsNullOrWhiteSpace(options.ProteomeXchangeAccession)) names.Add(PxAccession);
             if (options.Software is not null) names.Add(SoftwareColumn);
             if (!string.IsNullOrWhiteSpace(options.SdrfVersion)) names.Add(SdrfVersionColumn);
+            if (!string.IsNullOrWhiteSpace(options.SdrfTemplate)) names.Add(SdrfTemplateColumn);
         }
 
         private static List<string> BuildCells(
@@ -571,6 +573,8 @@ namespace Readers
                 // column, so the malformed value would have gone out silently. The specification
                 // asks for vMAJOR.MINOR.PATCH.
                 cells.Add("v" + options.SdrfVersion.TrimStart('v', 'V'));
+            if (!string.IsNullOrWhiteSpace(options.SdrfTemplate))
+                cells.Add(options.SdrfTemplate);
         }
 
         /// <summary>

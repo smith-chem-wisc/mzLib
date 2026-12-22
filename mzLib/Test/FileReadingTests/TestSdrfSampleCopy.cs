@@ -111,6 +111,26 @@ namespace Test.FileReadingTests
                 string.Join(" | ", SdrfValidator.Validate(built).Errors.Select(e => e.ToString())));
         }
 
+        /// <summary>
+        /// A template declares what the FILE satisfies, and the assay columns here are the search's, not the input's: a
+        /// copied v1.1.0 would sit beside the builder's v2.0.0, and a copied dia-acquisition would claim an acquisition
+        /// method the search may not have written.
+        /// </summary>
+        [Test]
+        public void TheInputsVersionAndTemplatesAreReplacedByTheBuildersOwn()
+        {
+            var header = new SdrfHeader(new[] { "source name", "characteristics[organism]", "comment[data file]", "comment[sdrf version]",
+                "comment[sdrf template]", "comment[sdrf template]", "comment[sdrf annotation tool]" });
+            var input = new SdrfDocument(header, new[] { new SdrfRow(header, new[] { "S1", "homo sapiens", "a.raw", "v1.1.0",
+                "NT=ms-proteomics;VV=v1.1.0", "NT=dia-acquisition;VV=v1.1.0", "manual curation" }) });
+
+            var row = Build(new SdrfRowInput(Copied(input), Assay())).Results[0];
+
+            Assert.That(row.All("comment[sdrf version]"), Is.EqualTo(new[] { "v2.0.0" }));
+            Assert.That(row.All("comment[sdrf template]"), Is.EqualTo(new[] { "NT=ms-proteomics;VV=v2.0.0" }));
+            Assert.That(row["comment[sdrf annotation tool]"], Is.EqualTo("manual curation"), "other comments are still carried");
+        }
+
         /// <summary>Nine corpus files repeat characteristics[organism part]; the per-field inputs keep only the first.</summary>
         [Test]
         public void ARepeatedColumnIsWrittenTwiceInOrder()

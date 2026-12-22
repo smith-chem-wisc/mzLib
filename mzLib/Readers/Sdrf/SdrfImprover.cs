@@ -225,7 +225,8 @@ namespace Readers
             // ---- every column the specification requires (G29) ----
             // A deposit missing one is not improved where it most visibly could be. Added in its block,
             // "not available" on every row -- except technology type, whose one specified value every
-            // mass-spectrometry deposit has. Added before the drafted rows, so they carry it too.
+            // mass-spectrometry deposit has. Added before the drafted rows, so they carry it too. The replicate columns are
+            // not among them: specification v2.0.0 leaves one out when unknown and does not allow "not available" in it.
             foreach (var required in SdrfValidator.RequiredColumns.Where(c => Col(c) < 0))
             {
                 int at = Ensure(required);

@@ -279,7 +279,14 @@ namespace Readers
         /// Stamped into comment[sdrf version]. Defaults to the specification version this builder
         /// targets.
         /// </summary>
-        public string SdrfVersion { get; init; } = "1.1.0";
+        public string SdrfVersion { get; init; } = "2.0.0";
+
+        /// <summary>
+        /// Written to comment[sdrf template]: the template a validator checks the file against. Defaults to the
+        /// specification's mass spectrometry backbone, the only template whose columns this builder writes for every
+        /// document. Blank omits the column.
+        /// </summary>
+        public string SdrfTemplate { get; init; } = "NT=ms-proteomics;VV=v2.0.0";
 
         /// <summary>
         /// When true (the default), a sample fact that cannot be written as a controlled-vocabulary

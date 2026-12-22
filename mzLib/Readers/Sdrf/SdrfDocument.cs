@@ -7,7 +7,7 @@ namespace Readers
     /// An SDRF-Proteomics (Sample and Data Relationship Format) document -- the HUPO-PSI standard
     /// for describing the sample-to-data-file relationship of a proteomics experiment. One row per
     /// data file; columns carry sample characteristics, acquisition and search metadata, and the
-    /// experimental factor values. Specification v1.1.0 (2026-01).
+    /// experimental factor values. Specification v2.0.0 (2026-12).
     ///
     /// This reader is deliberately hand-rolled rather than CsvHelper-driven, which departs from
     /// every other reader in this project. The house pattern maps FIXED columns onto a record type

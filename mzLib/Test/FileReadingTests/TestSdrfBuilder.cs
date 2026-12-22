@@ -568,7 +568,25 @@ namespace Test.FileReadingTests
 
             Assert.That(row["comment[proteomexchange accession number]"], Is.EqualTo("PXD000070"));
             Assert.That(row["comment[software]"], Does.Contain("AC=MS:1002826").And.Contain("VV=1.0.7"));
-            Assert.That(row["comment[sdrf version]"], Is.EqualTo("v1.1.0"));
+            Assert.That(row["comment[sdrf version]"], Is.EqualTo("v2.0.0"));
+        }
+
+        /// <summary>
+        /// Specification v2.0.0's validator warns about a file that declares no version or no template, and about a
+        /// backbone template older than v2.0.0.
+        /// </summary>
+        [Test]
+        public void EveryDocumentDeclaresItsSpecificationVersionAndTemplateOnEveryRow()
+        {
+            var rows = new[] { new SdrfRowInput(Sample("Sample 1"), Assay("a.raw")), new SdrfRowInput(Sample("Sample 2"), Assay("b.raw")) };
+            var document = SdrfBuilder.Build(rows);
+
+            Assert.That(document.Results.Select(r => r["comment[sdrf version]"]), Is.All.EqualTo("v2.0.0"));
+            Assert.That(document.Results.Select(r => r["comment[sdrf template]"]), Is.All.EqualTo("NT=ms-proteomics;VV=v2.0.0"));
+
+            var bare = SdrfBuilder.Build(rows, new SdrfBuilderOptions { SdrfVersion = "", SdrfTemplate = "" });
+            Assert.That(bare.Header, Has.None.StartsWith("comment[sdrf "));
+            Assert.That(bare.Results.Select(r => r.Cells.Count), Is.All.EqualTo(bare.Header.Count));
         }
 
         [Test]

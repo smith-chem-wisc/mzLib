@@ -21,7 +21,8 @@ namespace Readers
     /// <para><b>What is not carried.</b> Two kinds of input column reach the output only if the caller sees to it.
     /// <c>comment[proteomexchange accession number]</c> is one of the builder's own columns, written only when
     /// <see cref="SdrfBuilderOptions.ProteomeXchangeAccession"/> is set, so a caller carrying a deposited SDRF passes
-    /// its accession there. And a column that is none of the above is not copied: a misspelling
+    /// its accession there. (<c>comment[sdrf version]</c> and <c>comment[sdrf template]</c> are the builder's too: they
+    /// describe the file being written, whose assay columns are not the input's.) And a column that is none of the above is not copied: a misspelling
     /// (<c>characteristic[mouse line]</c>), a header with no name, or a case variant (<c>Material Type</c>, 6 of the
     /// 12,298 curated SDRFs), because column names are ordinal throughout (<see cref="SdrfHeader"/>). The input's
     /// header minus the built document's header names every such column, whatever the options, so a caller that
