@@ -654,13 +654,13 @@
     <None Update="FileReadingTests\ExternalFileTypes\Spectronaut_custom_Pivot_Report.csv">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Update="FileReadingTests\ExternalFileTypes\Spectronaut_PTMSiteReport.tsv">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
     <None Update="FileReadingTests\ExternalFileTypes\Spectronaut20_precursor_Report.parquet">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
     <None Update="FileReadingTests\ExternalFileTypes\Spectronaut20_precursor_Report.tsv">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\Spectronaut_PTMSiteReport.tsv">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
     <None Update="FileReadingTests\ExternalFileTypes\FraggerPeptide_FragPipev21.1combined_peptide.tsv">
