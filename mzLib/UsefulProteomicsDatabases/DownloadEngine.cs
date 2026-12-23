@@ -523,8 +523,13 @@ namespace UsefulProteomicsDatabases
         /// <param name="validator">Sent as <c>If-Range</c> when not null.</param>
         /// <param name="expectedTotal">The file's length as an earlier read reported it, or null on the first read.</param>
         /// <param name="cancellationToken">The caller's token.</param>
+        /// <param name="upToEnd">
+        /// True when <paramref name="to"/> may lie past the end of the file: an answer that stops at the file's last byte is
+        /// then accepted, and an empty file fails as <c>416</c> however the server answers for it. False (the default) for a
+        /// caller that knows the file holds the range, where a shorter answer means damage.
+        /// </param>
         internal async Task<HttpResponseMessage> GetRangeAsync(string url, string described, long? from, long to,
-            RangeConditionHeaderValue validator, long? expectedTotal, CancellationToken cancellationToken)
+            RangeConditionHeaderValue validator, long? expectedTotal, CancellationToken cancellationToken, bool upToEnd = false)
         {
             var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Range = new RangeHeaderValue(from, to);
@@ -537,6 +542,9 @@ namespace UsefulProteomicsDatabases
                 if (!response.IsSuccessStatusCode)
                     throw StatusFailure(response,
                         $"{_serviceName} download failed with status {(int)response.StatusCode} {response.ReasonPhrase} for {described}.");
+
+                if (upToEnd && response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentLength == 0)
+                    throw new HttpRequestException($"{described} is empty.", null, HttpStatusCode.RequestedRangeNotSatisfiable);
 
                 if (response.StatusCode != HttpStatusCode.PartialContent)
                     throw new MzLibUtil.MzLibException(validator != null
@@ -552,7 +560,7 @@ namespace UsefulProteomicsDatabases
                         $"{described} changed on the server while it was being read: it is now {served.Length} bytes, not {expectedTotal.Value}.");
 
                 long wantedFrom = from ?? Math.Max(0, served.Length.Value - to);
-                long wantedTo = from.HasValue ? to : served.Length.Value - 1;
+                long wantedTo = from.HasValue && !(upToEnd && to >= served.Length) ? to : served.Length.Value - 1;
                 if (served.From != wantedFrom || served.To != wantedTo)
                     throw new ContentMismatchException(
                         $"The {_serviceName} answer for bytes {wantedFrom}-{wantedTo} of {described} held bytes {served.From}-{served.To} instead.");
@@ -571,9 +579,9 @@ namespace UsefulProteomicsDatabases
         /// as long as its <c>Content-Range</c> says. One attempt, no retry.
         /// </summary>
         internal async Task<RangeBytes> ReadRangeOnceAsync(string url, string described, long? from, long to,
-            RangeConditionHeaderValue validator, long? expectedTotal, CancellationToken cancellationToken)
+            RangeConditionHeaderValue validator, long? expectedTotal, CancellationToken cancellationToken, bool upToEnd = false)
         {
-            using HttpResponseMessage response = await GetRangeAsync(url, described, from, to, validator, expectedTotal, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await GetRangeAsync(url, described, from, to, validator, expectedTotal, cancellationToken, upToEnd).ConfigureAwait(false);
             ContentRangeHeaderValue served = response.Content.Headers.ContentRange;
             long length = served.To.Value - served.From.Value + 1;
             if (length > int.MaxValue)
