@@ -14,7 +14,7 @@ namespace UsefulProteomicsDatabases.Pathways
     /// #!reactome_membership_format 1
     /// #!mzlib_version 1.0.597+...
     /// #!mzlib_release 1.0.597
-    /// #!definition kegg:DEF-REACTOME-MEMBERSHIP v1
+    /// #!definition kegg:DEF-REACTOME-MEMBERSHIP v2
     /// #!annotation_db_sha256 ...
     /// #!species_codes NCBITaxon:10090=MMU;NCBITaxon:9606=HSA
     /// #!unvalidated_organisms NCBITaxon:9031=3
@@ -23,6 +23,7 @@ namespace UsefulProteomicsDatabases.Pathways
     /// P04406	NCBITaxon:9606	R-HSA-70171			false	annotated
     /// P04406-2	NCBITaxon:9606	R-HSA-70171			true	annotated
     /// Q9XXXX	NCBITaxon:9606					no_reference
+    /// Random_P04406_f0	NCBITaxon:9606					shuffled_entrapment
     /// </code>
     /// species_codes, unvalidated_organisms and dropped_foreign_references are written only when not empty or zero.
     /// Each map is one line, its entries ';'-joined as organism=value in ordinal order, because the reader refuses a
@@ -44,13 +45,14 @@ namespace UsefulProteomicsDatabases.Pathways
         private static string Definition =>
             $"{ReactomeAccessionAnnotation.DefinitionId} v{ReactomeAccessionAnnotation.DefinitionVersion}";
 
-        /// <summary>"annotated", "no_reference" or "species_not_covered".</summary>
+        /// <summary>"annotated", "no_reference", "species_not_covered" or "shuffled_entrapment".</summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is not a defined status.</exception>
         public static string StatusName(ReactomeMembershipStatus status) => status switch
         {
             ReactomeMembershipStatus.Annotated => "annotated",
             ReactomeMembershipStatus.NoReference => "no_reference",
             ReactomeMembershipStatus.SpeciesNotCovered => "species_not_covered",
+            ReactomeMembershipStatus.ShuffledEntrapment => "shuffled_entrapment",
             _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Not a Reactome membership status.")
         };
 
@@ -206,7 +208,9 @@ namespace UsefulProteomicsDatabases.Pathways
             "annotated" => ReactomeMembershipStatus.Annotated,
             "no_reference" => ReactomeMembershipStatus.NoReference,
             "species_not_covered" => ReactomeMembershipStatus.SpeciesNotCovered,
-            _ => throw new InvalidDataException($"{where}: status '{value}' is not annotated, no_reference or species_not_covered.")
+            "shuffled_entrapment" => ReactomeMembershipStatus.ShuffledEntrapment,
+            _ => throw new InvalidDataException(
+                $"{where}: status '{value}' is not annotated, no_reference, species_not_covered or shuffled_entrapment.")
         };
     }
 }

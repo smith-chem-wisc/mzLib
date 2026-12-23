@@ -637,5 +637,34 @@ namespace Test.FileReadingTests
 
             Assert.That(row.Status, Is.EqualTo(GoAnnotationStatus.NoGoTerms));
         }
+
+        [TestCase("Random")]
+        [TestCase("Trap")]
+        [TestCase("Trap_foreign")]
+        public void Entrapment_GeneratedDatabase_IsAnnotatedAndLabelledUnderItsIdentifier(string identifier)
+        {
+            string foreign = $"{identifier}_foreign_Q99999", shuffled = $"{identifier}_P10000_f0", absent = $"{identifier}_P10000_f1";
+            var annotator = new GoGroupAnnotator(_go, TestGoPerDatabaseTables.GeneratedDatabase(identifier), DbSha,
+                entrapmentIdentifier: identifier);
+
+            var foreignRows = annotator.Annotate(Group(foreign));
+            Assert.That(Row(foreignRows, Gapdh).AccessionDirect, Is.EqualTo(new[] { foreign }), "a foreign entry keeps its own GO");
+            Assert.That(foreignRows.All(r => r.EntrapmentMembers.SequenceEqual(new[] { foreign })));
+
+            var mixed = Row(annotator.Annotate(Group($"P10000|{shuffled}")), Nucleus);
+            Assert.That(mixed.AccessionUsed, Is.EqualTo(new[] { "P10000" }), "a shuffled partner never counts toward its target's term");
+            Assert.That(mixed.EntrapmentMembers, Is.EqualTo(new[] { shuffled }));
+
+            var missing = annotator.Annotate(Group(absent)).Single();
+            Assert.That(missing.Status, Is.EqualTo(GoAnnotationStatus.NoEntry));
+            Assert.That(missing.EntrapmentMembers, Is.EqualTo(new[] { absent }), "labelled by its name: the database does not hold it");
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void MissingEntrapmentIdentifier_IsRefused(string identifier)
+        {
+            Assert.Catch<ArgumentException>(() => new GoGroupAnnotator(_go, Array.Empty<Protein>(), DbSha, entrapmentIdentifier: identifier));
+        }
     }
 }

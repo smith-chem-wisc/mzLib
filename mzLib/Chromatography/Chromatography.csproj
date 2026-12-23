@@ -9,10 +9,34 @@
 
   <ItemGroup>
     <None Remove="RetentionTimePrediction\Chronologer\Chronologer_20220601193755_TorchSharp.dat" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212_TorchSharp.dat" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212.slots.tsv" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212.biognosys_irt_map.tsv" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_r4_20261207_TorchSharp.dat" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_r4_20261207.slots.tsv" />
+    <None Remove="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_r4_20261207.applies.tsv" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_20220601193755_TorchSharp.dat">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212_TorchSharp.dat">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212.slots.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_20261212.biognosys_irt_map.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_r4_20261207_TorchSharp.dat">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_r4_20261207.slots.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RetentionTimePrediction\Chronologer\Chronologer_PTM_steepness_r4_20261207.applies.tsv">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </EmbeddedResource>
   </ItemGroup>
@@ -20,6 +44,10 @@
   <ItemGroup>
     <PackageReference Include="libtorch-cpu" Version="2.5.1" />
     <PackageReference Include="TorchSharp" Version="0.105.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Test" />
   </ItemGroup>
 
   <ItemGroup>

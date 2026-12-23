@@ -2072,6 +2072,9 @@ namespace FlashLFQ
 
         private void QuantifyIsobaricPeaks()
         {
+            if (PeptideGroupsForIsoTracker.Count == 0)
+                return; // no modified peptide to quantify, and Partitioner.Create refuses an empty range
+
             if (!FlashParams.Silent)
                 Console.WriteLine("Quantifying isobaric species...");
             int isoGroupsSearched = 0;
@@ -2457,13 +2460,15 @@ namespace FlashLFQ
 
         /// <summary>
         /// Groups the peptide identifications for IsoTracker based on their base sequence and monoisotopic mass.
-        /// Each peptide is filtered by motif and modification, excluding decoys.
+        /// Each peptide is filtered by motif and modification, excluding decoys and peptides that are not to be quantified.
         /// </summary>
         /// <returns> the isobaricPeptideGroup</returns>
         private List<IsobaricPeptideGroup> GroupPeptideForIsoTracker()
         {
-            // Filter IDs by motif and modification, exclude decoys
+            // Filter IDs by motif and modification, exclude decoys and the peptides the caller left out of the list to quantify:
+            // the results hold no peptide for those, and an isobaric peak must not be reported under one
             var filteredIds = _allIdentifications
+                .Where(p => PeptideModifiedSequencesToQuantify.Contains(p.ModifiedSequence))
                 .Where(p => FlashParams.IsoTrackerIdFilter.ContainsAcceptableModifiedResidue(p.ModifiedSequence))
                 .Where(p => p.BaseSequence != p.ModifiedSequence && !p.IsDecoy);
 

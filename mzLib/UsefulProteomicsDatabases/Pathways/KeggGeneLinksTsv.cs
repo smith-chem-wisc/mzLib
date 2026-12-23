@@ -38,14 +38,21 @@ namespace UsefulProteomicsDatabases.Pathways
 
         /// <summary>
         /// Every (entry, KEGG GENES id) pair of the database, in ordinal order. Decoys and nulls are skipped, and an
-        /// accession present more than once has its ids unioned.
+        /// accession present more than once has its ids unioned. An entrapment protein other than a foreign-proteome
+        /// one gives none: a shuffled partner's id was copied from its target and names a gene its sequence is not
+        /// (<see cref="ReactomeAccessionAnnotation.OwnsNoReferences"/>).
         /// </summary>
+        /// <param name="annotationProteins">The database's proteins.</param>
+        /// <param name="entrapmentIdentifier">The entrapment identifier the database was loaded with. A foreign-proteome
+        /// entry is recognised, and keeps its ids, only under this one.</param>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
-        public static IReadOnlyList<KeggGeneLinkRow> Links(IEnumerable<Protein> annotationProteins)
+        /// <exception cref="ArgumentException">entrapmentIdentifier is null or empty.</exception>
+        public static IReadOnlyList<KeggGeneLinkRow> Links(IEnumerable<Protein> annotationProteins,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(annotationProteins);
             return annotationProteins
-                .Where(p => p != null && !p.IsDecoy)
+                .Where(p => p != null && !p.IsDecoy && !ReactomeAccessionAnnotation.OwnsNoReferences(p, entrapmentIdentifier))
                 .SelectMany(p => p.KeggGeneIds.Select(id => new KeggGeneLinkRow(p.Accession, id)))
                 .Distinct()
                 .OrderBy(r => r.Accession, StringComparer.Ordinal)

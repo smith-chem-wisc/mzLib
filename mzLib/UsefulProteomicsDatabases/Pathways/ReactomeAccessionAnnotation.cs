@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using MzLibUtil;
 using Proteomics;
 using UsefulProteomicsDatabases.Annotation;
+using UsefulProteomicsDatabases.EntrapmentGeneration;
 
 namespace UsefulProteomicsDatabases.Pathways
 {
@@ -21,7 +22,13 @@ namespace UsefulProteomicsDatabases.Pathways
         NoReference = 1,
 
         /// <summary>No entry of the entry's organism in the loaded list carries any Reactome reference.</summary>
-        SpeciesNotCovered = 2
+        SpeciesNotCovered = 2,
+
+        /// <summary>
+        /// An entrapment entry other than a foreign-proteome one: a shuffled partner, or an entry only the database marks
+        /// entrapment. It carries no pathway, whatever references it holds, because none can be shown to be its own.
+        /// </summary>
+        ShuffledEntrapment = 3
     }
 
     /// <summary>
@@ -44,26 +51,32 @@ namespace UsefulProteomicsDatabases.Pathways
 
     /// <summary>
     /// The Reactome membership of one annotation database, independent of any search
-    /// (kegg:DEF-REACTOME-MEMBERSHIP v1). For every entry: the pathways UniProt lists on it, each scoped to the whole
+    /// (kegg:DEF-REACTOME-MEMBERSHIP v2). For every entry: the pathways UniProt lists on it, each scoped to the whole
     /// entry or to one isoform, after a species check. Ancestors are not here; they are a property of the Reactome
     /// release (the per-release Reactome tables). Which entry a protein-group member takes is
     /// <see cref="Annotation.MemberResolver"/>'s.
     ///
     /// The rules, in order:
     /// <list type="number">
-    /// <item>Only references whose type is exactly "Reactome" are read (<see cref="Protein.ReactomePathways"/>).</item>
+    /// <item>Only references whose type is exactly "Reactome" are read (<see cref="Protein.ReactomePathways"/>). An
+    /// entrapment entry other than a foreign-proteome one owns none of its references (<see cref="OwnsNoReferences"/>):
+    /// they are ignored, so they neither count toward its organism's code nor are dropped, and the entry reads
+    /// <see cref="ReactomeMembershipStatus.ShuffledEntrapment"/>.</item>
     /// <item>Species. An entry's organism is its NCBI taxon. An organism's code is the id prefix ("HSA" of R-HSA-70171)
     /// carried by a strict majority of its references, counted once per entry and pathway, when it has at least
     /// <see cref="MinimumReferencesForSpeciesCode"/>. With a code, a reference with another prefix is dropped and
-    /// counted. Without one, the organism's references are kept unfiltered and it is listed as unvalidated. Entries
-    /// that name no taxon are one organism, <see cref="UnknownOrganism"/>.</item>
+    /// counted, per organism, and an entry that loses every reference is listed. Without one, the organism's
+    /// references are kept unfiltered and it is listed as unvalidated. Entries that name no taxon are one organism,
+    /// <see cref="UnknownOrganism"/>.</item>
     /// <item>Isoform scope. A reference scoped to an isoform gives one row per isoform; see
     /// <see cref="ReactomeMembershipRow.SequenceAccession"/>.</item>
     /// <item>Inheritance (as GO's). A UniProt isoform with no Reactome reference of its own, whose entry is in the
     /// database with at least one whole-entry row, takes those rows, flagged inherited. Isoform rows are never
-    /// copied: they reach the isoform's members through sequence_accession.</item>
+    /// copied: they reach the isoform's members through sequence_accession. An entry that owns no references never
+    /// inherits.</item>
     /// <item>An accession present more than once has its references unioned.</item>
     /// <item>Every entry has at least one row: an entry with no pathway gets one pathway-less row, reading
+    /// <see cref="ReactomeMembershipStatus.ShuffledEntrapment"/> when it owns no references,
     /// <see cref="ReactomeMembershipStatus.SpeciesNotCovered"/> when no entry of its organism carries any Reactome
     /// reference, otherwise <see cref="ReactomeMembershipStatus.NoReference"/>.</item>
     /// </list>
@@ -79,7 +92,7 @@ namespace UsefulProteomicsDatabases.Pathways
         public const string DefinitionId = "kegg:DEF-REACTOME-MEMBERSHIP";
 
         /// <summary>The definition's version. It changes only when the same inputs would give different rows.</summary>
-        public const int DefinitionVersion = 1;
+        public const int DefinitionVersion = 2;
 
         /// <summary>An organism needs at least this many Reactome references for its species code to be read.</summary>
         public const int MinimumReferencesForSpeciesCode = 10;
@@ -93,9 +106,13 @@ namespace UsefulProteomicsDatabases.Pathways
         /// <param name="annotationProteins">The target proteins of one search, every file it loaded. Decoys and nulls are
         /// skipped. An accession present more than once has its references unioned.</param>
         /// <param name="annotationDbSha256">The target-set hash the artefact is keyed by.</param>
+        /// <param name="entrapmentIdentifier">The entrapment identifier the databases were loaded with. A foreign-proteome
+        /// entry is recognised, and keeps its references, only under this one (<see cref="OwnsNoReferences"/>).</param>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
-        /// <exception cref="ArgumentException">annotationDbSha256 is null or empty: the table is per database.</exception>
-        public ReactomeAccessionAnnotation(IEnumerable<Protein> annotationProteins, string annotationDbSha256)
+        /// <exception cref="ArgumentException">annotationDbSha256 is null or empty: the table is per database. Or
+        /// entrapmentIdentifier is null or empty.</exception>
+        public ReactomeAccessionAnnotation(IEnumerable<Protein> annotationProteins, string annotationDbSha256,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(annotationProteins);
             if (string.IsNullOrEmpty(annotationDbSha256))
@@ -105,7 +122,7 @@ namespace UsefulProteomicsDatabases.Pathways
             }
             AnnotationDbSha256 = annotationDbSha256;
 
-            var entries = ReadEntries(annotationProteins);
+            var entries = ReadEntries(annotationProteins, entrapmentIdentifier);
             Accessions = entries.Keys.ToArray();
 
             // Species: count each organism's references, read its code, then drop the references a code rules out.
@@ -146,16 +163,26 @@ namespace UsefulProteomicsDatabases.Pathways
             UnvalidatedOrganisms = unvalidated;
 
             int dropped = 0;
+            var droppedByOrganism = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            var allDropped = new List<string>();
             foreach (var entry in entries.Values)
             {
                 entry.KeptPathways = entry.OwnPathways;
                 if (codes.TryGetValue(entry.SpeciesKey, out string code))
                 {
                     entry.KeptPathways = entry.OwnPathways.Where(p => PrefixOf(p.Id) == code).ToList();
-                    dropped += entry.OwnPathways.Count - entry.KeptPathways.Count;
+                    int entryDropped = entry.OwnPathways.Count - entry.KeptPathways.Count;
+                    dropped += entryDropped;
+                    droppedByOrganism[entry.SpeciesKey] = droppedByOrganism.GetValueOrDefault(entry.SpeciesKey) + entryDropped;
+                    if (entryDropped > 0 && entry.KeptPathways.Count == 0)
+                    {
+                        allDropped.Add(entry.Accession);
+                    }
                 }
             }
             DroppedForeignReferences = dropped;
+            DroppedForeignReferencesByOrganism = droppedByOrganism;
+            AccessionsWithAllReferencesDropped = allDropped;
 
             _rows = entries.Values
                 .SelectMany(entry => RowsOf(entry, entries, counts[entry.SpeciesKey].Count > 0))
@@ -179,8 +206,37 @@ namespace UsefulProteomicsDatabases.Pathways
         /// <summary>The references dropped because their prefix is not their organism's code.</summary>
         public int DroppedForeignReferences { get; }
 
+        /// <summary>Each organism whose code was read, and how many of its references were dropped (0 when none). In
+        /// ordinal order; the values sum to <see cref="DroppedForeignReferences"/>. A set built from several databases'
+        /// tables needs the count per organism, because a database's total mixes its organisms.</summary>
+        public IReadOnlyDictionary<string, int> DroppedForeignReferencesByOrganism { get; }
+
+        /// <summary>Each entry with Reactome references of its own that kept none, every one dropped by the species
+        /// check, in ordinal order. Its single pathway-less row is the same as that of an entry with no reference, but as
+        /// a UniProt isoform it inherits nothing, because inheritance reads references before the check. A set built
+        /// from several databases' tables cannot tell the two apart from the rows.</summary>
+        public IReadOnlyList<string> AccessionsWithAllReferencesDropped { get; }
+
         /// <summary>Every row: entries in ordinal order, then pathway id, then molecule (whole-entry first).</summary>
         public IReadOnlyList<ReactomeMembershipRow> Rows() => _rows;
+
+        /// <summary>
+        /// An entrapment protein that cannot be shown to own its references: entrapment by the loader's accession rule or
+        /// the database's mark, and not a foreign-proteome entry (<see cref="EntrapmentAccession.TryParseForeign"/>). A
+        /// shuffled partner's references were copied from its target, so they say nothing true of its sequence. This is
+        /// GO's rule for its terms (GoAccessionAnnotation, go's D39); <see cref="KeggGeneLinksTsv.Links"/> applies it too.
+        /// </summary>
+        /// <remarks>
+        /// A foreign entry is recognised only by the exact form the generator gives it under
+        /// <paramref name="entrapmentIdentifier"/>. The foreign marker alone is not enough, because a shuffled partner can
+        /// hold it: Trap_X_foreign_1_f0 is the partner of target X_foreign_1. The default identifier marks entrapment
+        /// whichever identifier is given, so giving another never hands a Random_ partner its target's references.
+        /// </remarks>
+        internal static bool OwnsNoReferences(Protein protein, string entrapmentIdentifier) =>
+            (ProteinDbLoader.IsEntrapmentAccession(protein.Accession, entrapmentIdentifier)
+             || ProteinDbLoader.IsEntrapmentAccession(protein.Accession)
+             || protein.IsEntrapment)
+            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _, entrapmentIdentifier);
 
         /// <summary>One accession of the database, its copies merged.</summary>
         private sealed class Entry
@@ -198,7 +254,11 @@ namespace UsefulProteomicsDatabases.Pathways
             /// <summary>The first displayed isoform its copies name.</summary>
             public string DisplayedIsoformId { get; set; }
 
+            /// <summary>The references of the copies that own theirs.</summary>
             public List<DatabaseReference> References { get; } = new();
+
+            /// <summary>False when every copy is entrapment that owns no references (<see cref="OwnsNoReferences"/>).</summary>
+            public bool OwnsReferences { get; set; }
 
             /// <summary>Its own pathways, before the species check.</summary>
             public IReadOnlyList<ReactomePathway> OwnPathways { get; set; }
@@ -207,7 +267,7 @@ namespace UsefulProteomicsDatabases.Pathways
             public IReadOnlyList<ReactomePathway> KeptPathways { get; set; }
         }
 
-        private static SortedDictionary<string, Entry> ReadEntries(IEnumerable<Protein> proteins)
+        private static SortedDictionary<string, Entry> ReadEntries(IEnumerable<Protein> proteins, string entrapmentIdentifier)
         {
             var entries = new SortedDictionary<string, Entry>(StringComparer.Ordinal);
             foreach (var protein in proteins)
@@ -224,6 +284,11 @@ namespace UsefulProteomicsDatabases.Pathways
                 string taxon = protein.NcbiTaxonomyId;
                 entry.Organism ??= string.IsNullOrEmpty(taxon) ? null : "NCBITaxon:" + taxon;
                 entry.DisplayedIsoformId ??= protein.DisplayedIsoformId;
+                if (OwnsNoReferences(protein, entrapmentIdentifier))
+                {
+                    continue;
+                }
+                entry.OwnsReferences = true;
                 entry.References.AddRange(protein.DatabaseReferences);
             }
             foreach (var entry in entries.Values)
@@ -262,7 +327,8 @@ namespace UsefulProteomicsDatabases.Pathways
                 }
             }
 
-            if (entry.OwnPathways.Count == 0
+            if (entry.OwnsReferences
+                && entry.OwnPathways.Count == 0
                 && ProteinAccession.Parse(entry.Accession) is { Namespace: AccessionNamespace.UniProt, Isoform: not null } isoform
                 && entries.TryGetValue(isoform.EntryAccession, out var parent))
             {
@@ -274,8 +340,10 @@ namespace UsefulProteomicsDatabases.Pathways
 
             if (rows.Count == 0)
             {
-                rows.Add(new ReactomeMembershipRow(entry.Accession, entry.Organism, null, null, null, null,
-                    organismCovered ? ReactomeMembershipStatus.NoReference : ReactomeMembershipStatus.SpeciesNotCovered));
+                var status = !entry.OwnsReferences ? ReactomeMembershipStatus.ShuffledEntrapment
+                    : organismCovered ? ReactomeMembershipStatus.NoReference
+                    : ReactomeMembershipStatus.SpeciesNotCovered;
+                rows.Add(new ReactomeMembershipRow(entry.Accession, entry.Organism, null, null, null, null, status));
             }
             return rows
                 .OrderBy(r => r.PathwayId, StringComparer.Ordinal)

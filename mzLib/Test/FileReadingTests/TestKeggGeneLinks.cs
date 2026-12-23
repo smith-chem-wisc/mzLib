@@ -57,7 +57,44 @@ namespace Test.FileReadingTests
                 new KeggGeneLinkRow("P22222", "hsa:2223"),
                 new KeggGeneLinkRow("P66666", "hsa:6666"),
                 new KeggGeneLinkRow("Q11111", "mmu:1111"),
-            }), "ordinal order; the duplicate P66666 once; the decoy skipped");
+            }), "ordinal order; the duplicate P66666 once; the decoy and the shuffled copies skipped");
+        }
+
+        [Test]
+        public void Links_SkipEntrapmentOtherThanForeign()
+        {
+            // As Reactome's rule (go's D39): a shuffled partner's KEGG id was copied from its target and names a gene its
+            // sequence is not; an entry only the database marks entrapment cannot be shown to own its id either.
+            var links = KeggGeneLinksTsv.Links(new[]
+            {
+                P("Random_P11111_f0", Human, Kegg("hsa:1111")),
+                new Protein("PEPTIDEK", "X1", isEntrapment: true,
+                    databaseReferences: new System.Collections.Generic.List<DatabaseReference> { Taxon(Human), Kegg("hsa:2222") }),
+                P("Random_foreign_Q99999", Yeast, Kegg("sce:YGR192C")),
+            });
+
+            Assert.That(links, Is.EqualTo(new[] { new KeggGeneLinkRow("Random_foreign_Q99999", "sce:YGR192C") }));
+        }
+
+        [TestCase("Random")]
+        [TestCase("Trap")]
+        [TestCase("Trap_foreign")] // its shuffled partner is Trap_foreign_P10000_f0, which must not read as a foreign entry
+        public void Links_OfAGeneratedDatabase_ForeignKeepsItsIdUnderTheDatabasesIdentifier(string identifier)
+        {
+            var links = KeggGeneLinksTsv.Links(GeneratedDatabase(identifier), identifier);
+
+            Assert.That(links, Is.EqualTo(new[]
+            {
+                new KeggGeneLinkRow("P10000", "hsa:1000"),
+                new KeggGeneLinkRow($"{identifier}_foreign_Q99999", "sce:YGR192C"),
+            }));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void Links_RefuseAMissingEntrapmentIdentifier(string identifier)
+        {
+            Assert.Throws<ArgumentException>(() => KeggGeneLinksTsv.Links(GeneratedDatabase("Trap"), identifier));
         }
 
         [Test]

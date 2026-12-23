@@ -96,6 +96,23 @@ mzLib/Test/DataFiles/PXD*.mzid -text
 mzLib/Test/DataFiles/PXD*.mzid.gz binary
 
 ###############################################################################
+# mzTab fixtures from public deposits and test suites, cut to whole original
+# lines, see mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/MZTAB_PROVENANCE.md.
+# The MaxQuant excerpt is CRLF and the others LF, as published; the mzML is the
+# OpenMS input, whole.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzTab -text
+mzLib/Test/FileReadingTests/ExternalFileTypes/MzTab/*.mzML -text
+
+###############################################################################
+# Spectronaut exports cut from public MassIVE deposits, see
+# mzLib/Test/FileReadingTests/ExternalFileTypes/SPECTRONAUT_PROVENANCE.md. Every kept
+# line is the deposited bytes, CRLF included, so the readers are tested against what
+# Spectronaut wrote rather than what a checkout normalised it to.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/Spectronaut* -text
+
+###############################################################################
 # EBI's public Aspera key for anonymous PRIDE downloads, embedded in
 # UsefulProteomicsDatabases.dll (see that folder's PROVENANCE.md). Kept as the
 # published bytes so the SHA-256 recorded there is the SHA-256 that ships.
@@ -109,3 +126,9 @@ mzLib/UsefulProteomicsDatabases/Resources/aspera_tokenauth_id_rsa -text
 # store LF.
 ###############################################################################
 mzLib/Test/Quantification/Differential/ReferenceData/PXD050610_cut_*.tsv -text
+
+###############################################################################
+# Casanovo 5.2.2 output, written on Windows (CRLF) from mzLib test spectra; see
+# CASANOVO_PROVENANCE.md beside them. Kept as Casanovo wrote it.
+###############################################################################
+mzLib/Test/FileReadingTests/ExternalFileTypes/Casanovo_5.2.2*.mztab -text
