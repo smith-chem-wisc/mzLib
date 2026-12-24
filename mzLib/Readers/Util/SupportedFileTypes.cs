@@ -56,7 +56,8 @@ namespace Readers
         SpectronautTricReport,
         SpectronautPivotReport,
         SpectronautPtmSiteReport,
-        SpectronautConditionSetup
+        SpectronautConditionSetup,
+        SpectronautCandidates
     }
 
     public static class SupportedFileTypeExtensions
@@ -140,13 +141,15 @@ namespace Readers
                 // Spectronaut writes several report grains under the same "_Report.tsv" name (and as tab-text .xls or,
                 // from Spectronaut 10, comma .csv), so like DIA-NN's these are conventional names only: the grain is
                 // recognized by the header, never by the name. The TRIC, PTM site and condition setup names are
-                // Spectronaut's own and are also recognized as suffixes.
+                // Spectronaut's own and are also recognized as suffixes. The candidates name is Spectronaut's own too, but
+                // that table is also written as .xls, so it is recognized by its header only.
                 SupportedFileType.SpectronautProteinGroupReport => "_Report.tsv",
                 SupportedFileType.SpectronautPrecursorReport => "_Report.tsv",
                 SupportedFileType.SpectronautPivotReport => "_Report.tsv",
                 SupportedFileType.SpectronautTricReport => "_TRICReport.tsv",
                 SupportedFileType.SpectronautPtmSiteReport => "PTMSiteReport.tsv",
                 SupportedFileType.SpectronautConditionSetup => "_ConditionSetup.tsv",
+                SupportedFileType.SpectronautCandidates => "_candidates.tsv",
                 _ => throw new MzLibException("File type not supported")
             };
         }
@@ -162,6 +165,7 @@ namespace Readers
             SpectronautGrain.Precursor => SupportedFileType.SpectronautPrecursorReport,
             SpectronautGrain.ProteinGroup => SupportedFileType.SpectronautProteinGroupReport,
             SpectronautGrain.Pivot => SupportedFileType.SpectronautPivotReport,
+            SpectronautGrain.Candidates => SupportedFileType.SpectronautCandidates,
             _ => null,
         };
         public static SupportedFileType ParseFileType(this string filePath)
@@ -435,6 +439,7 @@ namespace Readers
                 SupportedFileType.SpectronautPivotReport => typeof(SpectronautPivotReportFile),
                 SupportedFileType.SpectronautPtmSiteReport => typeof(SpectronautPtmSiteReportFile),
                 SupportedFileType.SpectronautConditionSetup => typeof(SpectronautConditionSetupFile),
+                SupportedFileType.SpectronautCandidates => typeof(SpectronautCandidatesFile),
                 _ => throw new MzLibException("File type not supported")
             };
         }

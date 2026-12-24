@@ -33,6 +33,7 @@ namespace Readers
         Precursor,
         ProteinGroup,
         Pivot,
+        Candidates,
     }
 
     /// <summary>
@@ -144,6 +145,8 @@ namespace Readers
                 return SpectronautGrain.ProteinGroup;
             if (!names.Contains("R.FileName") && names.Any(name => PivotColumn.IsMatch(name)))
                 return SpectronautGrain.Pivot;
+            if (names.Contains("Comparison (group1/group2)") && names.Contains("AVG Log2 Ratio") && names.Contains("Qvalue"))
+                return SpectronautGrain.Candidates;
             return SpectronautGrain.None;
         }
 
@@ -154,6 +157,7 @@ namespace Readers
             SpectronautGrain.Precursor => "precursor report",
             SpectronautGrain.ProteinGroup => "protein-group report",
             SpectronautGrain.Pivot => "Run Pivot report",
+            SpectronautGrain.Candidates => "candidates table",
             _ => "file no Spectronaut reader recognizes",
         };
 
