@@ -49,6 +49,8 @@ namespace FlashLFQ
         /// raw posterior error probability) and no notch, so that is the only tier;</item>
         /// <item>Spectronaut: m_score for the TRIC export (<see cref="SpectronautTricPrecursor"/>), EG.Qvalue for a precursor
         /// report (<see cref="SpectronautPrecursor"/>), which is per run. Neither reports a PEP q-value or a notch;</item>
+        /// <item>MaxQuant (<see cref="MaxQuantEvidence"/>): the q-value its PEPs imply
+        /// (<see cref="MaxQuantEvidence.PepQValue"/>), as evidence.txt reports none;</item>
         /// <item>a record type that reports no q-value (MSFragger PSMs, for one) is kept: its tool filtered it;</item>
         /// <item>an ambiguous match is never kept, whatever its type.</item>
         /// </list>
@@ -161,6 +163,8 @@ namespace FlashLFQ
             // A missing q-value is NaN, which no threshold passes. Neither Spectronaut export reports a PEP q-value or a notch.
             SpectronautTricPrecursor tric => (tric.MScore ?? double.NaN, null, null, null),
             SpectronautPrecursor spectronaut => (spectronaut.QValue ?? double.NaN, null, null, null),
+            // MaxQuant's evidence.txt reports no q-value; the one its PEPs imply stands in (see MakeIdentification)
+            MaxQuantEvidence maxQuant => (maxQuant.PepQValue ?? double.NaN, null, null, maxQuant.Pep),
             _ => null,
         };
 
@@ -258,6 +262,16 @@ namespace FlashLFQ
                 qValue = spectronaut.QValue ?? double.NaN;
                 pepQValue = spectronaut.PosteriorErrorProbability ?? double.NaN;
                 score = spectronaut.CScore ?? 0;
+            }
+            else if (record is MaxQuantEvidence maxQuant)
+            {
+                // evidence.txt reports no q-value, so both are the one its PEPs imply. The PEP itself would not do: the
+                // rows already passed MaxQuant's FDR, and a PEP cut at 0.01 drops about a quarter of them. A row with no
+                // PEP is NaN, which no threshold passes.
+                // The score is Andromeda's, higher being better, as DonorCriterion.Score reads PsmScore.
+                qValue = maxQuant.PepQValue ?? double.NaN;
+                pepQValue = maxQuant.PepQValue ?? double.NaN;
+                score = maxQuant.Score ?? 0;
             }
 
             return new Identification(

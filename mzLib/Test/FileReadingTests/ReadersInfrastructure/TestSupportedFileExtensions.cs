@@ -65,6 +65,8 @@ namespace Test.FileReadingTests.ReadersInfrastructure
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MetaMorpheus_RNA_AllQuantifiedOligos.tsv", SupportedFileType.FlashLFQQuantifiedOligo);
             yield return new TestCaseData(@"FileReadingTests\DeNovoMapping\TestData\DeNovo_H1N1_C1_3_MappingSummary.tsv", SupportedFileType.DenovoMappingResult);
             yield return new TestCaseData(@"FileReadingTests\TestData\SiteOccupancy\Example_AllSiteOccupancy.tsv", SupportedFileType.SiteOccupancyTsv);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant2.1.0.0_PXD064681_msms.txt", SupportedFileType.MaxQuantMsms);
+            yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\MaxQuant\MaxQuant2.1.0.0_PXD064681_evidence.txt", SupportedFileType.MaxQuantEvidence);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut19_PG_Report.tsv", SupportedFileType.SpectronautProteinGroupReport);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\SpectronautPrecursor_pep_Report.tsv", SupportedFileType.SpectronautPrecursorReport);
             yield return new TestCaseData(@"FileReadingTests\ExternalFileTypes\Spectronaut_TRICReport.tsv", SupportedFileType.SpectronautTricReport);
