@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using MzLibUtil;
 using Proteomics;
+using UsefulProteomicsDatabases.Annotation;
 using UsefulProteomicsDatabases.EntrapmentGeneration;
 
 namespace UsefulProteomicsDatabases.GeneOntology
@@ -88,7 +89,7 @@ namespace UsefulProteomicsDatabases.GeneOntology
                     terms = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
                     _direct.Add(protein.Accession, terms);
                 }
-                if (OwnsNoGo(protein, entrapmentIdentifier))
+                if (EntrapmentOwnership.OwnsNoReferences(protein, entrapmentIdentifier))
                 {
                     continue;
                 }
@@ -118,24 +119,6 @@ namespace UsefulProteomicsDatabases.GeneOntology
             UnresolvedGoIds = missing.ToList();
             Accessions = _direct.Keys.OrderBy(a => a, StringComparer.Ordinal).ToList();
         }
-
-        /// <summary>
-        /// An entrapment entry that cannot be shown to own its GO: entrapment by the loader's rule or the database's
-        /// mark, and not a foreign-proteome entry. Its references are ignored, unknown ids included.
-        /// </summary>
-        /// <remarks>
-        /// A foreign entry is recognised only by the exact form the generator gives it under
-        /// <paramref name="entrapmentIdentifier"/>. The foreign marker alone is not enough, because a shuffled partner can
-        /// hold it: Trap_X_foreign_1_f0 is the partner of target X_foreign_1. The default identifier marks entrapment
-        /// whichever identifier is given, so giving another never hands a Random_ partner its target's GO.
-        /// The identifier has to be the database's own: give Trap for a database written under Trap_foreign, and its partner
-        /// Trap_foreign_P10000_f0 has the form of a foreign entry.
-        /// </remarks>
-        private static bool OwnsNoGo(Protein protein, string entrapmentIdentifier) =>
-            (ProteinDbLoader.IsEntrapmentAccession(protein.Accession, entrapmentIdentifier)
-             || ProteinDbLoader.IsEntrapmentAccession(protein.Accession)
-             || protein.IsEntrapment)
-            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _, entrapmentIdentifier);
 
         /// <summary>The release terms were resolved against.</summary>
         public GeneOntologyGraph Ontology { get; }

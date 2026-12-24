@@ -664,7 +664,9 @@ namespace Test.FileReadingTests
         [TestCase("")]
         public void Constructor_RefusesAMissingEntrapmentIdentifier(string identifier)
         {
-            Assert.Throws<ArgumentException>(() => new ReactomeAccessionAnnotation(GeneratedDatabase("Trap"), DbSha, identifier));
+            // An empty database too: the check does not wait for a protein.
+            Assert.Catch<ArgumentException>(() => new ReactomeAccessionAnnotation(GeneratedDatabase("Trap"), DbSha, identifier));
+            Assert.Catch<ArgumentException>(() => new ReactomeAccessionAnnotation(Array.Empty<Protein>(), DbSha, identifier));
         }
 
         [Test]
