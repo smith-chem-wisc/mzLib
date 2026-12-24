@@ -48,7 +48,7 @@ namespace Readers
         private static string? MissingCore(IReadOnlySet<string> header)
         {
             var missing = new[] { "Group", "Pvalue" }.Where(column => !header.Contains(column)).ToList();
-            return missing.Count == 0 ? null : string.Join(" or ", missing);
+            return missing.Count == 0 ? null : string.Join(" and no ", missing);
         }
 
         /// <exception cref="NotSupportedException">Always.</exception>

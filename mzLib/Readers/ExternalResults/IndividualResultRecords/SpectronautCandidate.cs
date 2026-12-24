@@ -8,8 +8,12 @@ namespace Readers
     /// its reports when an analysis compares conditions.
     /// <para>
     /// The ratio is the numerator condition over the denominator one: in comparison <c>RF / Old</c>, a positive
-    /// <see cref="AvgLog2Ratio"/> means more in RF. The q-value is Spectronaut's, corrected across the groups of the
-    /// comparison. No threshold is applied here: Spectronaut writes every group it tested.
+    /// <see cref="AvgLog2Ratio"/> means more in RF. The q-value is Spectronaut's, by default corrected over
+    /// all the table's comparisons together, not within one (see <see cref="QValue"/>).
+    /// </para>
+    /// <para>
+    /// No threshold is applied here. The table may still not hold every group tested: Spectronaut can export its
+    /// candidates grid filtered by q-value and log2 ratio.
     /// </para>
     /// <para>
     /// Spectronaut's own columns, un-prefixed, with spaces, <c>#</c> and <c>%</c>. Every column but the core (the
@@ -31,6 +35,12 @@ namespace Readers
         /// <summary>The group's protein ids, <c>;</c>-separated.</summary>
         [Name("ProteinGroups")] [Optional] public string? ProteinGroups { get; set; }
 
+        /// <summary>
+        /// The modification tested (<c>Phospho (STY)</c>), as written, when the analysis groups by PTM site; null otherwise.
+        /// <see cref="Group"/> does not name it: its last number is only an index within the analysis.
+        /// </summary>
+        [Name("PTM.ModificationTitle")] [Optional] public string? ModificationTitle { get; set; }
+
         /// <summary>The mean log2 ratio, numerator over denominator.</summary>
         [Name("AVG Log2 Ratio")] [TypeConverter(typeof(SpectronautNullableDoubleConverter))]
         public double? AvgLog2Ratio { get; set; }
@@ -41,7 +51,11 @@ namespace Readers
         [Name("Pvalue")] [TypeConverter(typeof(SpectronautNullableDoubleConverter))]
         public double? PValue { get; set; }
 
-        /// <summary>The p-value corrected for the number of groups tested in the comparison.</summary>
+        /// <summary>
+        /// The p-value corrected for multiple testing, as Spectronaut wrote it. By default Spectronaut corrects over all
+        /// comparisons together, so the rows of one comparison below 0.05 are not at a 5% FDR for that comparison. With its
+        /// Group-Wise Testing Correction setting on, it corrects within each comparison; the table does not say which.
+        /// </summary>
         [Name("Qvalue")] [TypeConverter(typeof(SpectronautNullableDoubleConverter))]
         public double? QValue { get; set; }
 
@@ -80,8 +94,10 @@ namespace Readers
         [Name("GO Molecular Function")] [Optional] public string? GoMolecularFunction { get; set; }
         [Name("GO Biological Process")] [Optional] public string? GoBiologicalProcess { get; set; }
 
-        /// <summary>The group's distinct proteins, in order, from ProteinGroups (or Group when that is absent).</summary>
-        [Ignore] public IReadOnlyList<string> Members => _members ??= SpectronautReports.Members(ProteinGroups ?? Group);
+        /// <summary>
+        /// The group's distinct proteins, in order, from ProteinGroups (or Group when that is absent, blank or <c>NaN</c>).
+        /// </summary>
+        [Ignore] public IReadOnlyList<string> Members => _members ??= SpectronautReports.Members(SpectronautReports.Stated(ProteinGroups) ?? Group);
         [Ignore] private IReadOnlyList<string>? _members;
 
         /// <summary>

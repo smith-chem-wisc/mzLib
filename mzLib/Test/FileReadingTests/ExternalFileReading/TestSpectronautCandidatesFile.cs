@@ -192,6 +192,81 @@ namespace Test.FileReadingTests.ExternalFileReading
             }
         }
 
+        /// <summary>Both columns are required, so the message must not read as if either would do.</summary>
+        [Test]
+        public void TwoMissingCoreColumnsAreBothRequired()
+        {
+            string path = WriteTemporary("missing_two_candidates.tsv",
+                "Comparison (group1/group2)\tAVG Log2 Ratio\tQvalue\r\nA / B\t1\t0.5\r\n");
+            try
+            {
+                var e = Assert.Throws<MzLibException>(() => new SpectronautCandidatesFile(path).LoadResults());
+                Assert.That(e!.Message, Does.Contain("has no Group and no Pvalue column"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        /// <summary>
+        /// Spectronaut corrects over all comparisons together by default: q/p times the p-value rank is one constant over
+        /// the whole table, and is not when ranked within each comparison. This is what QValue's doc says.
+        /// </summary>
+        [Test]
+        public void TheQValueIsCorrectedOverAllComparisonsTogether()
+        {
+            static double[] Tests(IEnumerable<SpectronautCandidate> rows) => rows.OrderBy(r => r.PValue)
+                .Select((r, i) => r.QValue!.Value / r.PValue!.Value * (i + 1)).ToArray();
+
+            var rows = new SpectronautCandidatesFile(Fixture("Spectronaut_candidates.xls")).ToList();
+            Assert.That(Tests(rows), Is.All.EqualTo(31906).Within(1e-6));
+            Assert.That(rows.GroupBy(r => r.Comparison).SelectMany(Tests).Min(), Is.LessThan(4000));
+        }
+
+        /// <summary>A PTM-level table: two modifications of one residue, whose Group cells differ only by an index.</summary>
+        [Test]
+        public void ThePtmLevelTableNamesItsModification()
+        {
+            string path = WriteTemporary("ptm_candidates.tsv",
+                "Comparison (group1/group2)\tGroup\tProteinGroups\tPTM.ModificationTitle\tAVG Log2 Ratio\tPvalue\tQvalue\r\n" +
+                "A / B\tP01584_K171_M1_17\tP01584\tGlyGly (K)\t1\t0.01\t0.02\r\n" +
+                "A / B\tP01584_K171_M1_0\tP01584\tAcetyl (K)\t2\t0.02\t0.02\r\n");
+            try
+            {
+                Assert.That(path.ParseFileType(), Is.EqualTo(SupportedFileType.SpectronautCandidates));
+                var rows = new SpectronautCandidatesFile(path).ToList();
+                Assert.That(rows.Select(r => r.ModificationTitle), Is.EqualTo(new[] { "GlyGly (K)", "Acetyl (K)" }));
+                Assert.That(rows[0].Members, Is.EqualTo(new[] { "P01584" }));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+
+            Assert.That(Table.Select(r => r.ModificationTitle), Is.All.Null); // a protein-level table has no such column
+        }
+
+        /// <summary>A blank or NaN ProteinGroups cell falls back to Group, as an absent column does.</summary>
+        [TestCase("")]
+        [TestCase("NaN")]
+        public void MembersFallBackToGroupWhenProteinGroupsHoldsNoValue(string proteinGroups)
+        {
+            string path = WriteTemporary("no_protein_groups_candidates.tsv",
+                "Comparison (group1/group2)\tGroup\tProteinGroups\tGenes\tAVG Log2 Ratio\tPvalue\tQvalue\r\n" +
+                $"A / B\tP1;P2\t{proteinGroups}\tG1;G2\t1\t0.01\t0.02\r\n");
+            try
+            {
+                var only = new SpectronautCandidatesFile(path).Single();
+                Assert.That(only.Members, Is.EqualTo(new[] { "P1", "P2" }));
+                Assert.That(only.PerMember(only.Genes), Is.EqualTo(new[] { "G1", "G2" }));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         [TestCase("AVG Log2 Ratio", "up")]
         [TestCase("# of Ratios", "many")]
         public void ACorruptValueThrowsMzLibExceptionNamingTheFile(string column, string value)
