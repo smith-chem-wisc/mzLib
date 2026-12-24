@@ -49,6 +49,7 @@ namespace Readers
         private const string SourceName = "source name";
         private const string RowSource = "comment[characteristics source]";
         private const string BiologicalReplicate = "characteristics[biological replicate]";
+        private const string TechnicalReplicate = "comment[technical replicate]";
         private const string AssayName = "assay name";
         private const string TechnologyType = "technology type";
         private const string TechnologyTypeValue = "proteomic profiling by mass spectrometry";
@@ -63,7 +64,7 @@ namespace Readers
             new(BiologicalReplicate, "biological replicate", false, true, r => r.BiologicalReplicate),
             new("comment[instrument]", "instrument", true, false, r => r.Instrument),
             new("comment[fraction identifier]", "fraction identifier", true, false, r => r.Fraction),
-            new("comment[technical replicate]", "technical replicate", true, false, r => r.TechnicalReplicate),
+            new(TechnicalReplicate, "technical replicate", true, false, r => r.TechnicalReplicate),
         };
 
         private static readonly CvParam Normal = new("PATO", "PATO:0000461", "normal", "");
@@ -122,10 +123,15 @@ namespace Readers
             foreach (var r in rows) if (IsGap(r[rowSource])) r[rowSource] = "deposited";
             foreach (var target in Targets)
             {
-                bool any = rows.Any(r => draftByStem.TryGetValue(StemOf(r), out var d)
+                bool Fills(List<string> r) => draftByStem.TryGetValue(StemOf(r), out var d)
                     && target.Cell(d).Source is not (SdrfDraftSource.NotAvailable or SdrfDraftSource.Default)
-                    && (target.PerFile || !Multiplexed(r)));
-                if (any) Ensure(target.Column);
+                    && (target.PerFile || !Multiplexed(r));
+                // A replicate column is added only when every row gets a value, drafted rows included: specification
+                // v2.0.0 allows no "not available" in one, and leaves it out when the structure is not known.
+                bool add = target.Column is BiologicalReplicate or TechnicalReplicate
+                    ? rows.Count > 0 && rows.All(Fills) && draft.Rows.All(d => target.Cell(d).Source != SdrfDraftSource.NotAvailable)
+                    : rows.Any(Fills);
+                if (add) Ensure(target.Column);
             }
             // A column the deposit writes only as free text gets its fills as free text too, not a term beside
             // free text (SdrfDriftLint's MixedTermAndFreeText). A new or term-written column gets terms.
@@ -225,7 +231,8 @@ namespace Readers
             // ---- every column the specification requires (G29) ----
             // A deposit missing one is not improved where it most visibly could be. Added in its block,
             // "not available" on every row -- except technology type, whose one specified value every
-            // mass-spectrometry deposit has. Added before the drafted rows, so they carry it too.
+            // mass-spectrometry deposit has. Added before the drafted rows, so they carry it too. The replicate columns are
+            // not among them: specification v2.0.0 leaves one out when unknown and does not allow "not available" in it.
             foreach (var required in SdrfValidator.RequiredColumns.Where(c => Col(c) < 0))
             {
                 int at = Ensure(required);

@@ -41,7 +41,9 @@ namespace Readers
 
         /// <summary>
         /// 1-based, as SDRF writes them. Note mzLib's SpectraFileInfo stores these 0-based. <c>null</c> when nobody
-        /// established it (no experimental design): written <c>not available</c>, never a guessed 1.
+        /// established it (no experimental design), never a guessed 1. One null in a document leaves the whole column
+        /// out, the known numbers and any <c>pooled</c> with it: specification v2.0.0 allows neither <c>not available</c>
+        /// nor a blank there. Under <see cref="SdrfBuilderOptions.RequireSampleMetadata"/> a null throws.
         /// </summary>
         public int? BiologicalReplicate { get; init; } = 1;
 
@@ -279,7 +281,18 @@ namespace Readers
         /// Stamped into comment[sdrf version]. Defaults to the specification version this builder
         /// targets.
         /// </summary>
-        public string SdrfVersion { get; init; } = "1.1.0";
+        public string SdrfVersion { get; init; } = "2.0.0";
+
+        /// <summary>
+        /// Written to comment[sdrf template]: the template a validator checks the file against. Defaults to the
+        /// specification's mass spectrometry backbone, the only template whose columns this builder writes for every
+        /// document. Blank omits the column.
+        ///
+        /// Templates are versioned apart from the specification, so this is not derived from <see cref="SdrfVersion"/>.
+        /// But a core template (<c>ms-proteomics</c>) has the specification's MAJOR version, so the build throws when the
+        /// two differ, and when this is neither <c>NT=name;VV=vX.Y.Z</c> nor <c>name vX.Y.Z</c>.
+        /// </summary>
+        public string SdrfTemplate { get; init; } = "NT=ms-proteomics;VV=v2.0.0";
 
         /// <summary>
         /// When true (the default), a sample fact that cannot be written as a controlled-vocabulary

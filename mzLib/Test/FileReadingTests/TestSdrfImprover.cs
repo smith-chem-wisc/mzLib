@@ -291,6 +291,41 @@ namespace Test.FileReadingTests
                 Has.Some.Contains("differs only in casing"), "the curator still hears about the casing");
         }
 
+        /// <summary>
+        /// Specification v2.0.0: a replicate column is left out when unknown, and "not available" is not allowed in it.
+        /// The improver used to add a missing one with "not available" on every row.
+        /// </summary>
+        [Test]
+        public void AReplicateColumnNothingStatesIsNotAdded()
+        {
+            var cols = new[] { "source name", "assay name", "comment[data file]" };
+            var dep = Doc(cols, new[] { "p1", "run 1", "alpha.raw" }, new[] { "p2", "run 2", "beta.raw" });
+
+            var i = SdrfImprover.Improve(dep, SdrfDrafter.Draft(Project(), new[] { "alpha.raw", "beta.raw" }));
+
+            Assert.That(i.Document.Header.ToList(), Has.None.EqualTo("characteristics[biological replicate]"));
+            Assert.That(i.Document.Header.ToList(), Has.None.EqualTo("comment[technical replicate]"));
+            Assert.That(i.Document.Header.ToList(), Has.Some.EqualTo("comment[fraction identifier]"), "a required column still is");
+        }
+
+        /// <summary>The same rule where some rows are stated: a value for every row adds the column, one for some rows does not.</summary>
+        [Test]
+        public void AReplicateColumnIsAddedOnlyWhenEveryRowGetsAValue([Values] bool everyRow,
+            [Values("characteristics[biological replicate]", "comment[technical replicate]")] string column)
+        {
+            var dep = Doc(new[] { "source name", "assay name", "comment[data file]" },
+                new[] { "p1", "run 1", "alpha.raw" }, new[] { "p2", "run 2", "beta.raw" });
+            var files = new[] { "alpha.raw", "beta.raw" };
+            var claims = files.Take(everyRow ? 2 : 1).Select(f =>
+                new SdrfEvidence(f, "", column, "2", "publication", "Table S1", "file-key", SdrfEvidenceConfidence.Certain)).ToList();
+
+            var i = SdrfImprover.Improve(dep, SdrfDrafter.Draft(Project(), files, claims));
+
+            Assert.That(i.Document.Header.Contains(column), Is.EqualTo(everyRow));
+            if (everyRow) Assert.That(i.Document.Results.Select(r => r[column]), Is.All.EqualTo("2"));
+            else Assert.That(i.Document.Header, Has.None.Contains("replicate"), "nor is a source written for a column that is not there");
+        }
+
         [Test]
         public void AnAddedTechnologyTypeFollowsAnAssayNameWrittenInOtherCasing()
         {

@@ -24,7 +24,7 @@ namespace Test.FileReadingTests
             TestContext.CurrentContext.TestDirectory, "FileReadingTests", "ExternalFileTypes");
 
         /// <summary>
-        /// A header carrying every Required column (the 13 present in all 1,236 curated files) plus
+        /// A header carrying every Required column (the 11 the specification requires) plus
         /// the Recommended ones, so a document built on it is genuinely warning-free. Shared, because
         /// several tests are about ONE rule and should not fail merely for being skeletal.
         /// </summary>
@@ -82,7 +82,7 @@ namespace Test.FileReadingTests
             Assert.That(result.Errors.Any(e => e.Rule == "EmptyHeader"), Is.True, result.ToString());
 
             // The early return matters: without it a document with no columns would report one
-            // RequiredColumn error for each of the 13 universal columns, burying the real problem.
+            // RequiredColumn error for each of the 11 required columns, burying the real problem.
             Assert.That(result.Errors.Any(e => e.Rule == "RequiredColumn"), Is.False,
                 "EmptyHeader should short-circuit the required-column sweep");
         }
@@ -188,7 +188,34 @@ namespace Test.FileReadingTests
 
             var result = SdrfValidator.Validate(document);
             Assert.That(result.IsValid, Is.True, "a missing recommended column must not invalidate");
-            Assert.That(result.Warnings.Any(w => w.Rule == "RecommendedColumn"));
+            var warning = result.Warnings.Single(w => w.Rule == "RecommendedColumn");
+            Assert.That(warning.Message, Does.Contain("is recommended").And.Not.Contain("mandatory"), "specification v2.0.0 only recommends it");
+        }
+
+        /// <summary>
+        /// Specification v2.0.0 (bigbio/proteomics-sample-metadata#775): a replicate column is left out when the
+        /// replicates are unknown. Its absence is a warning that says so, and a mis-cased one is still pointed at.
+        /// </summary>
+        [TestCase("characteristics[biological replicate]", "Characteristics[biological replicate]")]
+        [TestCase("comment[technical replicate]", "Comment[technical replicate]")]
+        public void AMissingReplicateColumnIsAWarningThatAsksForNoPlaceholder(string column, string miscased)
+        {
+            var full = CompleteHeader;
+            int at = full.ToList().IndexOf(column);
+            var header = new SdrfHeader(full.Where(n => n != column));
+            var cells = CompleteRow(full, "S1").Cells.ToList();
+            cells.RemoveAt(at);
+
+            var result = SdrfValidator.Validate(new SdrfDocument(header, new[] { new SdrfRow(header, cells) }));
+
+            Assert.That(result.IsValid, Is.True, result.ToString());
+            var warning = result.Messages.Single();
+            Assert.That((warning.Rule, warning.ColumnName), Is.EqualTo(("RecommendedColumn", column)));
+            Assert.That(warning.Message, Does.Contain("leave it out").And.Not.Contain("mandatory").And.Not.Contain("casing"));
+
+            var cased = new SdrfHeader(full.Select(n => n == column ? miscased : n));
+            Assert.That(SdrfValidator.Validate(new SdrfDocument(cased, new[] { CompleteRow(cased, "S1") }))
+                .Warnings.Single(w => w.Rule == "RecommendedColumn").Message, Does.Contain("differs only in casing"));
         }
 
         [Test]
@@ -452,6 +479,9 @@ namespace Test.FileReadingTests
             //
             // The earlier 3-column list came from reading the survey's OCCURRENCE counts as FILE
             // counts.
+            //
+            // Since specification v2.0.0 the two replicate columns are Recommended, not Required. Every file here has
+            // both, so neither number moves.
             //
             // The ordering rule is the reason to keep watching this number. It previously fired on
             // ZERO files -- dead, and reading as coverage. Repairing it naively then made it fire on

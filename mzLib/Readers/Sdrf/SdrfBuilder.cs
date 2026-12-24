@@ -2,6 +2,7 @@
 using MzLibUtil;
 using Omics.Modifications;
 using Proteomics.ProteolyticDigestion;
+using System.Text.RegularExpressions;
 using UsefulProteomicsDatabases;
 
 namespace Readers
@@ -62,6 +63,7 @@ namespace Readers
         private const string PxAccession = "comment[proteomexchange accession number]";
         private const string SoftwareColumn = "comment[software]";
         private const string SdrfVersionColumn = "comment[sdrf version]";
+        private const string SdrfTemplateColumn = "comment[sdrf template]";
 
         // The comment columns the builder writes itself; an extension comment may not reuse one, and
         // SdrfSampleCopy never copies one (the search writes its own).
@@ -69,7 +71,7 @@ namespace Readers
         {
             AcquisitionMethod, Label, Instrument, CleavageAgent, ModificationParameters, PrecursorTolerance,
             FragmentTolerance, DissociationMethod, FractionIdentifier, TechnicalReplicate, DataFile,
-            SearchedDataFile, PxAccession, SoftwareColumn, SdrfVersionColumn
+            SearchedDataFile, PxAccession, SoftwareColumn, SdrfVersionColumn, SdrfTemplateColumn
         };
 
         /// <summary>The one value SDRF defines for this column in an MS experiment.</summary>
@@ -113,6 +115,7 @@ namespace Readers
         {
             if (rows is null) throw new ArgumentNullException(nameof(rows));
             options ??= new SdrfBuilderOptions();
+            RequireUsableTemplate(options);
 
             var inputs = rows.ToList();
             if (inputs.Count == 0)
@@ -135,15 +138,24 @@ namespace Readers
 
             // Written only when some row was searched from a file other than the one acquired, so a
             // caller that never sets it gets byte-for-byte the document it got before.
-            bool searchedColumn = inputs.Any(r => !string.IsNullOrWhiteSpace(r.Assay.SearchedDataFileName));
+            // A replicate column is all or nothing. Specification v2.0.0 wants a value on every row of one that is
+            // present, allows no `not available` in it, and says to leave it out when the structure is not known. So one
+            // unknown row leaves out the whole column, known numbers included: no partial form is valid. Under
+            // RequireSampleMetadata the column stays, and the unknown cell is refused as any missing fact is.
+            var optional = new OptionalColumns(
+                SearchedDataFile: inputs.Any(r => !string.IsNullOrWhiteSpace(r.Assay.SearchedDataFileName)),
+                BiologicalReplicate: options.RequireSampleMetadata
+                    || inputs.All(r => r.Sample.Pooled || r.Sample.BiologicalReplicate is not null),
+                TechnicalReplicate: options.RequireSampleMetadata
+                    || inputs.All(r => r.Assay.TechnicalReplicate is not null));
 
             if (copied)
             {
                 // Every copy has the same column sequence (RequireOneSampleSource), so the first row's is the header's.
                 var copyColumns = inputs[0].Sample.CopiedFrom!.Cells.Select(c => c.Key).ToList();
-                var copyHeader = new SdrfHeader(BuildCopiedHeader(copyColumns, modificationSlots, searchedColumn, options));
+                var copyHeader = new SdrfHeader(BuildCopiedHeader(copyColumns, modificationSlots, optional, options));
                 var copyRows = inputs
-                    .Select(input => new SdrfRow(copyHeader, BuildCopiedCells(input, modificationSlots, searchedColumn, options)))
+                    .Select(input => new SdrfRow(copyHeader, BuildCopiedCells(input, modificationSlots, optional, options)))
                     .ToList();
                 return new SdrfDocument(copyHeader, copyRows);
             }
@@ -180,14 +192,52 @@ namespace Readers
                 .ToList();
 
             var header = new SdrfHeader(BuildHeader(
-                characteristicColumns, factorColumns, modificationSlots, searchedColumn, commentColumns, options));
+                characteristicColumns, factorColumns, modificationSlots, optional, commentColumns, options));
 
             var built = inputs
                 .Select(input => new SdrfRow(header,
-                    BuildCells(input, characteristicColumns, factorColumns, modificationSlots, searchedColumn, commentColumns, options)))
+                    BuildCells(input, characteristicColumns, factorColumns, modificationSlots, optional, commentColumns, options)))
                 .ToList();
 
             return new SdrfDocument(header, built);
+        }
+
+        /// <summary>Columns a document has only when its rows call for them; decided once, for the header and every row.</summary>
+        private readonly record struct OptionalColumns(bool SearchedDataFile, bool BiologicalReplicate, bool TechnicalReplicate);
+
+        /// <summary>
+        /// The two forms specification v2.0.0 allows for <c>comment[sdrf template]</c>: <c>NT=name;VV=vX.Y.Z</c> and
+        /// <c>name vX.Y.Z</c>. The pattern is the base template's own.
+        /// </summary>
+        private static readonly Regex TemplateDeclaration = new(
+            @"^(?:NT=(?<name>[\w-]+);VV=|(?<name>[\w-]+) )v(?<major>\d+)\.\d+\.\d+(?:-[\w.]+)?\z", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The templates whose MAJOR version is the specification's (VERSIONING.adoc, "Version Compatibility Matrix").
+        /// Every other template has its own: <c>human v1.1.0</c> is right beside specification v2.0.0.
+        /// </summary>
+        private static readonly HashSet<string> CoreTemplates = new(StringComparer.Ordinal) { "base", "sample-metadata", "ms-proteomics" };
+
+        /// <summary>
+        /// Refuses a template no validator could read, and a core template of another major version than the
+        /// specification the file declares. Either would go out silently: nothing downstream here reads the column.
+        /// </summary>
+        private static void RequireUsableTemplate(SdrfBuilderOptions options)
+        {
+            if (string.IsNullOrWhiteSpace(options.SdrfTemplate)) return;
+
+            var declared = TemplateDeclaration.Match(options.SdrfTemplate);
+            if (!declared.Success)
+                throw new ArgumentException(
+                    $"{nameof(SdrfBuilderOptions.SdrfTemplate)} is '{options.SdrfTemplate}'; the specification takes " +
+                    "'NT=name;VV=vX.Y.Z' or 'name vX.Y.Z'.", nameof(options));
+
+            if (string.IsNullOrWhiteSpace(options.SdrfVersion) || !CoreTemplates.Contains(declared.Groups["name"].Value)) return;
+            if (options.SdrfVersion.TrimStart('v', 'V').Split('.')[0] != declared.Groups["major"].Value)
+                throw new ArgumentException(
+                    $"{nameof(SdrfBuilderOptions.SdrfVersion)} '{options.SdrfVersion}' and {nameof(SdrfBuilderOptions.SdrfTemplate)} " +
+                    $"'{options.SdrfTemplate}' have different major versions, which the specification keeps equal for this " +
+                    "template. Set both, or leave one blank.", nameof(options));
         }
 
         /// <summary>
@@ -388,13 +438,13 @@ namespace Readers
 
         private static List<string> BuildHeader(
             IReadOnlyList<string> characteristics, IReadOnlyList<string> factors,
-            int modificationSlots, bool searchedColumn, IReadOnlyList<string> comments, SdrfBuilderOptions options)
+            int modificationSlots, OptionalColumns optional, IReadOnlyList<string> comments, SdrfBuilderOptions options)
         {
             var names = new List<string> { SourceName, Organism };
             names.AddRange(characteristics);
-            names.Add(BiologicalReplicate);
+            if (optional.BiologicalReplicate) names.Add(BiologicalReplicate);
 
-            AddAssayColumns(names, modificationSlots, searchedColumn, options);
+            AddAssayColumns(names, modificationSlots, optional, options);
 
             names.AddRange(comments);
             names.AddRange(factors);
@@ -408,12 +458,12 @@ namespace Readers
         /// copied factor values last. Within each group, the input's order, repeats kept.
         /// </summary>
         private static List<string> BuildCopiedHeader(
-            IReadOnlyList<string> copied, int modificationSlots, bool searchedColumn, SdrfBuilderOptions options)
+            IReadOnlyList<string> copied, int modificationSlots, OptionalColumns optional, SdrfBuilderOptions options)
         {
             var names = new List<string> { SourceName };
             names.AddRange(copied.Where(IsCharacteristic));
             names.AddRange(copied.Where(IsMaterialType));
-            AddAssayColumns(names, modificationSlots, searchedColumn, options);
+            AddAssayColumns(names, modificationSlots, optional, options);
             names.AddRange(copied.Where(IsComment));
             names.AddRange(copied.Where(IsFactor));
             return names;
@@ -424,8 +474,8 @@ namespace Readers
         private static bool IsComment(string column) => column.StartsWith("comment[", StringComparison.Ordinal);
         private static bool IsFactor(string column) => column.StartsWith("factor value[", StringComparison.Ordinal);
 
-        /// <summary>The assay and document columns, from <c>assay name</c> to <c>comment[sdrf version]</c>.</summary>
-        private static void AddAssayColumns(List<string> names, int modificationSlots, bool searchedColumn, SdrfBuilderOptions options)
+        /// <summary>The assay and document columns, from <c>assay name</c> to <c>comment[sdrf template]</c>.</summary>
+        private static void AddAssayColumns(List<string> names, int modificationSlots, OptionalColumns optional, SdrfBuilderOptions options)
         {
             names.Add(AssayName);
             names.Add(TechnologyType);
@@ -438,18 +488,19 @@ namespace Readers
             names.Add(FragmentTolerance);
             names.Add(DissociationMethod);
             names.Add(FractionIdentifier);
-            names.Add(TechnicalReplicate);
+            if (optional.TechnicalReplicate) names.Add(TechnicalReplicate);
             names.Add(DataFile);
-            if (searchedColumn) names.Add(SearchedDataFile);
+            if (optional.SearchedDataFile) names.Add(SearchedDataFile);
 
             if (!string.IsNullOrWhiteSpace(options.ProteomeXchangeAccession)) names.Add(PxAccession);
             if (options.Software is not null) names.Add(SoftwareColumn);
             if (!string.IsNullOrWhiteSpace(options.SdrfVersion)) names.Add(SdrfVersionColumn);
+            if (!string.IsNullOrWhiteSpace(options.SdrfTemplate)) names.Add(SdrfTemplateColumn);
         }
 
         private static List<string> BuildCells(
             SdrfRowInput input, IReadOnlyList<string> characteristics, IReadOnlyList<string> factors,
-            int modificationSlots, bool searchedColumn, IReadOnlyList<string> comments, SdrfBuilderOptions options)
+            int modificationSlots, OptionalColumns optional, IReadOnlyList<string> comments, SdrfBuilderOptions options)
         {
             var sample = input.Sample;
             var cells = new List<string>
@@ -480,9 +531,11 @@ namespace Readers
                     cells.Add(SdrfReserved.NotAvailable);
             }
 
-            cells.Add(BiologicalReplicateCell(sample, options));
+            // Built even when the column is left out, so a 0-based number is still refused.
+            string biologicalReplicate = BiologicalReplicateCell(sample, options);
+            if (optional.BiologicalReplicate) cells.Add(biologicalReplicate);
 
-            AddAssayCells(cells, input, modificationSlots, searchedColumn, options);
+            AddAssayCells(cells, input, modificationSlots, optional, options);
 
             foreach (var column in comments)
                 // A row without this key: for a provenance override column that means "no override,
@@ -513,13 +566,13 @@ namespace Readers
         /// The copied values are written exactly as given; only the assay block is built.
         /// </summary>
         private static List<string> BuildCopiedCells(
-            SdrfRowInput input, int modificationSlots, bool searchedColumn, SdrfBuilderOptions options)
+            SdrfRowInput input, int modificationSlots, OptionalColumns optional, SdrfBuilderOptions options)
         {
             var copied = input.Sample.CopiedFrom!.Cells;
             var cells = new List<string> { input.Sample.CopiedFrom.SourceName };
             cells.AddRange(copied.Where(c => IsCharacteristic(c.Key)).Select(c => c.Value));
             cells.AddRange(copied.Where(c => IsMaterialType(c.Key)).Select(c => c.Value));
-            AddAssayCells(cells, input, modificationSlots, searchedColumn, options);
+            AddAssayCells(cells, input, modificationSlots, optional, options);
             cells.AddRange(copied.Where(c => IsComment(c.Key)).Select(c => c.Value));
             cells.AddRange(copied.Where(c => IsFactor(c.Key)).Select(c => c.Value));
             return cells;
@@ -527,7 +580,7 @@ namespace Readers
 
         /// <summary>The cells under <see cref="AddAssayColumns"/>' columns, which every row builds the same way.</summary>
         private static void AddAssayCells(
-            List<string> cells, SdrfRowInput input, int modificationSlots, bool searchedColumn, SdrfBuilderOptions options)
+            List<string> cells, SdrfRowInput input, int modificationSlots, OptionalColumns optional, SdrfBuilderOptions options)
         {
             var sample = input.Sample;
             var assay = input.Assay;
@@ -546,9 +599,10 @@ namespace Readers
             cells.Add(ToleranceCell(assay.ProductMassTolerance, FragmentTolerance, options));
             cells.Add(DissociationCell(assay.DissociationType, options));
             cells.Add(Positive(assay.Fraction, FractionIdentifier, options));
-            cells.Add(Positive(assay.TechnicalReplicate, TechnicalReplicate, options));
+            string technicalReplicate = Positive(assay.TechnicalReplicate, TechnicalReplicate, options);
+            if (optional.TechnicalReplicate) cells.Add(technicalReplicate);
             cells.Add(Required(assay.DataFileName, DataFile, options));
-            if (searchedColumn)
+            if (optional.SearchedDataFile)
                 // A row whose search read the acquired file itself names that file again, so the
                 // column says "no transformation" rather than leaving the reader to guess.
                 // Through Required, like the comment[data file] cell one line above. Writing the
@@ -571,6 +625,8 @@ namespace Readers
                 // column, so the malformed value would have gone out silently. The specification
                 // asks for vMAJOR.MINOR.PATCH.
                 cells.Add("v" + options.SdrfVersion.TrimStart('v', 'V'));
+            if (!string.IsNullOrWhiteSpace(options.SdrfTemplate))
+                cells.Add(options.SdrfTemplate);
         }
 
         /// <summary>
@@ -802,8 +858,9 @@ namespace Readers
         /// a 0 that every consumer reads as an error.
         ///
         /// <c>null</c> is a number nobody established -- a search with no experimental design does not know it --
-        /// and is treated like any missing value (<see cref="Missing"/>): written <c>not available</c>, or refused
-        /// under RequireSampleMetadata. Writing 1 instead would state that every run is its own unfractionated
+        /// and is treated like any missing value (<see cref="Missing"/>): refused under RequireSampleMetadata, and
+        /// otherwise <c>not available</c> for a fraction. A replicate column is left out instead, because the
+        /// specification does not allow the word there (<see cref="OptionalColumns"/>). Writing 1 instead would state that every run is its own unfractionated
         /// sample, a filled cell no coverage report can flag.
         /// </summary>
         private static string Positive(int? value, string column, SdrfBuilderOptions options) =>
