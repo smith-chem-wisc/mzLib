@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using MzLibUtil;
 using Proteomics;
 using UsefulProteomicsDatabases.Annotation;
-using UsefulProteomicsDatabases.EntrapmentGeneration;
 
 namespace UsefulProteomicsDatabases.Pathways
 {
@@ -59,7 +58,7 @@ namespace UsefulProteomicsDatabases.Pathways
     /// The rules, in order:
     /// <list type="number">
     /// <item>Only references whose type is exactly "Reactome" are read (<see cref="Protein.ReactomePathways"/>). An
-    /// entrapment entry other than a foreign-proteome one owns none of its references (<see cref="OwnsNoReferences"/>):
+    /// entrapment entry other than a foreign-proteome one owns none of its references (<see cref="EntrapmentOwnership.OwnsNoReferences"/>):
     /// they are ignored, so they neither count toward its organism's code nor are dropped, and the entry reads
     /// <see cref="ReactomeMembershipStatus.ShuffledEntrapment"/>.</item>
     /// <item>Species. An entry's organism is its NCBI taxon. An organism's code is the id prefix ("HSA" of R-HSA-70171)
@@ -107,7 +106,7 @@ namespace UsefulProteomicsDatabases.Pathways
         /// skipped. An accession present more than once has its references unioned.</param>
         /// <param name="annotationDbSha256">The target-set hash the artefact is keyed by.</param>
         /// <param name="entrapmentIdentifier">The entrapment identifier the databases were loaded with. A foreign-proteome
-        /// entry is recognised, and keeps its references, only under this one (<see cref="OwnsNoReferences"/>).</param>
+        /// entry is recognised, and keeps its references, only under this one (<see cref="EntrapmentOwnership.OwnsNoReferences"/>).</param>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
         /// <exception cref="ArgumentException">annotationDbSha256 is null or empty: the table is per database. Or
         /// entrapmentIdentifier is null or empty.</exception>
@@ -120,6 +119,7 @@ namespace UsefulProteomicsDatabases.Pathways
                 throw new ArgumentException("The annotation database's sha256 is required: the table is per database.",
                     nameof(annotationDbSha256));
             }
+            ArgumentException.ThrowIfNullOrEmpty(entrapmentIdentifier);
             AnnotationDbSha256 = annotationDbSha256;
 
             var entries = ReadEntries(annotationProteins, entrapmentIdentifier);
@@ -220,24 +220,6 @@ namespace UsefulProteomicsDatabases.Pathways
         /// <summary>Every row: entries in ordinal order, then pathway id, then molecule (whole-entry first).</summary>
         public IReadOnlyList<ReactomeMembershipRow> Rows() => _rows;
 
-        /// <summary>
-        /// An entrapment protein that cannot be shown to own its references: entrapment by the loader's accession rule or
-        /// the database's mark, and not a foreign-proteome entry (<see cref="EntrapmentAccession.TryParseForeign"/>). A
-        /// shuffled partner's references were copied from its target, so they say nothing true of its sequence. This is
-        /// GO's rule for its terms (GoAccessionAnnotation, go's D39); <see cref="KeggGeneLinksTsv.Links"/> applies it too.
-        /// </summary>
-        /// <remarks>
-        /// A foreign entry is recognised only by the exact form the generator gives it under
-        /// <paramref name="entrapmentIdentifier"/>. The foreign marker alone is not enough, because a shuffled partner can
-        /// hold it: Trap_X_foreign_1_f0 is the partner of target X_foreign_1. The default identifier marks entrapment
-        /// whichever identifier is given, so giving another never hands a Random_ partner its target's references.
-        /// </remarks>
-        internal static bool OwnsNoReferences(Protein protein, string entrapmentIdentifier) =>
-            (ProteinDbLoader.IsEntrapmentAccession(protein.Accession, entrapmentIdentifier)
-             || ProteinDbLoader.IsEntrapmentAccession(protein.Accession)
-             || protein.IsEntrapment)
-            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _, entrapmentIdentifier);
-
         /// <summary>One accession of the database, its copies merged.</summary>
         private sealed class Entry
         {
@@ -257,7 +239,7 @@ namespace UsefulProteomicsDatabases.Pathways
             /// <summary>The references of the copies that own theirs.</summary>
             public List<DatabaseReference> References { get; } = new();
 
-            /// <summary>False when every copy is entrapment that owns no references (<see cref="OwnsNoReferences"/>).</summary>
+            /// <summary>False when every copy is entrapment that owns no references (<see cref="EntrapmentOwnership.OwnsNoReferences"/>).</summary>
             public bool OwnsReferences { get; set; }
 
             /// <summary>Its own pathways, before the species check.</summary>
@@ -284,7 +266,7 @@ namespace UsefulProteomicsDatabases.Pathways
                 string taxon = protein.NcbiTaxonomyId;
                 entry.Organism ??= string.IsNullOrEmpty(taxon) ? null : "NCBITaxon:" + taxon;
                 entry.DisplayedIsoformId ??= protein.DisplayedIsoformId;
-                if (OwnsNoReferences(protein, entrapmentIdentifier))
+                if (EntrapmentOwnership.OwnsNoReferences(protein, entrapmentIdentifier))
                 {
                     continue;
                 }
