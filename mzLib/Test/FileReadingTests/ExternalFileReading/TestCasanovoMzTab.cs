@@ -259,8 +259,8 @@ namespace Test.FileReadingTests.ExternalFileReading
         }
 
         // The named modifications Casanovo 5.2.2 declares (allowed_fixed_mods and allowed_var_mods in its MTD), in the
-        // ProForma form it writes, with their Unimod monoisotopic masses. Its unnamed N-terminal +25.980265 is left out:
-        // GetClosestMod matches by name and does not resolve a bare mass, in 5.2 output as in earlier versions.
+        // ProForma form it writes, with their Unimod monoisotopic masses. Its unnamed N-terminal +25.980265 is tested
+        // below: a bare mass is resolved by mass, not by name.
         [TestCase("PEPC[Carbamidomethyl]TIDE", 5, 57.021464)]
         [TestCase("PEPM[Oxidation]TIDE", 5, 15.994915)]
         [TestCase("PEPN[Deamidated]TIDE", 5, 0.984016)]
@@ -274,6 +274,69 @@ namespace Test.FileReadingTests.ExternalFileReading
 
             Assert.That(mods.Keys, Is.EquivalentTo(new[] { oneIsNterminusKey }));
             Assert.That(mods[oneIsNterminusKey].MonoisotopicMass, Is.EqualTo(mass).Within(1e-4));
+        }
+
+        // A mass shift with no name is resolved by mass, at its site and terminus, to the precision it is written with.
+        // An N-terminal acetyl on a peptide starting with S stays at the N-terminus rather than becoming Acetyl on S.
+        [TestCase("[+42.010565]-PEPTIDE", 1, 42.010565, "N-terminal")]
+        [TestCase("[+42.010565]-SEPTIDE", 1, 42.010565, "N-terminal")]
+        [TestCase("PEPC[+57.021464]TIDE", 5, 57.021464, "Anywhere")]
+        [TestCase("PEPM[+15.99]TIDE", 5, 15.994915, "Anywhere")]
+        public void BareMassShiftResolvesByMassSiteAndTerminus(string proForma, int oneIsNterminusKey, double mass, string restriction)
+        {
+            var mods = ModificationConverter.GetModificationDictionaryFromFullSequence(proForma);
+
+            Assert.That(mods.Keys, Is.EquivalentTo(new[] { oneIsNterminusKey }));
+            Assert.That(mods[oneIsNterminusKey].MonoisotopicMass, Is.EqualTo(mass).Within(1e-4));
+            Assert.That(mods[oneIsNterminusKey].LocationRestriction, Does.Contain(restriction));
+        }
+
+        // Casanovo's unnamed N-terminal shift (carbamylation with ammonia loss) matches no single Unimod modification, so
+        // it is refused rather than matched by name: name matching made it Tween80 (263.24 Da) at the C-terminus. A
+        // nominal mass is too coarse to name one, and a bare mass needs a residue. A C-terminal amidation is refused too:
+        // Unimod has two entries of that mass at the C-terminus, and the PSI location 8 shows it was read as the C-terminus.
+        [TestCase("[+25.980265]-PEPTIDE", "matches no Unimod modification")]
+        [TestCase("PEPTIDE-[-0.984016]", "at location 8 matches more than one Unimod modification (UNIMOD:2, UNIMOD:2141)")]
+        [TestCase("[+42]-PEPTIDE", "fewer than two decimals")]
+        [TestCase("[+42.010565]-", "no residue")]
+        public void BareMassShiftThatNamesNoSingleModificationIsRefused(string proForma, string reason)
+        {
+            var e = Assert.Throws<MzLibUtil.MzLibException>(() => ModificationConverter.GetModificationDictionaryFromFullSequence(proForma));
+
+            Assert.That(e!.Message, Does.Contain(proForma).And.Contain(reason));
+        }
+
+        // A modification only allowed at the C-terminus moves there when it ends the sequence, and only then.
+        [TestCase("PEPTIDE-[Amidated]", 9)]
+        [TestCase("PEPT[Amidated]IDE", 5)]
+        public void CTerminalModificationMovesToTheCTerminusOnlyAtTheEnd(string fullSequence, int oneIsNterminusKey)
+        {
+            var mods = ModificationConverter.GetModificationDictionaryFromFullSequence(fullSequence);
+
+            Assert.That(mods.Values.Single().LocationRestriction, Does.Contain("C-terminal"));
+            Assert.That(mods.Keys, Is.EquivalentTo(new[] { oneIsNterminusKey }));
+        }
+
+        [Test]
+        public void CasanovoPsmWithAnUnresolvedMassShiftIsKeptAndFlagged()
+        {
+            string text = File.ReadAllText(Casanovo52Fixture("Casanovo_5.2.2.mztab"));
+            Assert.That(text, Does.Contain("\t[Carbamyl]-LYGPGLSPHR\t"));
+            string path = Path.Combine(directoryPath, "Casanovo_5.2.2_massShift.mztab");
+            File.WriteAllText(path, text.Replace("\t[Carbamyl]-LYGPGLSPHR\t", "\t[+25.980265]-LYGPGLSPHR\t"));
+
+            var file = new CasanovoMzTabFile(path);
+            file.LoadResults();
+
+            var flagged = file.Results[0];
+            Assert.That(file.Results, Has.Count.EqualTo(5));
+            Assert.That(flagged.ModificationsResolved, Is.False);
+            Assert.That(flagged.UnresolvedModificationReason, Does.Contain("+25.980265"));
+            Assert.That(flagged.BaseSequence, Is.EqualTo("LYGPGLSPHR"));
+            Assert.That(flagged.FullSequence, Is.Empty);
+            Assert.That(flagged.AllModsOneIsNterminus, Is.Empty);
+            Assert.That(file.Results.Skip(1).Select(p => p.ModificationsResolved), Is.All.True);
+            Assert.That(file.Results.Skip(1).Select(p => p.UnresolvedModificationReason), Is.All.Null);
         }
     }
 }
