@@ -255,6 +255,16 @@
       "group": "Evidence"
     },
     {
+      "machine": "n_individuals_numerator",
+      "human": "Numerator Individuals With Value",
+      "group": "Evidence"
+    },
+    {
+      "machine": "n_individuals_denominator",
+      "human": "Denominator Individuals With Value",
+      "group": "Evidence"
+    },
+    {
       "machine": "n_covariate_values",
       "human": "Distinct Covariate Values",
       "group": "Evidence"

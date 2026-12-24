@@ -24,8 +24,9 @@ namespace Test.Quantification.Differential;
 public class DifferentialWriterTests
 {
     /// <summary>
-    /// The 60 columns of DEF-DIFF-COLUMNS v1 (DATA-DEFINITIONS v3.7, with v3.21's <c>robust_fell_back</c> after <c>robust</c>
-    /// and v3.39's three covariate columns after <c>n_samples_total</c>), machine and readable names, in order.
+    /// The 62 columns of DEF-DIFF-COLUMNS v1 (DATA-DEFINITIONS v3.7, with v3.21's <c>robust_fell_back</c> after <c>robust</c>
+    /// v3.39's three covariate columns after <c>n_samples_total</c>, and v3.57's two counts of individuals between them),
+    /// machine and readable names, in order.
     /// </summary>
     private static readonly (string Machine, string Human)[] Contract =
     {
@@ -46,6 +47,8 @@ public class DifferentialWriterTests
         ("bayes_factor", "Bayes Factor"), ("null_width", "Null Hypothesis Width"),
         ("n_samples_numerator", "Numerator Samples With Value"), ("n_samples_denominator", "Denominator Samples With Value"),
         ("n_samples_with_value", "Samples With Value"), ("n_samples_total", "Samples In Contrast"),
+        ("n_individuals_numerator", "Numerator Individuals With Value"),
+        ("n_individuals_denominator", "Denominator Individuals With Value"),
         ("n_covariate_values", "Distinct Covariate Values"), ("covariate_min", "Smallest Covariate Value"),
         ("covariate_max", "Largest Covariate Value"), ("n_peptides", "Peptides"),
         ("n_observations", "Peptide-Sample Values"), ("n_mbr_values", "MBR Values"),
@@ -67,6 +70,7 @@ public class DifferentialWriterTests
         CiHigh = log2 + 0.4, CiLevel = 0.95, Statistic = log2 / 0.2, Df = 12.5, DfMethod = "satterthwaite_moderated",
         PValue = 0.03, PAdjusted = 0.06, AdjustmentMethod = "benjamini_hochberg", FamilySize = familySize,
         NSamplesNumerator = 6, NSamplesDenominator = 6, NSamplesWithValue = 12, NSamplesTotal = 12, NPeptides = 4,
+        NIndividualsNumerator = 4, NIndividualsDenominator = 5,
         NObservations = 44, NMbrValues = 0, Status = DifferentialStatus.Fitted, Method = "moderated",
         ModelUsed = "peptide_mixed_model", Robust = true, RobustFellBack = false, Normalization = "shared_peptide_median",
         CovariatesFitted = "sex;individual(random);sample(random)", DesignSha256 = new string('a', 64), MethodVersion = "diff-1.0",
@@ -78,7 +82,7 @@ public class DifferentialWriterTests
         CiHigh = null, CiLevel = null, Statistic = null, Df = null, DfMethod = null, PValue = null, PAdjusted = null,
         AdjustmentMethod = null, FamilySize = null, NaturalUnit = null, RobustFellBack = null, Status = status,
         StatusDetail = "counts 0 vs 6",
-        NSamplesNumerator = 0,
+        NSamplesNumerator = 0, NIndividualsNumerator = 0,
     };
 
     private static string[] Lines(string text) => text.Split('\n');
@@ -103,8 +107,8 @@ public class DifferentialWriterTests
     {
         var all = DifferentialColumns.All;
         Assert.That(all.Select(c => (c.MachineName, c.HumanName)), Is.EqualTo(Contract));
-        Assert.That(all.Select(c => c.MachineName).Distinct().Count(), Is.EqualTo(60));
-        Assert.That(all.Select(c => c.HumanName).Distinct().Count(), Is.EqualTo(60));
+        Assert.That(all.Select(c => c.MachineName).Distinct().Count(), Is.EqualTo(62));
+        Assert.That(all.Select(c => c.HumanName).Distinct().Count(), Is.EqualTo(62));
         Assert.That(all.Select(c => c.Group).Distinct(),
             Is.EqualTo(new[] { "Identity", "Contrast", "Effect", "Confidence", "Evidence", "Status" }));
     }
@@ -162,7 +166,7 @@ public class DifferentialWriterTests
         Assert.That(lines[0].Split('\t'), Is.EqualTo(expected));
         Assert.That(lines.Length, Is.EqualTo(4), "header, two rows, and the empty string after the final newline");
         Assert.That(lines[3], Is.Empty, "the file ends with a newline");
-        Assert.That(lines.Take(3).All(l => l.Split('\t').Length == 60));
+        Assert.That(lines.Take(3).All(l => l.Split('\t').Length == 62));
         Assert.That(text, Does.Not.Contain("\r"));
     }
 
@@ -371,7 +375,7 @@ public class DifferentialWriterTests
         Assert.That(root.GetProperty("definition_version").GetString(), Is.EqualTo("DEF-DIFF v1"));
         Assert.That(root.GetProperty("analysis_id").GetString(), Is.EqualTo(m.AnalysisId));
         var columns = root.GetProperty("columns").EnumerateArray().ToList();
-        Assert.That(columns, Has.Count.EqualTo(60));
+        Assert.That(columns, Has.Count.EqualTo(62));
         Assert.That(columns[0].GetProperty("machine").GetString(), Is.EqualTo("definition_id"));
         Assert.That(columns[0].GetProperty("human").GetString(), Is.EqualTo("Definition ID"));
         Assert.That(root.GetProperty("row_count").GetProperty("total").GetInt32(), Is.EqualTo(2));
@@ -618,7 +622,7 @@ public class DifferentialWriterTests
                     AnalysisId = analysis, EffectType = "abundance_log2_slope", ContrastLabel = "age (per decade)", Numerator = null,
                     Denominator = null, Covariate = "age", CovariateUnit = "decade", CovariateScale = "years/10, centred at 50 years",
                     NaturalUnit = "ratio_per_decade", MeanNumerator = null, MeanDenominator = null, NSamplesNumerator = null,
-                    NSamplesDenominator = null, RobustFellBack = true, NCovariateValues = 9, CovariateMin = 25, CovariateMax = 75.5,
+                    NSamplesDenominator = null, NIndividualsNumerator = null, NIndividualsDenominator = null, RobustFellBack = true, NCovariateValues = 9, CovariateMin = 25, CovariateMax = 75.5,
                 });
             }
         return rows;
