@@ -217,7 +217,7 @@ public class MzTabFile : ResultFile<MzTabPsm>, IResultFile
         MzTabMetadata? metadata = null;
         PsmColumns? columns = null;
         var lookup = new UnimodModificationLookup();
-        var placedBySequence = new Dictionary<(string, string), MzTabModifications.Placed>();
+        var placedBySequence = new Dictionary<(string, string, MzTabModifications.ProteinTermini), MzTabModifications.Placed>();
         var group = new List<string[]>();
         (string, string, string, string) groupKey = default;
         int lineNumber = 0;
@@ -315,16 +315,22 @@ public class MzTabFile : ResultFile<MzTabPsm>, IResultFile
     }
 
     private static MzTabPsm Build(List<string[]> rows, (string, string, string, string) key, PsmColumns columns,
-        MzTabMetadata metadata, UnimodModificationLookup lookup, Dictionary<(string, string), MzTabModifications.Placed> placedBySequence)
+        MzTabMetadata metadata, UnimodModificationLookup lookup,
+        Dictionary<(string, string, MzTabModifications.ProteinTermini), MzTabModifications.Placed> placedBySequence)
     {
         var first = rows[0];
         string sequence = columns.Value(first, "sequence")!;
         string? modifications = columns.Value(first, "modifications");
 
-        if (!placedBySequence.TryGetValue((sequence, modifications ?? ""), out var placed))
+        // Whether the peptide starts or ends its proteins decides a fixed modification declared at a protein terminus. A
+        // copy of this PSM merged later in the file adds its proteins, but does not decide that again.
+        var proteins = rows.SelectMany(row => ProteinsOf(row, columns)).ToList();
+        var termini = MzTabModifications.ProteinTermini.Of(proteins);
+        var placementKey = (sequence, modifications ?? "", termini);
+        if (!placedBySequence.TryGetValue(placementKey, out var placed))
         {
-            placed = MzTabModifications.Place(modifications, sequence, metadata, lookup);
-            placedBySequence.Add((sequence, modifications ?? ""), placed);
+            placed = MzTabModifications.Place(modifications, sequence, metadata, lookup, termini);
+            placedBySequence.Add(placementKey, placed);
         }
 
         string spectraRef = columns.Value(first, "spectra_ref") ?? "";
@@ -378,7 +384,7 @@ public class MzTabFile : ResultFile<MzTabPsm>, IResultFile
                 _ => null,
             },
         };
-        psm.AddProteins(rows.SelectMany(row => ProteinsOf(row, columns)));
+        psm.AddProteins(proteins);
         return psm;
     }
 

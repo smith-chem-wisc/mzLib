@@ -360,6 +360,10 @@ namespace Readers
                     // like the TSV report, it is recognized by its columns rather than its name.
                     if (DiaNnParquetReportFile.HasDiaNnReportColumns(filePath))
                         return SupportedFileType.DiaNnReportParquet;
+                    // Spectronaut 20 exports its long reports as parquet too, under the text grains' types
+                    if (SpectronautParquet.TryReadHeader(filePath) is { } parquetHeader
+                        && SpectronautReportType(parquetHeader) is { } parquetSpectronaut)
+                        return parquetSpectronaut;
                     throw new MzLibException("Parquet file type not supported");
 
                 case ".mztab":

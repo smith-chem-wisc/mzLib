@@ -26,9 +26,14 @@ fetched: the first 64 KB, or 64 KB at a stated offset. Their SHA-256 is of the f
 | `Spectronaut19_candidates.tsv` | 13 | 10194 | `b8b5ca49fd86c8d4` | MSV000096226 quant_stats/220424_AM_MouseBrain_DR_WholeProteome_candidates.tsv | `de306f21d8fd90fd` | The first 8 rows, plus the first row whose Group is not its ProteinGroups (P05784;P05784), the first other multi-protein group, the first other row with Genes NaN (P04264, a contaminant), the first with a blank GO Molecular Function, and the row with the largest Qvalue. File order is kept. |
 | `Spectronaut_candidates.xls` | 8 | 6702 | `8d7c3769fe2a8a16` | MSV000098115 quant_stats/..._DUBactivity_candidates.xls (first 64 KB) | `eb8585523a543952` | The first 8 data rows: several comparisons per protein group. |
 | `Spectronaut_PTMSiteReport.tsv` | 23 | 7378 | `8c532ddde5ffd41e` | MSV000090777 quant/Results/120min/20220722_135200_22_0722_SSL2_ND_120min_Inj_Library_v01/22_0722_SSL2_ND_120min_Inj_Library_v01_-PTMSiteReport.tsv (first 64 KB) | `297dde1f1b1b5216` | The first 20 rows, plus the first 3 Oxidation (M) sites. File order is kept. |
+| `Spectronaut20_precursor_Report.parquet` | 32 | 10478 | `fb2f7d1caa2dab97` | MSV000099294 quant/Spectronaut/DirectDIA_Microglia_1cell_Reports/DirectDIA_Microglia_1cell_Report.parquet (Spectronaut 20.1, whole file, 8,678,130 bytes) | `e6a07b3c2f0bf0f7` | **Derived, not Spectronaut's bytes.** Rows 0-24, 139, 170 and 3647-3651 of row group 0: the first 25, the first rows with NaN PG.Quantity, and the first 5 of the second run. Written again by pyarrow 25.0.1 with the source's schema (names, types, nullability), Snappy, row groups of 20, by `tools/cut_parquet_fixture.py`. |
+| `Spectronaut20_precursor_Report.tsv` | 32 | 7472 | `521e92fc62acedd8` | MSV000099294 the same folder's DirectDIA_Microglia_1cell_Report.tsv (first 1,310,720 bytes) | `2ab187d24df81eba` | The header and the same 32 rows, byte for byte. Before cutting, all 5,000 rows of the parquet's row group 0 were checked equal to their TSV lines. |
 
 Datasets: MSV000096226 (= PXD057243), MSV000098115 (= PXD064862), MSV000087085 (= PXD024961), MSV000094212
-(= PXD050266) and MSV000090777 (= PXD038339), all public at MassIVE.
+(= PXD050266), MSV000090777 (= PXD038339) and MSV000099294 (no PXD; doi:10.25345/C55Q4S03S), all public at MassIVE.
 
-Licence: all five datasets are released under CC0 1.0 Universal, as each MassIVE dataset page states
+Licence: all six datasets are released under CC0 1.0 Universal, as each MassIVE dataset page states
 (`dataset license: CC0 1.0 Universal`).
+
+The one exception to "deposited bytes": `Spectronaut20_precursor_Report.parquet` is derived. A Parquet file cannot be
+cut line by line, so its rows were written again with the deposit's schema; its `.tsv` twin is the deposit's bytes.
