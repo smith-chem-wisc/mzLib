@@ -27,7 +27,7 @@
     <PackageReference Include="TopDownProteomics" Version="0.0.301" />
     <!-- Test-only: checks the pinned PRIDE submission rules' JSON is the conversion of PRIDE's YAML. mzLib itself reads
          only the JSON, so no consumer gets a YAML library. -->
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
 	<AssemblyAttribute Include="System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute" />
   </ItemGroup>
 
