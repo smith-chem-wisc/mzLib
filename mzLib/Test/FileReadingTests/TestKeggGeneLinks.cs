@@ -94,7 +94,9 @@ namespace Test.FileReadingTests
         [TestCase("")]
         public void Links_RefuseAMissingEntrapmentIdentifier(string identifier)
         {
-            Assert.Throws<ArgumentException>(() => KeggGeneLinksTsv.Links(GeneratedDatabase("Trap"), identifier));
+            // An empty database too: the check does not wait for a protein, or for the rows to be read.
+            Assert.Catch<ArgumentException>(() => KeggGeneLinksTsv.Links(GeneratedDatabase("Trap"), identifier));
+            Assert.Catch<ArgumentException>(() => KeggGeneLinksTsv.Links(Array.Empty<Protein>(), identifier));
         }
 
         [Test]
