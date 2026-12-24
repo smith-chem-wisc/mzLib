@@ -113,8 +113,9 @@ internal static class FeatureObservationBuilder
     /// <param name="table">The stratum's normalized table.</param>
     /// <param name="samples">The stratum's analysis samples, by id.</param>
     /// <param name="minimumSamples">The usable-peptide minimum (ruling 6: 2).</param>
+    /// <param name="groupOf">The group each peptide counts for, or null for none; by default the one it is unique to.</param>
     public static IReadOnlyDictionary<string, FeatureObservations> FromTable(ObservationTable table,
-        IReadOnlyDictionary<string, AnalysisSample> samples, int minimumSamples)
+        IReadOnlyDictionary<string, AnalysisSample> samples, int minimumSamples, Func<ObservedPeptide, string?>? groupOf = null)
     {
         var columns = Enumerable.Range(0, table.Samples.Count).Where(s => samples.ContainsKey(table.Samples[s])).ToArray();
         var values = new Dictionary<string, List<FeatureValue>>(StringComparer.Ordinal);
@@ -122,7 +123,7 @@ internal static class FeatureObservationBuilder
         for (int p = 0; p < table.Peptides.Count; p++)
         {
             var peptide = table.Peptides[p];
-            string? group = peptide.UniqueProteinGroup;
+            string? group = groupOf is null ? peptide.UniqueProteinGroup : groupOf(peptide);
             if (group is null) continue;
             unique[group] = unique.GetValueOrDefault(group) + 1;
             var valued = columns.Where(s => !double.IsNaN(table.Log2Intensity(p, s))).ToArray();

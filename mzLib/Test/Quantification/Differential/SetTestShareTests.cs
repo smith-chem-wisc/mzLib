@@ -226,6 +226,83 @@ public class SetTestShareTests
             Throws.ArgumentException.With.Message.Contains("must lie in"));
     }
 
+    // ── forms left unfinished (DEF-DIFF-SHARE v2) ───────────────────────────
+    //
+    // U: residues 1-11 (MSTRKAAPEGH) are cut off as it matures; N20 and N30 carry a sugar when finished.
+    private const string U = "MSTRKAAPEGHVDLTEWNRNQTFYSGKLLNDAMKTTPYWR";
+
+    private static ShareRegion Site(int p) => new() { Accession = "U", Kind = ShareRegionKind.Residue, First = p, Last = p };
+
+    private static SharePeptideClass Unfinished(string full, ShareMarkerRule rule, ShareRegion[] regions, ShareRegion[]? excluded = null,
+        string[]? named = null, string other = "GGG")
+    {
+        var index = ShareSequenceIndex.FromSequences(new[] { ("U", U), ("V", other) });
+        string baseSequence = IBioPolymerWithSetMods.GetBaseSequenceFromFullSequence(full.Split('|')[0]);
+        var c = SharePeptideClassifier.Classify(new[] { new ObservedPeptide(full, baseSequence, new[] { "U" }) }, U, regions, new[] { "U" }, null, index,
+            Genes, rule, excluded, named);
+        return c.Markers.Count == 1 ? SharePeptideClass.Marker : c.References.Count == 1 ? SharePeptideClass.Reference : c.Neither.Count == 1
+            ? SharePeptideClass.Neither : throw new InvalidOperationException("not U's");
+    }
+
+    [TestCase("AAPEGHVDLTEWNR", SharePeptideClass.Marker)]
+    [TestCase("EGHVDLTEWNR", SharePeptideClass.Marker, Description = "3 residues of the piece")]
+    [TestCase("GHVDLTEWNR", SharePeptideClass.Neither, Description = "2 residues: a cut nearby gives it too")]
+    [TestCase("AAPEGH", SharePeptideClass.Neither, Description = "inside: the piece already cut off gives it too")]
+    [TestCase("VDLTEWNR", SharePeptideClass.Reference, Description = "the finished protein's own first peptide")]
+    public void AnUncutMarker_JoinsThePieceToTheRest(string peptide, SharePeptideClass expected) =>
+        Assert.That(Unfinished(peptide, ShareMarkerRule.Uncut, new[] { Range("U", 1, 11) }), Is.EqualTo(expected));
+
+    [TestCase("NQTFYSGK", SharePeptideClass.Marker)]
+    [TestCase("N[Common Artifact:Deamidation on N]QTFYSGK", SharePeptideClass.Neither, Description = "what an enzyme that removes the sugar leaves")]
+    [TestCase("NQTFYS[Common Biological:Phosphorylation on S]GK", SharePeptideClass.Marker, Description = "modified elsewhere")]
+    [TestCase("[Common Biological:Acetylation on N]NQTFYSGK", SharePeptideClass.Marker, Description = "on the terminus, not the residue")]
+    [TestCase("NQ[Common Artifact:Deamidation on Q]TFYSGK|N[Common Artifact:Deamidation on N]QTFYSGK", SharePeptideClass.Neither, Description = "one reading has it on the site")]
+    [TestCase("LLNDAMK", SharePeptideClass.Marker, Description = "the second site")]
+    [TestCase("NQTFYSGKLLN[Common Artifact:Deamidation on N]DAMK", SharePeptideClass.Neither, Description = "two sites, one modified")]
+    [TestCase("VDLTEWNR", SharePeptideClass.Reference)]
+    public void ABareSiteMarker_HasNoModificationOnASite(string full, SharePeptideClass expected) =>
+        Assert.That(Unfinished(full, ShareMarkerRule.UnmodifiedSite, new[] { Site(20), Site(30) }), Is.EqualTo(expected));
+
+    [Test]
+    public void AnUnfinishedFormsMarker_IsOneGenes_AndAReferenceIsClearOfExcludedRegions_AndNamedWhenAnyIs()
+    {
+        var cut = new[] { Range("U", 1, 11) };
+        Assert.That(Unfinished("EGHVDLTEWNR", ShareMarkerRule.Uncut, cut, other: U + "A"), Is.EqualTo(SharePeptideClass.Neither), "V holds the piece too");
+        Assert.That(Unfinished("LLNDAMK", ShareMarkerRule.Uncut, cut), Is.EqualTo(SharePeptideClass.Reference));
+        Assert.That(Unfinished("LLNDAMK", ShareMarkerRule.Uncut, cut, new[] { Site(30) }), Is.EqualTo(SharePeptideClass.Neither));
+        Assert.That(Unfinished("LLNDAMK", ShareMarkerRule.Uncut, cut, named: new[] { "VDLTEWNR" }), Is.EqualTo(SharePeptideClass.Neither));
+        Assert.That(Unfinished("VDLTEWNR", ShareMarkerRule.Uncut, cut, named: new[] { "VDLTEWNR" }), Is.EqualTo(SharePeptideClass.Reference));
+    }
+
+    [Test]
+    public void AnUnfinishedFormsRow_IsReadFromTheFreeze()
+    {
+        // On C1 alone: residues 1-12 cut off; LLNDAMK (28-34) excluded; TTPYWR named.
+        ShareMemberResult Read(string measure, string region, string excluded = "", string named = "", string member = "C1")
+        {
+            var row = string.Join('\t', "H1", "single_event", "up", "Gx", "mouse", "D1", "age group", "old", "young", "", "", "independent", "no",
+                measure, "C1", region, "", member, excluded, named);
+            var contrast = SetTestFreeze.Read(Encoding.UTF8.GetBytes(Header + "\texcluded_region\treference_peptide\n" + row + "\n"), "t").Parts.Single().Contrasts.Single();
+            var table = Table(("EGHKVDLTEWNR", Everywhere), ("QQFYSGR", Everywhere), ("LLNDAMK", Everywhere), ("TTPYWR", Everywhere));
+            return ShareMemberStates.Apply(contrast, SetPrediction.Up, new[] { new SetMemberAssignment { Member = "Gx", ProteinGroup = "C1" } }, Setup, table,
+                ShareSequenceIndex.FromSequences(new[] { ("C1", C1) }), Genes).Single();
+        }
+        string[] References(ShareMemberResult r) => r.Peptides!.References.Select(p => p.BaseSequence).ToArray();
+
+        var uncut = Read("uncut_peptide", "C1:1-12", "C1:30");
+        Assert.That(uncut.Assignment.State, Is.EqualTo(SetMemberStateFromRow.Tested));
+        Assert.That(uncut.Peptides!.MarkerBaseSequences, Is.EqualTo(new[] { "EGHKVDLTEWNR" }));
+        Assert.That(References(uncut), Is.EqualTo(new[] { "QQFYSGR", "TTPYWR" }));
+
+        var named = Read("uncut_peptide", "C1:1-12", named: "TTPYWR");
+        Assert.That((named.Assignment.State, References(named).Single()), Is.EqualTo((SetMemberStateFromRow.Tested, "TTPYWR")), "one named reference is enough");
+        Assert.That(Read("uncut_peptide", "C1:1-12", "C1:21-40").Assignment.State, Is.EqualTo(ShareMemberStates.TooFewReference));
+        Assert.That(Read("unmodified_site", "C1:30").Peptides!.MarkerBaseSequences, Is.EqualTo(new[] { "LLNDAMK" }));
+
+        foreach (var (measure, region, excluded) in new[] { ("uncut_peptide", "C1:12", ""), ("unmodified_site", "C1:1-12", ""), ("uncut_peptide", "C1:1-12", "the sites"), ("uncut_peptide", "C1:1-12", "C1:41") })
+            Assert.That(Read(measure, region, excluded).Assignment.State, Is.EqualTo(ShareMemberStates.UnreadableRegion), $"{measure} {region} {excluded}");
+    }
+
     // ── DEF-DIFF-SHARE-STATE ────────────────────────────────────────────────
 
     private const string Header =

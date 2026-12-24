@@ -38,6 +38,8 @@ public static class SetTestReport
             throw new ArgumentException("The report needs the results of exactly one freeze.", nameof(results));
         if (results.Select(r => r.Basis).Distinct().Count() != results.Count)
             throw new ArgumentException("A quantification basis is there twice.", nameof(results));
+        if (results.SelectMany(r => r.Parts).FirstOrDefault(p => p.Part.Measure != SetTestFreeze.ProteinMeasure)?.Part is { } share)
+            throw new ArgumentException($"{share.HypothesisId} is a {share.Measure} part; the report and the tables describe protein sets only.", nameof(results));
 
         var md = new StringBuilder("# Set-level test report\n\n");
         md.Append($"Hypotheses frozen as `{results[0].Freeze}` (`tests.tsv`, sha256 `{results[0].TestsSha256}`). Generated from the results; nothing here is written by hand.\n\n");

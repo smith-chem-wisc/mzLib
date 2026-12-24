@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using MzLibUtil;
 using Omics;
 
 namespace Quantification.Differential;
@@ -177,10 +178,26 @@ public sealed class ShareSequenceIndex
         _foldedByAccession.TryGetValue(accession, out string? s) && s.Contains(Fold(text), StringComparison.Ordinal);
 }
 
+/// <summary>Which peptides mark the form a share row is about (<c>DEF-DIFF-SHARE-PEPTIDES</c>).</summary>
+public enum ShareMarkerRule
+{
+    /// <summary><c>exon_peptide</c>, <c>isoform_peptide</c>: overlaps a region that every entry holding the peptide holds.</summary>
+    Isoform,
+    /// <summary>
+    /// <c>uncut_peptide</c>: the region is a piece that is cut off as the protein matures (a transit peptide, a propeptide), and the
+    /// peptide joins <see cref="SharePeptideClassifier.UncutResidues"/> or more of its residues to the rest of the protein. A peptide
+    /// inside the piece marks nothing: the piece already cut off gives it too.
+    /// </summary>
+    Uncut,
+    /// <summary><c>unmodified_site</c>: the regions are residues that finished copies carry modified (a glycosylated asparagine), and
+    /// the peptide holds one or more, none of them modified.</summary>
+    UnmodifiedSite,
+}
+
 /// <summary>How one base sequence of a member's gene is used (<c>DEF-DIFF-SHARE-PEPTIDES</c>, rulings S2 and S3).</summary>
 public enum SharePeptideClass
 {
-    /// <summary>Overlaps a region, and every entry containing it contains that region.</summary>
+    /// <summary>Marks the row's form (<see cref="ShareMarkerRule"/>).</summary>
     Marker,
     /// <summary>Overlaps no region, is in every one of the member's entries, and in no other gene's entry.</summary>
     Reference,
@@ -205,6 +222,10 @@ public sealed record SharePeptides
 /// <summary>Classes a member's peptides (<c>DEF-DIFF-SHARE-PEPTIDES</c>).</summary>
 public static class SharePeptideClassifier
 {
+    /// <summary>The fewest residues of a cut-off piece that an <see cref="ShareMarkerRule.Uncut"/> marker holds: a cut one or two
+    /// residues from the annotated one is common.</summary>
+    public const int UncutResidues = 3;
+
     /// <summary>
     /// The class of every peptide of the table that belongs to the member's gene (is in one of its entries); a peptide in
     /// none of them is not the gene's and is left out. Peptides are placed by base sequence in the isoform's sequence, at
@@ -218,8 +239,12 @@ public static class SharePeptideClassifier
     /// another gene's. Null when found by <c>member_accessions</c>: any entry outside them is then another gene's.</param>
     /// <param name="sequences">The search's databases.</param>
     /// <param name="genes">The same databases' gene names.</param>
+    /// <param name="rule">Which peptides over a region are markers; the others over one are neither.</param>
+    /// <param name="excluded">Regions no reference peptide may overlap: the protein's other cuts and sites.</param>
+    /// <param name="namedReferences">Base sequences that alone are the reference, when any; the rules for a reference still hold.</param>
     public static SharePeptides Classify(IEnumerable<ObservedPeptide> peptides, string isoformSequence, IReadOnlyList<ShareRegion> regions,
-        IReadOnlyCollection<string> memberAccessions, string? memberGene, ShareSequenceIndex sequences, SetGeneIndex genes)
+        IReadOnlyCollection<string> memberAccessions, string? memberGene, ShareSequenceIndex sequences, SetGeneIndex genes,
+        ShareMarkerRule rule = ShareMarkerRule.Isoform, IReadOnlyList<ShareRegion>? excluded = null, IReadOnlyCollection<string>? namedReferences = null)
     {
         ArgumentNullException.ThrowIfNull(peptides);
         ArgumentNullException.ThrowIfNull(isoformSequence);
@@ -227,13 +252,15 @@ public static class SharePeptideClassifier
         ArgumentNullException.ThrowIfNull(memberAccessions);
         ArgumentNullException.ThrowIfNull(sequences);
         ArgumentNullException.ThrowIfNull(genes);
-        if (regions.Any(r => !r.LiesIn(isoformSequence.Length)))
+        excluded ??= Array.Empty<ShareRegion>();
+        if (regions.Concat(excluded).Any(r => !r.LiesIn(isoformSequence.Length)))
             throw new ArgumentException("Every region must lie in the isoform's sequence.", nameof(regions));
 
         var mine = new HashSet<string>(memberAccessions, StringComparer.Ordinal);
         var signatures = regions.Select(r => r.Signature(isoformSequence)).ToList();
         string foldedIsoform = ShareSequenceIndex.Fold(isoformSequence);
         var classOf = new Dictionary<string, SharePeptideClass?>(StringComparer.Ordinal);
+        var sitesOf = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal); // residues of the peptide (1-based) that are sites
 
         SharePeptideClass? ClassOf(string baseSequence)
         {
@@ -242,18 +269,33 @@ public static class SharePeptideClassifier
 
             string folded = ShareSequenceIndex.Fold(baseSequence);
             var overlapped = new HashSet<int>();
+            bool joinsAPiece = false, overExcluded = false;
+            var sites = sitesOf[baseSequence] = new HashSet<int>();
             for (int at = foldedIsoform.IndexOf(folded, StringComparison.Ordinal); at >= 0;
                  at = foldedIsoform.IndexOf(folded, at + 1, StringComparison.Ordinal))
+            {
+                int start = at + 1, end = at + folded.Length;
+                overExcluded |= excluded.Any(r => r.Overlaps(start, end));
                 for (int r = 0; r < regions.Count; r++)
-                    if (regions[r].Overlaps(at + 1, at + folded.Length)) overlapped.Add(r);
+                {
+                    if (!regions[r].Overlaps(start, end)) continue;
+                    overlapped.Add(r);
+                    int inside = Math.Min(end, regions[r].Last) - Math.Max(start, regions[r].First) + 1;
+                    joinsAPiece |= inside >= UncutResidues && inside < folded.Length;
+                    if (regions[r].Kind == ShareRegionKind.Residue) sites.Add(regions[r].First - at);
+                }
+            }
+            bool inNoOtherGene = holders.All(h => mine.Contains(h) && (memberGene is null || genes.GenesOf(h) is { Count: 1 } g
+                && string.Equals(g[0], memberGene, StringComparison.OrdinalIgnoreCase)));
 
+            // Every copy of the protein is made with the region, so an unfinished form is told by the peptide, not by its entries.
+            if (overlapped.Count > 0 && rule != ShareMarkerRule.Isoform)
+                return inNoOtherGene && (rule == ShareMarkerRule.UnmodifiedSite || joinsAPiece) ? SharePeptideClass.Marker : SharePeptideClass.Neither;
             if (overlapped.Count > 0)
                 return overlapped.Any(r => holders.All(h => sequences.Holds(h, signatures[r]))) ? SharePeptideClass.Marker : SharePeptideClass.Neither;
 
             bool inEveryEntry = mine.All(a => sequences.Holds(a, baseSequence));
-            bool inNoOtherGene = holders.All(h => mine.Contains(h) && (memberGene is null || genes.GenesOf(h) is { Count: 1 } g
-                && string.Equals(g[0], memberGene, StringComparison.OrdinalIgnoreCase)));
-            return inEveryEntry && inNoOtherGene ? SharePeptideClass.Reference : SharePeptideClass.Neither;
+            return inEveryEntry && inNoOtherGene && !overExcluded && (namedReferences is not { Count: > 0 } || namedReferences.Contains(baseSequence)) ? SharePeptideClass.Reference : SharePeptideClass.Neither;
         }
 
         var markers = new List<ObservedPeptide>();
@@ -263,10 +305,20 @@ public static class SharePeptideClassifier
         {
             if (string.IsNullOrEmpty(peptide.BaseSequence)) continue;
             if (!classOf.TryGetValue(peptide.BaseSequence, out var c)) classOf[peptide.BaseSequence] = c = ClassOf(peptide.BaseSequence);
+            if (c == SharePeptideClass.Marker && rule == ShareMarkerRule.UnmodifiedSite && ModifiedAt(peptide, sitesOf[peptide.BaseSequence]))
+                c = SharePeptideClass.Neither;
             (c switch { SharePeptideClass.Marker => markers, SharePeptideClass.Reference => references, SharePeptideClass.Neither => neither, _ => null })
                 ?.Add(peptide);
         }
         return new SharePeptides { Markers = markers, References = references, Neither = neither };
+    }
+
+    /// <summary>The peptide, or one reading of a localization-ambiguous row (<c>|</c>-joined), carries a modification on one of its sites.</summary>
+    private static bool ModifiedAt(ObservedPeptide peptide, HashSet<int> sites)
+    {
+        string[] readings = peptide.FullSequence.Split('|');
+        if (readings.Any(r => IBioPolymerWithSetMods.GetBaseSequenceFromFullSequence(r) != peptide.BaseSequence)) readings = new[] { peptide.FullSequence };
+        return readings.Any(r => r.ParseModifications().Keys.Any(sites.Contains));
     }
 }
 
@@ -306,7 +358,7 @@ public static class ShareMemberStates
 {
     /// <summary><c>isoform_peptide</c> only: <c>isoform_accession</c> is not an entry of the search's databases.</summary>
     public const string IsoformNotSearched = "isoform_not_searched";
-    /// <summary>The row's <c>marker_region</c> has no token of its accession, a region lies outside the accession's sequence, or the accession is not searched.</summary>
+    /// <summary>The row's <c>marker_region</c> (or a filled <c>excluded_region</c>) has no token of its accession, a region lies outside the accession's sequence or has the wrong shape for the measure, or the accession is not searched.</summary>
     public const string UnreadableRegion = "unreadable_region";
     /// <summary>No marker peptide, or the markers have values in fewer than 2 samples on a side.</summary>
     public const string TooFewMarkers = "too_few:markers";
@@ -316,6 +368,10 @@ public static class ShareMemberStates
     public const int MinimumReferencePeptides = 2;
     /// <summary>The fewest samples on each side in which the markers, and the reference, need a value.</summary>
     public const int MinimumSamplesPerSide = 2;
+    /// <summary>The <c>measure</c> of a row tested on copies whose <c>marker_region</c> has not been cut off (<see cref="ShareMarkerRule.Uncut"/>).</summary>
+    public const string UncutPeptide = "uncut_peptide";
+    /// <summary>The <c>measure</c> of a row tested on copies whose sites are bare (<see cref="ShareMarkerRule.UnmodifiedSite"/>).</summary>
+    public const string UnmodifiedSite = "unmodified_site";
     /// <summary>The <c>measure</c> of a row tested on one form's peptides.</summary>
     public const string IsoformPeptide = "isoform_peptide";
 
@@ -369,7 +425,12 @@ public static class ShareMemberStates
             var regions = ShareRegionReader.Read(row.MarkerRegion, accession);
             result = result with { Regions = regions };
             string? sequence = sequences.SequenceOf(accession);
-            if (sequence is null || regions.Count == 0 || regions.Any(r => !r.LiesIn(sequence.Length)))
+            var rule = row.Measure switch { UncutPeptide => ShareMarkerRule.Uncut, UnmodifiedSite => ShareMarkerRule.UnmodifiedSite, _ => ShareMarkerRule.Isoform };
+            var excluded = ShareRegionReader.Read(row.ExcludedRegion, accession);
+            if (sequence is null || regions.Count == 0 || regions.Concat(excluded).Any(r => !r.LiesIn(sequence.Length))
+                || (row.ExcludedRegion is not null && excluded.Count == 0)
+                || (rule == ShareMarkerRule.Uncut && regions.Any(r => r.Kind != ShareRegionKind.Range))
+                || (rule == ShareMarkerRule.UnmodifiedSite && regions.Any(r => r.Kind != ShareRegionKind.Residue)))
             {
                 results.Add(Stop(UnreadableRegion));
                 continue;
@@ -379,7 +440,7 @@ public static class ShareMemberStates
             var accessions = row.MemberAccessions.Count > 0
                 ? row.MemberAccessions.Distinct(StringComparer.Ordinal).ToList()
                 : genes.AccessionsOf(row.Member).ToList();
-            var classes = SharePeptideClassifier.Classify(normalized.Peptides, sequence, regions, accessions, gene, sequences, genes);
+            var classes = SharePeptideClassifier.Classify(normalized.Peptides, sequence, regions, accessions, gene, sequences, genes, rule, excluded, row.ReferencePeptides);
             var listed = row.MarkerPeptides;
             int mn = SamplesWithValue(classes.Markers, numerator), md = SamplesWithValue(classes.Markers, denominator);
             int rn = SamplesWithValue(classes.References, numerator), rd = SamplesWithValue(classes.References, denominator);
@@ -401,7 +462,7 @@ public static class ShareMemberStates
                 mn > 0 && md == 0 ? SetMemberStateFromRow.SeenNumeratorOnly
                 : md > 0 && mn == 0 ? SetMemberStateFromRow.SeenDenominatorOnly
                 : mn < MinimumSamplesPerSide || md < MinimumSamplesPerSide ? TooFewMarkers
-                : referencesWithValue < MinimumReferencePeptides || rn < MinimumSamplesPerSide || rd < MinimumSamplesPerSide ? TooFewReference
+                : referencesWithValue < (row.ReferencePeptides.Count > 0 ? 1 : MinimumReferencePeptides) || rn < MinimumSamplesPerSide || rd < MinimumSamplesPerSide ? TooFewReference
                 : SetVerdict.IsNoChange(prediction) && (SetMemberStateFromRow.IncompleteSide(mn, numerator.Length)
                     || SetMemberStateFromRow.IncompleteSide(md, denominator.Length) || SetMemberStateFromRow.IncompleteSide(rn, numerator.Length)
                     || SetMemberStateFromRow.IncompleteSide(rd, denominator.Length)) ? SetMemberStateFromRow.Incomplete
