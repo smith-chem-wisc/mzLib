@@ -335,6 +335,40 @@ public class DifferentialAnalysisTests
     }
 
     /// <summary>
+    /// DATA-DEFINITIONS v3.57: a row counts the individuals with a value beside the samples, and the metadata counts them per level.
+    /// Both are left out when the samples name no individuals, and a slope row has neither count.
+    /// </summary>
+    [Test]
+    public void IndividualsAreCountedBesideSamplesWhenTheSamplesNameThem()
+    {
+        // A: s1 and s2 are one individual, s3 another. B: s4, s5, s6 are three. C: s7 and s8 are one, s9 another. BONLY has no value in A, and in B only in s4 and s5.
+        var rng = new Random(4);
+        var request = With(Individuals(s => s == "s2" ? "s1" : s == "s8" ? "s7" : s), new[] { "BONLY" }, new[] { Peptide(rng, "BONLYX", "BONLY", 0, new[] { "s4", "s5" }) });
+        var named = DifferentialAnalysis.Run(request, maxThreads: 1);
+        (int?, int?, int?, int?) Counts(DifferentialResult r) => (r.NSamplesNumerator, r.NSamplesDenominator, r.NIndividualsNumerator, r.NIndividualsDenominator);
+
+        Assert.That(Row(named, "P1", "c1").Numerator, Is.EqualTo("group=B"));
+        Assert.That(Counts(Row(named, "P1", "c1")), Is.EqualTo(((int?)3, (int?)3, (int?)3, (int?)2)));
+        Assert.That((Row(named, "P1", "c3").Numerator, Row(named, "P1", "c3").Denominator), Is.EqualTo(("group=C", "group=B")));
+        Assert.That(Counts(Row(named, "P1", "c3")), Is.EqualTo(((int?)3, (int?)3, (int?)2, (int?)3)));
+        Assert.That(Counts(Row(named, "BONLY", "c1")), Is.EqualTo(((int?)2, (int?)0, (int?)2, (int?)0)));
+        Assert.That(named.Metadata.Strata.Single().SamplesPerLevel, Is.EqualTo(new Dictionary<string, int> { ["group=A"] = 3, ["group=B"] = 3, ["group=C"] = 3 }));
+        Assert.That(named.Metadata.Strata.Single().IndividualsPerLevel, Is.EqualTo(new Dictionary<string, int> { ["group=A"] = 2, ["group=B"] = 3, ["group=C"] = 2 }));
+
+        var unnamed = DifferentialAnalysis.Run(Request(), maxThreads: 1);
+        Assert.That(unnamed.Rows.Select(r => (r.NIndividualsNumerator, r.NIndividualsDenominator)), Is.All.EqualTo(((int?)null, (int?)null)));
+        Assert.That(unnamed.Metadata.Strata.Single().IndividualsPerLevel, Is.Null);
+
+        var slope = DifferentialAnalysis.Run(Request() with
+        {
+            Samples = Ids.Select((s, i) => new AnalysisSample(s) { Individual = s, Covariates = new Dictionary<string, double> { ["age"] = 20 + 5 * i } }).ToList(),
+            Spec = new DesignSpec { Covariates = new[] { new CovariateSpec("age", "years", 10, "decade") } },
+            Contrasts = new[] { DifferentialContrastRequest.Slope("age") },
+        }, maxThreads: 1);
+        Assert.That(slope.Rows.Select(r => (r.NIndividualsNumerator, r.NIndividualsDenominator)), Is.All.EqualTo(((int?)null, (int?)null)));
+    }
+
+    /// <summary>
     /// Ruling 20: an individual in several groups is information. Each individual (s1, s4 and s7, and so on) is in all three groups, so
     /// it is a random term and no variance is shared between proteins: each estimate's df is its own. With two individuals of two ages,
     /// each in both tissues, nothing says how much individuals differ, so the tissues can be compared and the ages cannot.

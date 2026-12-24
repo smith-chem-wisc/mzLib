@@ -74,7 +74,7 @@ public static class DifferentialStatus
 public sealed record DifferentialColumn(string MachineName, string HumanName, string Group);
 
 /// <summary>
-/// The one registry of the results table's columns (<c>DEF-DIFF-COLUMNS</c> v1, 60 columns): order, both names, and how each
+/// The one registry of the results table's columns (<c>DEF-DIFF-COLUMNS</c> v1, 62 columns): order, both names, and how each
 /// value is written. Numbers in invariant culture at round-trip precision; a null or non-finite number, and a null string,
 /// as an empty cell; booleans <c>true</c>/<c>false</c>; accessions ordinal-sorted and joined by <c>;</c>, genes in that order.
 /// </summary>
@@ -132,6 +132,8 @@ public static class DifferentialColumns
         E("n_samples_denominator", "Denominator Samples With Value", "Evidence", r => Integer(r.NSamplesDenominator)),
         E("n_samples_with_value", "Samples With Value", "Evidence", r => Integer(r.NSamplesWithValue)),
         E("n_samples_total", "Samples In Contrast", "Evidence", r => Integer(r.NSamplesTotal)),
+        E("n_individuals_numerator", "Numerator Individuals With Value", "Evidence", r => Integer(r.NIndividualsNumerator)),
+        E("n_individuals_denominator", "Denominator Individuals With Value", "Evidence", r => Integer(r.NIndividualsDenominator)),
         E("n_covariate_values", "Distinct Covariate Values", "Evidence", r => Integer(r.NCovariateValues)),
         E("covariate_min", "Smallest Covariate Value", "Evidence", r => Number(r.CovariateMin)),
         E("covariate_max", "Largest Covariate Value", "Evidence", r => Number(r.CovariateMax)),
@@ -507,7 +509,7 @@ public sealed record DifferentialNotRun(string Label, string Reason);
 public sealed record DifferentialStratumInfo(string Stratum, IReadOnlyDictionary<string, string> Factors, string Source,
     IReadOnlyDictionary<string, int> SamplesPerLevel, IReadOnlyList<DifferentialNotRun> NotRun)
 {
-    /// <summary>Distinct individuals per level.</summary>
+    /// <summary>Distinct individuals per level; null when the samples name none.</summary>
     public IReadOnlyDictionary<string, int>? IndividualsPerLevel { get; init; }
     /// <summary>The batch names in the stratum.</summary>
     public IReadOnlyList<string>? Batches { get; init; }

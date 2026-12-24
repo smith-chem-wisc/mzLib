@@ -709,6 +709,8 @@ public static class DifferentialAnalysis
                     denominator is null ? null : values?.SamplesWithValue(denominator) ?? 0,
                     values?.SamplesWithValue(Union(design, numerator, denominator)) ?? 0,
                     Union(design, numerator, denominator).Count,
+                    IndividualsNamed && numerator is not null ? values?.IndividualsWithValue(numerator) ?? 0 : null,
+                    IndividualsNamed && denominator is not null ? values?.IndividualsWithValue(denominator) ?? 0 : null,
                     CovariateValues(design, c, values, Union(design, numerator, denominator)));
                 string? status = null, detail = null;
                 if (sc.Estimability != AnalysisDesign.Estimable)
@@ -1062,6 +1064,8 @@ public static class DifferentialAnalysis
                     NSamplesDenominator = pc.Counts.Denominator,
                     NSamplesWithValue = pc.Counts.WithValue,
                     NSamplesTotal = pc.Counts.Total,
+                    NIndividualsNumerator = pc.Counts.IndividualsNumerator,
+                    NIndividualsDenominator = pc.Counts.IndividualsDenominator,
                     NCovariateValues = pc.Counts.Covariate?.Distinct,
                     CovariateMin = pc.Counts.Covariate?.Min,
                     CovariateMax = pc.Counts.Covariate?.Max,
@@ -1168,16 +1172,21 @@ public static class DifferentialAnalysis
             return output;
         }
 
+        /// <summary>Whether the samples name their individuals: every sample does, or none (checked at the start).</summary>
+        private bool IndividualsNamed => _request.Samples.Any(s => s.Individual is not null);
+
         private DifferentialStratumInfo StratumInfo(AnalysisDesign design)
         {
             var first = design.Samples[0];
-            var perLevel = new SortedDictionary<string, int>(StringComparer.Ordinal);
-            foreach (var factor in _request.Spec.Factors)
-                foreach (var s in design.Samples)
-                    if (s.Factors.TryGetValue(factor.Name, out var level))
-                        perLevel[$"{factor.Name}={level}"] = perLevel.GetValueOrDefault($"{factor.Name}={level}") + 1;
-            return new DifferentialStratumInfo(design.Stratum, first.Strata, _request.StratumSource, perLevel,
-                design.NotRun.Select(n => new DifferentialNotRun(n.Label, n.Reason)).ToList());
+            var levels = _request.Spec.Factors.SelectMany(f => design.Samples.Where(s => s.Factors.ContainsKey(f.Name))
+                .Select(s => (Level: $"{f.Name}={s.Factors[f.Name]}", s.Individual))).ToLookup(s => s.Level, s => s.Individual);
+            SortedDictionary<string, int> PerLevel(Func<IEnumerable<string?>, int> count) =>
+                new(levels.ToDictionary(l => l.Key, l => count(l)), StringComparer.Ordinal);
+            return new DifferentialStratumInfo(design.Stratum, first.Strata, _request.StratumSource, PerLevel(l => l.Count()),
+                design.NotRun.Select(n => new DifferentialNotRun(n.Label, n.Reason)).ToList())
+            {
+                IndividualsPerLevel = IndividualsNamed ? PerLevel(l => l.Distinct(StringComparer.Ordinal).Count()) : null,
+            };
         }
 
         /// <summary>Each sample's shift in each plex run, over both steps: its ions' and its proteins'.</summary>
@@ -1194,7 +1203,8 @@ public static class DifferentialAnalysis
 
     private sealed record StratumContrast(Contrast Contrast, string Estimability);
 
-    private sealed record SideCounts(int? Numerator, int? Denominator, int WithValue, int Total, CovariateRange? Covariate);
+    private sealed record SideCounts(int? Numerator, int? Denominator, int WithValue, int Total,
+        int? IndividualsNumerator, int? IndividualsDenominator, CovariateRange? Covariate);
 
     /// <summary>A slope's covariate over the samples with a value: distinct stored values, the smallest and the largest.</summary>
     private sealed record CovariateRange(int Distinct, double? Min, double? Max);

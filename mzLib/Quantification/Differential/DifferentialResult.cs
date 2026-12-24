@@ -108,6 +108,13 @@ public sealed record DifferentialResult
     /// <summary>Biological samples in the contrast, with or without a value.</summary>
     public int? NSamplesTotal { get; init; }
     /// <summary>
+    /// Distinct individuals behind <see cref="NSamplesNumerator"/>: fewer when an individual gave several samples. Null when the
+    /// samples name no individuals, which is "not known", never "as many as samples"; and for a slope.
+    /// </summary>
+    public int? NIndividualsNumerator { get; init; }
+    /// <summary>As <see cref="NIndividualsNumerator"/>, for the reference side.</summary>
+    public int? NIndividualsDenominator { get; init; }
+    /// <summary>
     /// For a slope, how many distinct values the covariate takes, in its stored unit, over the samples counted in
     /// <see cref="NSamplesWithValue"/> (exact equality; 0 when none has a value); null for a between-levels row.
     /// </summary>
