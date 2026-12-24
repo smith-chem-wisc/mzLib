@@ -78,7 +78,11 @@ namespace Test.FileReadingTests.SpectraFileReading
         {
             string origDataFile = Path.Combine(TestContext.CurrentContext.TestDirectory, "DataFiles", "noScanNumber.mzML");
             FilteringParams filter = new(200, 0.01, 1, null, false, false, true);
-            NUnit.Framework.Assert.Throws<AggregateException>(() => MsDataFileReader.GetDataFile(origDataFile).LoadAllStaticData(filter, 1), "Precursor scan number not define for scan=1");
+            var file = MsDataFileReader.GetDataFile(origDataFile).LoadAllStaticData(filter, 1);
+            var scans = file.GetAllScansList();
+            NUnit.Framework.Assert.That(scans, Has.Count.EqualTo(1));
+            NUnit.Framework.Assert.That(scans[0].MsnOrder, Is.EqualTo(2));
+            NUnit.Framework.Assert.That(scans[0].OneBasedPrecursorScanNumber, Is.Null);
         }
 
         [Test]
@@ -1792,6 +1796,62 @@ namespace Test.FileReadingTests.SpectraFileReading
             NUnit.Framework.Assert.That(hcdScan.DissociationType == DissociationType.HCD);
             var ethcdScan = reader.GetOneBasedScan(6);
             NUnit.Framework.Assert.That(ethcdScan.DissociationType == DissociationType.EThcD);
+        }
+
+        [Test]
+        public static void PrecursorSpectrumRefToMissingIdDoesNotThrow()
+        {
+            // sliced_ethcd.mzML: scan 1 is MS1, scans 2-6 are MS2; scans 2-5 reference scan 1, scan 6 references scan 3
+            string origPath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DataFiles", "sliced_ethcd.mzML");
+            string tempDir = Path.Combine(Path.GetTempPath(), "mzml_missing_spectrumref_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string filePath = Path.Combine(tempDir, "missing_spectrumref.mzML");
+
+            try
+            {
+                const string scan5Id = "id=\"controllerType=0 controllerNumber=1 scan=5\"";
+                const string refToScan1 = "spectrumRef=\"controllerType=0 controllerNumber=1 scan=1\"";
+                const string refToMissing = "spectrumRef=\"controllerType=0 controllerNumber=1 scan=999999\"";
+
+                string text = File.ReadAllText(origPath);
+                int scan5Start = text.IndexOf(scan5Id, StringComparison.Ordinal);
+                int refStart = text.IndexOf(refToScan1, scan5Start, StringComparison.Ordinal);
+                int scan6Start = text.IndexOf("id=\"controllerType=0 controllerNumber=1 scan=6\"", StringComparison.Ordinal);
+                NUnit.Framework.Assert.That(scan5Start, Is.GreaterThan(0));
+                NUnit.Framework.Assert.That(refStart, Is.GreaterThan(scan5Start).And.LessThan(scan6Start));
+                text = text.Remove(refStart, refToScan1.Length).Insert(refStart, refToMissing);
+                File.WriteAllText(filePath, text);
+
+                // static: no throw; scan 5 falls back to the nearest preceding MS1
+                var staticFile = MsDataFileReader.GetDataFile(filePath);
+                NUnit.Framework.Assert.That(() => staticFile.LoadAllStaticData(), Throws.Nothing);
+                NUnit.Framework.Assert.That(staticFile.GetOneBasedScan(5).OneBasedPrecursorScanNumber, Is.EqualTo(1));
+                // unmodified scans still resolve spectrumRef (scan 6 -> 3 differs from the MS1 fallback)
+                NUnit.Framework.Assert.That(staticFile.GetOneBasedScan(2).OneBasedPrecursorScanNumber, Is.EqualTo(1));
+                NUnit.Framework.Assert.That(staticFile.GetOneBasedScan(6).OneBasedPrecursorScanNumber, Is.EqualTo(3));
+
+                // dynamic: no throw; precursor is left null (no fallback on this path)
+                var dynamicFile = MsDataFileReader.GetDataFile(filePath);
+                dynamicFile.InitiateDynamicConnection();
+                try
+                {
+                    MsDataScan dynamicScan5 = null;
+                    NUnit.Framework.Assert.That(() => dynamicScan5 = dynamicFile.GetOneBasedScanFromDynamicConnection(5), Throws.Nothing);
+                    NUnit.Framework.Assert.That(dynamicScan5, Is.Not.Null);
+                    NUnit.Framework.Assert.That(dynamicScan5.OneBasedScanNumber, Is.EqualTo(5));
+                    NUnit.Framework.Assert.That(dynamicScan5.OneBasedPrecursorScanNumber, Is.Null);
+                    NUnit.Framework.Assert.That(dynamicFile.GetOneBasedScanFromDynamicConnection(2).OneBasedPrecursorScanNumber, Is.EqualTo(1));
+                    NUnit.Framework.Assert.That(dynamicFile.GetOneBasedScanFromDynamicConnection(6).OneBasedPrecursorScanNumber, Is.EqualTo(3));
+                }
+                finally
+                {
+                    dynamicFile.CloseDynamicConnection();
+                }
+            }
+            finally
+            {
+                Directory.Delete(tempDir, true);
+            }
         }
 
         [Test]

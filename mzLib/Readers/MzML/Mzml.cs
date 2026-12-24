@@ -881,9 +881,9 @@ namespace Readers
                                         // the precursor scan and then set the scan num here, which would be very time consuming.
                                         string precursorScanInfo = xmlReader["spectrumRef"];
 
-                                        if (precursorScanInfo != null)
+                                        if (precursorScanInfo != null && NativeIdToScanNumber.TryGetValue(precursorScanInfo, out int precursorScanNumberFromRef))
                                         {
-                                            oneBasedPrecursorScanNumber = NativeIdToScanNumber[precursorScanInfo];
+                                            oneBasedPrecursorScanNumber = precursorScanNumberFromRef;
                                         }
                                     }
                                     break;
@@ -1423,14 +1423,21 @@ namespace Readers
         public static MsDataFile LoadAllStaticData(string filePath, FilteringParams filteringParams = null,
             int maxThreads = 1) => MsDataFileReader.GetDataFile(filePath).LoadAllStaticData(filteringParams, maxThreads);
 
-        private static int GetOneBasedPrecursorScanNumber(Generated.mzMLType _mzMLConnection, int oneBasedSpectrumNumber)
+        /// <summary>
+        /// Searches backward for the spectrum whose id matches the precursor spectrumRef.
+        /// Returns null if no earlier spectrum has that id; LoadAllStaticData then falls back to the nearest preceding lower-order scan.
+        /// </summary>
+        private static int? GetOneBasedPrecursorScanNumber(Generated.mzMLType _mzMLConnection, int oneBasedSpectrumNumber)
         {
             string precursorID = _mzMLConnection.run.spectrumList.spectrum[oneBasedSpectrumNumber - 1].precursorList.precursor[0].spectrumRef;
-            do
+            for (int i = oneBasedSpectrumNumber - 1; i >= 1; i--)
             {
-                oneBasedSpectrumNumber--;
-            } while (!precursorID.Equals(_mzMLConnection.run.spectrumList.spectrum[oneBasedSpectrumNumber - 1].id));
-            return oneBasedSpectrumNumber;
+                if (precursorID.Equals(_mzMLConnection.run.spectrumList.spectrum[i - 1].id))
+                {
+                    return i;
+                }
+            }
+            return null;
         }
 
 
