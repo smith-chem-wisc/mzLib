@@ -399,8 +399,11 @@ namespace Test.FileReadingTests.ReadersInfrastructure
         /// resolved without it.
         /// </summary>
         [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Protein N-term",
-            "the position Protein N-term depends on where the peptide lies in its protein, which this reader does not check")]
+            "the position Protein N-term depends on where the peptide lies in its proteins, and their pre and start do not settle it")]
+        [TestCase("[UNIMOD, UNIMOD:2, Amidated, ]", "C-term", "Protein C-term",
+            "the position Protein C-term depends on where the peptide lies in its proteins, and their post does not settle it")]
         [TestCase("[UNIMOD, UNIMOD:4, Carbamidomethyl, ]", "C", "Somewhere", "the position Somewhere is not one mzTab defines")]
+        [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Protein middle", "the position Protein middle is not one mzTab defines")]
         [TestCase("[UNIMOD, UNIMOD:1, Acetyl, ]", "N-term", "Any C-term", "the site N-term does not lie at the position Any C-term")]
         [TestCase("[UNIMOD, UNIMOD:4, Carbamidomethyl, ]", "CK", "Anywhere", "the site CK is not a residue, N-term or C-term")]
         [TestCase("[UNIMOD, UNIMOD:4, Carbamidomethyl, ]", null, "Anywhere", "the declaration has no site")]
@@ -413,6 +416,82 @@ namespace Test.FileReadingTests.ReadersInfrastructure
 
             Assert.That(placed.Mods, Is.Empty);
             Assert.That(placed.Unresolved.Single(), Is.EqualTo(new MzTabUnresolvedModification("fixed_mod[1]", reason)));
+        }
+
+        /// <summary>
+        /// Whether a peptide starts and ends its proteins, from pre, post and start. Each protein is written
+        /// "pre,post,start"; an empty field is not given. PXD011194's MaxQuant puts its Protein N-term acetyl on MAAIRDYK
+        /// (pre "-", start 1) and on ADFLLRPIK (pre "M", start 2, the initiator Met removed).
+        /// </summary>
+        [TestCase(new[] { "-,T,1" }, true, false)]
+        [TestCase(new[] { ",,1" }, true, null)]
+        [TestCase(new[] { "M,Q,2" }, true, false)]
+        [TestCase(new[] { "K,K,13" }, false, false)]
+        [TestCase(new[] { "K,-," }, false, true)]
+        [TestCase(new[] { "M,K," }, null, false)]
+        [TestCase(new[] { "M,K,5" }, false, false)]
+        [TestCase(new[] { ",K,2" }, null, false)]
+        [TestCase(new[] { ",K,7" }, false, false)]
+        [TestCase(new[] { ",," }, null, null)]
+        [TestCase(new[] { "-,K,1", "K,K,40" }, null, false)]
+        [TestCase(new[] { "K,-,40", "R,-,12" }, false, true)]
+        [TestCase(new string[0], null, null)]
+        public void ProteinTerminiComeFromPrePostAndStartWhenTheProteinsAgree(string[] proteins, bool? starts, bool? ends)
+        {
+            var termini = MzTabModifications.ProteinTermini.Of(proteins.Select(p =>
+            {
+                string[] fields = p.Split(',');
+                string Given(string text) => text.Length == 0 ? null : text;
+                return new MzTabPsmProtein("P1", Given(fields[0]), Given(fields[1]), fields[2].Length == 0 ? null : int.Parse(fields[2]), null);
+            }));
+
+            Assert.That(termini.StartsProtein, Is.EqualTo(starts));
+            Assert.That(termini.EndsProtein, Is.EqualTo(ends));
+        }
+
+        /// <summary>
+        /// A fixed modification declared at a protein terminus is placed at the peptide's terminus when the peptide starts
+        /// (or ends) its proteins, and not at all when it does not. SYNTHETIC declarations: no MaxQuant file seen declares
+        /// one.
+        /// </summary>
+        [TestCase("N-term", "Protein N-term", true, null, "PEPCTIDEK", 1, "Acetyl on X")]
+        [TestCase("N-term", "Protein N-term", false, null, "PEPCTIDEK", 0, null)]
+        [TestCase("C-term", "Protein C-term", null, true, "PEPCTIDEK", 11, "Amidated on X")]
+        [TestCase("C-term", "Protein C-term", null, false, "PEPCTIDEK", 0, null)]
+        [TestCase("S", "Protein N-term", true, null, "SEPCTIDEK", 1, "Acetyl on X")]
+        [TestCase("S", "Protein N-term", true, null, "PEPCTIDEK", 0, null)]
+        [TestCase("S", "Protein N-term", false, null, "SEPCTIDEK", 0, null)]
+        public void AProteinTerminalFixedModificationFollowsWhereThePeptideLies(string site, string position, bool? starts,
+            bool? ends, string sequence, int key, string idWithMotif)
+        {
+            string param = position == "Protein C-term" ? "[UNIMOD, UNIMOD:2, Amidated, ]" : "[UNIMOD, UNIMOD:1, Acetyl, ]";
+
+            var placed = MzTabModifications.Place("null", sequence, MaxQuantFixed(param, site, position), Lookup,
+                new MzTabModifications.ProteinTermini(starts, ends));
+
+            Assert.That(placed.Unresolved, Is.Empty);
+            Assert.That(placed.Mods.Keys, key == 0 ? Is.Empty : Is.EqualTo(new[] { key }));
+            if (key != 0)
+            {
+                Assert.That(placed.Mods[key].IdWithMotif, Is.EqualTo(idWithMotif));
+            }
+        }
+
+        [Test]
+        public void AProteinTerminalFixedModificationWithABadSiteIsReportedWhereverThePeptideLies()
+        {
+            var metadata = MaxQuantFixed("[UNIMOD, UNIMOD:1, Acetyl, ]", "CK", "Protein N-term");
+
+            foreach (bool starts in new[] { true, false })
+            {
+                var placed = MzTabModifications.Place("null", "PEPCTIDEK", metadata, Lookup, new MzTabModifications.ProteinTermini(starts, null));
+                Assert.That(placed.Unresolved.Single(),
+                    Is.EqualTo(new MzTabUnresolvedModification("fixed_mod[1]", "the site CK is not a residue, N-term or C-term")));
+            }
+
+            var cTerm = MaxQuantFixed("[UNIMOD, UNIMOD:1, Acetyl, ]", "C-term", "Protein N-term");
+            Assert.That(MzTabModifications.Place("null", "PEPCTIDEK", cTerm, Lookup, new MzTabModifications.ProteinTermini(false, null)).Unresolved.Single().Reason,
+                Is.EqualTo("the site C-term does not lie at the position Protein N-term"));
         }
 
         [Test]

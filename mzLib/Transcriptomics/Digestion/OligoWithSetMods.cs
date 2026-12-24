@@ -435,12 +435,13 @@ namespace Transcriptomics.Digestion
         }
 
         /// <summary>
-        /// Outputs a duplicate IBioPolymerWithSetMods with a localized mass shift, replacing a modification when present
+        /// Outputs a duplicate IBioPolymerWithSetMods with a mass shift localized at one residue, added to any modification
+        /// already there: the two become one mass-only modification of their summed mass.
         /// <remarks>
         /// Used to localize an unknown mass shift in the MetaMorpheus Localization Engine
         /// </remarks>
         /// </summary>
-        /// <param name="indexOfMass">The index of the modification in the AllModOneIsNTerminus Dictionary - 2 (idk why -2)</param>
+        /// <param name="indexOfMass">The residue's zero-based index; AllModsOneIsNterminus keys residues from 2, since 1 is the N-terminus</param>
         /// <param name="massToLocalize">The mass to add to the BioPolymer</param>
         public IBioPolymerWithSetMods Localize(int indexOfMass, double massToLocalize)
         {
