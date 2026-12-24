@@ -272,28 +272,158 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(file.GetQuantifiableResults().Count(), Is.EqualTo(file.Count() - 4));
         }
 
+        /// <summary>
+        /// evidence.txt reports no q-value, so FlashLFQ is given the one its PEPs imply. The nine identified rows of the
+        /// 1.5.1.2 fixture have PEPs up to 0.019579, two of them above 0.01, and a mean of 0.0044, so all nine are kept.
+        /// </summary>
         [Test]
-        public void FlashLfqTakesThePepForTheQValue()
+        public void FlashLfqTakesTheQValueThePepsImply()
         {
-            var file = new MaxQuantEvidenceFile(Fixture(Evidence21));
-            var spectraFiles = file.Select(r => r.RawFile).Distinct()
-                .Select(run => new SpectraFileInfo($@"D:\Data\{run}.raw", "A", 0, 0, 0)).ToList();
+            var file = new MaxQuantEvidenceFile(Fixture(Evidence15));
+            var spectraFiles = SpectraFiles(file);
+            var identified = file.Where(r => !r.IsMatchBetweenRuns).ToList();
+            Assert.That(identified.Count(r => r.Pep >= 0.01), Is.EqualTo(2));
 
             List<Identification> identifications = file.MakeIdentifications(spectraFiles);
 
-            Assert.That(identifications, Has.Count.EqualTo(file.Count()));
-            Identification first = identifications.First(id => id.ModifiedSequence == "_AAAEVNQEYGLDPK_");
-            Assert.That(first.QValue, Is.EqualTo(0.00051806));
-            Assert.That(first.PsmScore, Is.EqualTo(115.83));
-            Assert.That(first.Ms2RetentionTimeInMinutes, Is.EqualTo(83.394));
-            Assert.That(first.FileInfo.FullFilePathWithExtension, Is.EqualTo(@"D:\Data\221102_P-470-VL_043.raw"));
-            Assert.That(identifications.Count(id => id.IsDecoy), Is.EqualTo(3));
+            Assert.That(identifications, Has.Count.EqualTo(9));
+            Identification worst = identifications.First(id => id.ModifiedSequence == "_AAAALLAAVDR_");
+            Assert.That(worst.QValue, Is.EqualTo(identified.Average(r => r.Pep!.Value)).Within(1e-12));
+            Assert.That(worst.PsmScore, Is.EqualTo(25.238));
+            Assert.That(worst.Ms2RetentionTimeInMinutes, Is.EqualTo(25.015));
+            Assert.That(worst.FileInfo.FullFilePathWithExtension, Is.EqualTo(@"D:\Data\1806_AT_U_423.raw"));
+            // a PEP q-value too, so usePepQValue gives the same value
+            Assert.That(file.MakeIdentifications(spectraFiles, usePepQValue: true).Select(id => id.QValue),
+                Is.EqualTo(identifications.Select(id => id.QValue)));
 
-            var kept = file.MakeQuantifiedIdentifications(spectraFiles, out _);
-            Assert.That(kept, Is.Not.Empty);
+            Assert.That(file.MakeQuantifiedIdentifications(spectraFiles, out _), Has.Count.EqualTo(9));
             Assert.That(file.FileNameToFilePath(spectraFiles.Select(s => s.FullFilePathWithExtension).ToList()),
                 Has.Count.EqualTo(spectraFiles.Count));
         }
+
+        /// <summary>
+        /// The implied q-value is the mean PEP of the targets at or below the row's PEP. Tied rows share it, a decoy takes it
+        /// without adding to it, and a row with no PEP or no spectrum has none. Streamed rows have none either.
+        /// </summary>
+        [Test]
+        public void ThePepQValueIsTheRunningMeanOfTheTargetPeps()
+        {
+            string path = Write("pep_evidence.txt", EvidenceHeader + "\tPEP\tReverse\r\n" +
+                EvidenceRow("MULTI-MSMS", "0") + "\t0.03\t\r\n" +
+                EvidenceRow("MULTI-MSMS", "1") + "\t0.001\t\r\n" +
+                EvidenceRow("MULTI-MSMS", "2") + "\t0.02\t+\r\n" +
+                EvidenceRow("MULTI-MSMS", "3") + "\t0.002\t\r\n" +
+                EvidenceRow("MULTI-MSMS", "4") + "\t0.03\t\r\n" +
+                EvidenceRow("MULTI-MSMS", "5") + "\tNaN\t\r\n" +
+                EvidenceRow("MULTI-MATCH", "") + "\t0.5\t\r\n" +
+                EvidenceRow("MULTI-MSMS", "6") + "\t0.0005\t+\r\n");
+            var file = new MaxQuantEvidenceFile(path);
+
+            double?[] expected = { 0.01575, 0.001, 0.0015, 0.0015, 0.01575, null, null, 0.0005 };
+            var actual = file.Select(r => r.PepQValue).ToArray();
+            Assert.That(actual, Has.Length.EqualTo(expected.Length));
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (expected[i] is null)
+                    Assert.That(actual[i], Is.Null, $"row {i}");
+                else
+                    Assert.That(actual[i], Is.EqualTo(expected[i]!.Value).Within(1e-12), $"row {i}");
+            }
+            Assert.That(file.EnumerateRecords().Select(r => r.PepQValue), Is.All.Null);
+
+            // the row with no PEP reaches FlashLFQ, but passes no threshold
+            var identifications = file.MakeIdentifications(SpectraFiles(file));
+            Assert.That(identifications.Count(id => double.IsNaN(id.QValue)), Is.EqualTo(1));
+            Assert.That(file.MakeQuantifiedIdentifications(SpectraFiles(file), out _), Has.Count.EqualTo(4));
+        }
+
+        /// <summary>
+        /// MaxQuant writes a labeled peptide's mass without its label (the TMTpro fixture's first row is 608.4 Da light), so
+        /// FlashLFQ would look for the wrong ions. The table still reads; only the hand-over to FlashLFQ is refused.
+        /// </summary>
+        [Test]
+        public void ALabeledTableIsReadButRefusedForFlashLfq()
+        {
+            var tmt = new MaxQuantEvidenceFile(Fixture(Evidence21));
+            Assert.That(tmt.Count(), Is.EqualTo(18));
+            var e = Assert.Throws<MzLibException>(() => tmt.GetQuantifiableResults());
+            Assert.That(e!.Message, Does.Contain("is from a labeled search").And.Contain("reporter intensity").And.Contain(tmt.FilePath));
+            Assert.Throws<MzLibException>(() => tmt.MakeIdentifications(SpectraFiles(tmt)));
+
+            foreach (string column in new[] { "Ratio H/L", "Ratio M/L normalized" })
+            {
+                string path = Write("silac_evidence.txt", EvidenceHeader + $"\t{column}\r\n" + EvidenceRow("MULTI-MSMS", "0") + "\t1.5\r\n");
+                e = Assert.Throws<MzLibException>(() => new MaxQuantEvidenceFile(path).GetQuantifiableResults());
+                Assert.That(e!.Message, Does.Contain(column.ToLowerInvariant()));
+            }
+
+            // records set in memory have no header to check
+            var inMemory = new MaxQuantEvidenceFile { Results = tmt.Results };
+            Assert.That(inMemory.GetQuantifiableResults().Count(), Is.EqualTo(18));
+        }
+
+        /// <summary>MaxQuant prefixes a timsTOF run's types with TIMS-, and 1.1.1.25 named its transfers SILAC-MATCH.</summary>
+        [TestCase("TIMS-MULTI-MATCH", true)]
+        [TestCase("SILAC-MATCH", true)]
+        [TestCase("MULTI-MATCH-MSMS", true)]
+        [TestCase("TIMS-MULTI-MSMS", false)]
+        [TestCase("SILAC-MSMS", false)]
+        [TestCase("ISO-MSMS", false)]
+        [TestCase("MULTI-SECPEP", false)]
+        public void EveryMatchTypeIsAMatchBetweenRuns(string type, bool isMatch)
+        {
+            string path = Write($"{type}_evidence.txt", EvidenceHeader + "\r\n" + EvidenceRow(type, isMatch ? "" : "0") + "\r\n");
+            var file = new MaxQuantEvidenceFile(path);
+            Assert.That(file.Single().IsMatchBetweenRuns, Is.EqualTo(isMatch));
+            Assert.That(file.GetQuantifiableResults().Count(), Is.EqualTo(isMatch ? 0 : 1));
+        }
+
+        /// <summary>A bad id fails the read, naming the file, not a later access to MsmsIdList.</summary>
+        [TestCase("1;x2")]
+        [TestCase("99999999999")]
+        public void AnMsmsIdThatIsNoNumberThrowsMzLibExceptionNamingTheFile(string ids)
+        {
+            string path = Write("bad_ids_evidence.txt", EvidenceHeader + "\r\n" + EvidenceRow("MULTI-MSMS", ids) + "\r\n");
+            var e = Assert.Throws<MzLibException>(() => new MaxQuantEvidenceFile(path).GetQuantifiableResults());
+            Assert.That(e!.Message, Does.Contain("Could not read MaxQuant evidence.txt").And.Contain(path));
+        }
+
+        /// <summary>A table with a header and no rows is read, not taken for one that has not been.</summary>
+        [Test]
+        public void AnEmptyTableIsNotReadAgain()
+        {
+            string path = Write("header_only_evidence.txt", EvidenceHeader + "\r\n");
+            var file = new MaxQuantEvidenceFile(path);
+            file.LoadResults();
+            File.Delete(path); // reading it again would throw FileNotFoundException
+
+            Assert.That(file.GetQuantifiableResults(), Is.Empty);
+            Assert.That(file.FileNameToFilePath(new List<string>()), Is.Empty);
+
+            // a new path is read
+            file.FilePath = Fixture(Evidence15);
+            Assert.That(file.GetQuantifiableResults().Count(), Is.EqualTo(9));
+        }
+
+        /// <summary>msmsScans.txt also has Raw file, Scan number and Modified sequence, but no Evidence ID in any version surveyed.</summary>
+        [Test]
+        public void MsmsScansIsNotTakenForMsms()
+        {
+            string path = Write("msmsScans.txt",
+                "Raw file\tScan number\tRetention time\tIdentified\tMS/MS IDs\tSequence\tModified sequence\tCharge\tScore\r\n" +
+                "run1\t1\t0.1\t-\t\t \t \t0\tNaN\r\n");
+            Assert.That(path.ParseFileType(), Is.EqualTo(SupportedFileType.CruxResult)); // what any unclaimed .txt is
+            Assert.Throws<MzLibException>(() => new MaxQuantMsmsFile(path).LoadResults());
+        }
+
+        private const string EvidenceHeader =
+            "Raw file\tSequence\tModified sequence\tCharge\tRetention time\tMass\tLeading razor protein\tProteins\tType\tMS/MS IDs";
+
+        private static string EvidenceRow(string type, string msmsIds) =>
+            $"run1\tPEPTIDE\t_PEPTIDE_\t2\t10.5\t799.36\tP1\tP1\t{type}\t{msmsIds}";
+
+        private static List<SpectraFileInfo> SpectraFiles(MaxQuantEvidenceFile file) => file.Select(r => r.RawFile).Distinct()
+            .Select(run => new SpectraFileInfo($@"D:\Data\{run}.raw", "A", 0, 0, 0)).ToList();
 
         /// <summary>
         /// The spellings and values the CC0 fixtures cannot show, in synthetic tables: MaxQuant 1.2.2.5's Title Case

@@ -92,7 +92,7 @@ namespace Readers
 
             IEnumerable<T> Records()
             {
-                CsvReader csv;
+                StreamReader reader;
                 try
                 {
                     var header = ReadHeader(filePath);
@@ -105,16 +105,16 @@ namespace Readers
                     if (missing.Count > 0)
                         throw new MzLibException($"{what} '{filePath}' has no {string.Join(", ", missing)} column.");
 
-                    var reader = new StreamReader(new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-                    csv = new CsvReader(reader, Configuration);
+                    reader = new StreamReader(new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
                 }
                 catch (Exception e) when (e is not MzLibException)
                 {
                     throw new MzLibException($"Could not read {what} '{filePath}': {e.Message}", e);
                 }
 
-                using (csv)
+                using (reader)
                 {
+                    using var csv = new CsvReader(reader, Configuration);
                     using var records = csv.GetRecords<T>().GetEnumerator();
                     while (true)
                     {
@@ -167,6 +167,22 @@ namespace Readers
             return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
                 ? value
                 : base.ConvertFromString(text, row, memberMapData);
+        }
+    }
+
+    /// <summary>
+    /// A <c>;</c>-list of ids, kept as written; null when the cell holds none. An entry that is not a whole number fails the
+    /// read, so the list can be parsed later without a bare FormatException.
+    /// </summary>
+    internal class MaxQuantIdListConverter : DefaultTypeConverter
+    {
+        public override object? ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData)
+        {
+            if (MaxQuantTables.HoldsNoNumber(text)) return null;
+            foreach (string id in MaxQuantTables.SplitList(text))
+                if (!int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                    throw new FormatException($"'{id}' in {memberMapData.Names.FirstOrDefault()} is not an id");
+            return text;
         }
     }
 

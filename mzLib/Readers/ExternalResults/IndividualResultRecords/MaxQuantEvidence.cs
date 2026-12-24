@@ -5,7 +5,7 @@ namespace Readers
     /// <summary>
     /// One row of MaxQuant's evidence.txt: a peptide feature in one raw file at one charge, with its quantity. Rows
     /// identified from MS/MS list them in MS/MS IDs; MaxQuant's own match-between-runs rows (MULTI-MATCH,
-    /// MULTI-MATCH-MSMS) list none.
+    /// MULTI-MATCH-MSMS, TIMS-MULTI-MATCH, SILAC-MATCH) list none.
     /// </summary>
     /// <remarks>
     /// Columns are matched case-insensitively (see <see cref="MaxQuantTables"/>). The core is Raw file, Sequence, Modified
@@ -44,7 +44,10 @@ namespace Readers
 
         [Name("Protein names")] [Optional] public string? ProteinNames { get; set; }
 
-        /// <summary>MULTI-MSMS, MSMS, MULTI-SECPEP, or MULTI-MATCH and MULTI-MATCH-MSMS for match between runs.</summary>
+        /// <summary>
+        /// How the feature was identified. From MS/MS: MULTI-MSMS, MSMS, MULTI-SECPEP, ISO-MSMS. By match between runs:
+        /// MULTI-MATCH, MULTI-MATCH-MSMS, and SILAC-MATCH in early versions. A timsTOF run's types start with TIMS-.
+        /// </summary>
         [Name("Type")] [Optional] public string? Type { get; set; }
 
         /// <summary>The raw file's name, without its extension.</summary>
@@ -60,10 +63,14 @@ namespace Readers
         [Name("Charge")] [TypeConverter(typeof(MaxQuantIntConverter))]
         public int? Charge { get; set; }
 
+        /// <summary>The m/z of <see cref="Mass"/> at this charge, so without the label in a labeled search.</summary>
         [Name("m/z")] [Optional] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? MassToCharge { get; set; }
 
-        /// <summary>The peptide's monoisotopic mass.</summary>
+        /// <summary>
+        /// The peptide's monoisotopic mass, its variable modifications included. In a labeled search (TMT, iTRAQ, SILAC,
+        /// mTRAQ) MaxQuant leaves the label out, so this is not the mass of the ion that was measured.
+        /// </summary>
         [Name("Mass")] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? Mass { get; set; }
 
@@ -81,7 +88,7 @@ namespace Readers
         [Name("Retention length")] [Optional] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? RetentionLength { get; set; }
 
-        /// <summary>The posterior error probability.</summary>
+        /// <summary>The posterior error probability: how likely this one identification is to be wrong.</summary>
         [Name("PEP")] [Optional] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? Pep { get; set; }
 
@@ -96,8 +103,17 @@ namespace Readers
         [Name("Intensity")] [Optional] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? Intensity { get; set; }
 
-        /// <summary>The msms.txt ids of the row's spectra, <c>;</c>-separated; empty for match between runs.</summary>
-        [Name("MS/MS IDs")] [Optional] public string? MsmsIds { get; set; }
+        /// <summary>
+        /// The q-value the table's PEPs imply, since evidence.txt reports none: the mean PEP of the targets whose PEP is no
+        /// higher than this row's, which is the FDR expected among them. Null for a match-between-runs row or one with no
+        /// PEP. <see cref="MaxQuantEvidenceFile.LoadResults"/> sets it, as it takes the whole table; it is null on the
+        /// rows <see cref="MaxQuantEvidenceFile.EnumerateRecords"/> streams.
+        /// </summary>
+        [Ignore] public double? PepQValue { get; set; }
+
+        /// <summary>The msms.txt ids of the row's spectra, <c>;</c>-separated; none for match between runs.</summary>
+        [Name("MS/MS IDs")] [Optional] [TypeConverter(typeof(MaxQuantIdListConverter))]
+        public string? MsmsIds { get; set; }
 
         /// <summary>The msms.txt id of the best spectrum, one of <see cref="MsmsIds"/>.</summary>
         [Name("Best MS/MS")] [Optional] [TypeConverter(typeof(MaxQuantIntConverter))]
@@ -141,10 +157,19 @@ namespace Readers
         /// <summary>The proteinGroups.txt ids, <c>;</c>-separated.</summary>
         [Name("Protein group IDs")] [Optional] public string? ProteinGroupIds { get; set; }
 
-        /// <summary>True for MaxQuant's own match-between-runs rows, which no spectrum identified.</summary>
-        [Ignore] public bool IsMatchBetweenRuns => Type?.StartsWith("MULTI-MATCH", StringComparison.OrdinalIgnoreCase) == true;
+        /// <summary>
+        /// True for MaxQuant's own match-between-runs rows, which no spectrum identified: every <see cref="Type"/> that
+        /// names a MATCH. MULTI-MATCH-MSMS is one of them: despite its name it has no MS/MS IDs, score or PEP.
+        /// </summary>
+        [Ignore] public bool IsMatchBetweenRuns => Type?.Contains("MATCH", StringComparison.OrdinalIgnoreCase) == true;
 
-        /// <summary>The msms.txt ids of <see cref="MsmsIds"/>; empty for match between runs.</summary>
+        /// <summary>True for a row that MS/MS spectra identified: it lists them, and is not a match between runs.</summary>
+        [Ignore] internal bool IsIdentifiedByMsms => !IsMatchBetweenRuns && !string.IsNullOrWhiteSpace(MsmsIds);
+
+        /// <summary>
+        /// The msms.txt ids of <see cref="MsmsIds"/>; empty for match between runs. Split on each access. Reading the file
+        /// checks that the ids are numbers.
+        /// </summary>
         [Ignore] public IReadOnlyList<int> MsmsIdList => MaxQuantTables.SplitList(MsmsIds)
             .Select(id => int.Parse(id, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
 

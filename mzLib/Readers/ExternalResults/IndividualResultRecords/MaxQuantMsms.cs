@@ -72,7 +72,7 @@ namespace Readers
         [Name("m/z")] [Optional] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? MassToCharge { get; set; }
 
-        /// <summary>The peptide's monoisotopic mass.</summary>
+        /// <summary>The peptide's monoisotopic mass; without the label in a labeled search, as is <see cref="MassToCharge"/>.</summary>
         [Name("Mass")] [Optional] [TypeConverter(typeof(MaxQuantDoubleConverter))]
         public double? Mass { get; set; }
 
