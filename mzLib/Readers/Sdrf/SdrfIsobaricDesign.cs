@@ -56,6 +56,9 @@ namespace Readers
         /// <summary>Exactly as <see cref="SdrfLabelFreeDesignOptions.UnknownFactorIsOwnCondition"/> (QP-S44), per channel.</summary>
         public bool UnknownFactorIsOwnCondition { get; init; }
 
+        /// <summary>Exactly as <see cref="SdrfLabelFreeDesignOptions.ReplicatesConfirmed"/> (QP-S49), per channel.</summary>
+        public bool ReplicatesConfirmed { get; init; }
+
         /// <summary>
         /// The files the search will read, exactly as <see cref="SdrfLabelFreeDesignOptions.SearchedFiles"/>:
         /// rows naming any other file are dropped and reported before any row is checked, and every
@@ -123,8 +126,8 @@ namespace Readers
     /// <para><b>What is never guessed.</b> The plex comes only from what the caller declares (MAP-09);
     /// the kit only from <see cref="SdrfIsobaricDesignOptions.Tag"/>. A channel a drafted SDRF could
     /// not name (<c>source name</c> unknown, or <c>comment[biological replicate source]</c> =
-    /// <c>default</c>) is refused by name rather than read (QP-S23). Biological replicates are passed
-    /// through, not ranked or shifted (N3).</para>
+    /// <c>default</c>, until <see cref="SdrfIsobaricDesignOptions.ReplicatesConfirmed"/>) is refused by name
+    /// rather than read (QP-S23). Biological replicates are passed through, not ranked or shifted (N3).</para>
     ///
     /// <para><b>Pooled reference channels</b> (GR-20, sdrf QP-S28 and QP-S31) are never refused. A channel the SDRF marks
     /// as one, in any of the four ways <see cref="SdrfIsobaricChannel.IsReference"/> lists, is kept and carried as a
@@ -175,8 +178,10 @@ namespace Readers
         private readonly SdrfDesignRules.ConditionRule _condition;
 
         private SdrfIsobaricDesign(List<SdrfIsobaricFile> files, List<string> refusals, List<string> notes,
-            string? fileKeyColumn, SdrfDesignRules.ConditionRule condition, string plexSource, IsobaricMassTag? tag)
+            string? fileKeyColumn, SdrfDesignRules.ConditionRule condition, string plexSource, IsobaricMassTag? tag,
+            IReadOnlyList<string>? openQuestions = null)
         {
+            OpenQuestions = openQuestions ?? Array.Empty<string>();
             _files = files;
             Refusals = refusals;
             Notes = notes;
@@ -197,6 +202,14 @@ namespace Readers
 
         /// <summary>What was dropped or filled on the way to a valid design.</summary>
         public IReadOnlyList<string> Notes { get; }
+
+        /// <summary>
+        /// What the SDRF leaves open about which files are separate samples, for a caller that must know before a
+        /// search: samples whose biological replicate a drafter filled in. (A study sample with no replicate at all is
+        /// refused.) Listed for a refused design too, as far as its rows were read. Empty when nothing is open, or once
+        /// <see cref="SdrfIsobaricDesignOptions.ReplicatesConfirmed"/> is set. Test whether it is empty, never its text.
+        /// </summary>
+        public IReadOnlyList<string> OpenQuestions { get; }
 
         /// <summary>The column the files were keyed on (MAP-12), or null when neither was present.</summary>
         public string? FileKeyColumn { get; }
@@ -412,7 +425,10 @@ namespace Readers
                     return Refused(refusals, notes, keyColumn, condition, plexReader, tag);
             }
 
+            SdrfDesignRules.NoteMissingTechnicalReplicates(header, notes);
+
             var parsed = new List<ParsedRow>();
+            var filledIn = new List<string>();
             var unreadFiles = new HashSet<string>(StringComparer.Ordinal);
             var dropped = new List<(int Line, string FileName)>();
 
@@ -437,7 +453,7 @@ namespace Readers
                 }
 
                 var row = ParseRow(rows[i], line, fileName, keyColumn!, tag!, plexReader!, condition,
-                    cleared, refusals, keptUnknown);
+                    cleared, options.ReplicatesConfirmed, filledIn, refusals, keptUnknown);
                 if (row != null)
                     parsed.Add(row);
                 else if (fileName.Length > 0)
@@ -458,7 +474,7 @@ namespace Readers
                 SdrfDesignRules.RefuseSearchedFilesWithoutRows(parsed.Select(r => r.FileName), unreadFiles, dropped, searchedByName, refusals);
 
             if (refusals.Count > 0)
-                return Refused(refusals, notes, keyColumn, condition, plexReader, tag);
+                return Refused(refusals, notes, keyColumn, condition, plexReader, tag, SdrfDesignRules.FilledInQuestion(filledIn).ToList());
 
             var files = new List<SdrfIsobaricFile>();
             foreach (var file in parsed.GroupBy(r => r.FileName, StringComparer.Ordinal))
@@ -488,9 +504,9 @@ namespace Readers
         }
 
         private static SdrfIsobaricDesign Refused(List<string> refusals, List<string> notes, string? keyColumn,
-            SdrfDesignRules.ConditionRule condition, PlexReader? plexReader, IsobaricMassTag? tag) =>
+            SdrfDesignRules.ConditionRule condition, PlexReader? plexReader, IsobaricMassTag? tag, IReadOnlyList<string>? openQuestions = null) =>
             new(new List<SdrfIsobaricFile>(), refusals, notes, keyColumn, condition,
-                plexReader?.Description ?? "(not declared)", tag);
+                plexReader?.Description ?? "(not declared)", tag, openQuestions);
 
         private sealed class ParsedRow
         {
@@ -518,7 +534,7 @@ namespace Readers
 
         private static ParsedRow? ParseRow(SdrfRow row, int line, string fileName, string keyColumn, IsobaricMassTag tag,
             PlexReader plexReader, SdrfDesignRules.ConditionRule condition,
-            SdrfDesignRules.ClearedReferenceSignals cleared, List<string> refusals,
+            SdrfDesignRules.ClearedReferenceSignals cleared, bool replicatesConfirmed, List<string> filledIn, List<string> refusals,
             List<(string Column, string Value, string FileName)> keptUnknown)
         {
             int before = refusals.Count;
@@ -538,10 +554,8 @@ namespace Readers
                 refusals.Add($"{where}: channel {label ?? "?"} has '{SdrfLabelFreeDesign.SourceNameColumn}' '{sampleName}'. " +
                              "A channel whose sample is unknown cannot be quantified as a sample; name it, or remove the row.");
 
-            string? replicateSource = row[BiologicalReplicateSourceColumn]?.Trim();
-            if (string.Equals(replicateSource, DefaultReplicateSource, StringComparison.OrdinalIgnoreCase))
-                refusals.Add($"{where}: channel {label ?? "?"} ('{sampleName}') has '{BiologicalReplicateSourceColumn}' '{replicateSource}', " +
-                             "so its biological replicate was filled in rather than stated. State it, or remove the row.");
+            SdrfDesignRules.RefuseFilledInReplicate(row, $"{where}: channel {label ?? "?"} ('{sampleName}')", sampleName,
+                replicatesConfirmed, filledIn, refusals);
 
             // GR-20: a reference channel is never refused for giving no number (`pooled`, or an unknown word), nor
             // for an unknown condition; a number is added later, per plex and sample. A study sample's are required as before.

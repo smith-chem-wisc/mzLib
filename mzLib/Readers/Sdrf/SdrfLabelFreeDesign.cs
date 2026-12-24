@@ -40,6 +40,14 @@ namespace Readers
         public bool UnknownFactorIsOwnCondition { get; init; }
 
         /// <summary>
+        /// The user has checked which samples the design counts as separate and confirmed them (QP-S49).
+        /// Without it, a row whose biological replicate a drafter filled in (<c>comment[biological replicate source]</c> is
+        /// <c>default</c>) is refused, and replicates nobody stated are in <c>OpenQuestions</c>. With it, a filled-in number is
+        /// used as written and nothing is an open question. Set it only for the SDRF the user saw.
+        /// </summary>
+        public bool ReplicatesConfirmed { get; init; }
+
+        /// <summary>
         /// The files the search will read, as paths or bare names. When given, the design is checked
         /// the way MetaMorpheus reads it: each searched file must be named EXACTLY (case and
         /// extension) by one row, and rows naming a file that is not searched are dropped and
@@ -70,6 +78,11 @@ namespace Readers
     /// in <see cref="Notes"/>, as are gaps in the numbering (biological replicates, fractions and technical
     /// replicates alike; fractions are copied as given too, because they are matched across samples by number) and a sample name whose one number disagrees with
     /// its replicate.</para>
+    ///
+    /// <para><b>Replicates nobody stated.</b> An added number makes a sample of its own of every <c>source name</c>, which SDRF
+    /// v2.0.0 allows and which can still be wrong, so those samples are also in <see cref="OpenQuestions"/>. A number a drafter
+    /// filled in (<c>comment[biological replicate source]</c> is <c>default</c>) is refused until
+    /// <see cref="SdrfLabelFreeDesignOptions.ReplicatesConfirmed"/> says the user confirmed it (QP-S49).</para>
     ///
     /// <para><b>Numbering.</b> The model (<see cref="SpectraFileInfo"/>) is 0-based; SDRF and
     /// <c>ExperimentalDesign.tsv</c> are 1-based. The conversion happens once on the way in and once
@@ -123,10 +136,11 @@ namespace Readers
         private readonly SdrfDesignRules.ConditionRule _condition;
 
         private SdrfLabelFreeDesign(List<SpectraFileInfo> files, List<string> refusals, List<string> notes,
-            string? fileKeyColumn, SdrfDesignRules.ConditionRule condition)
+            string? fileKeyColumn, SdrfDesignRules.ConditionRule condition, IReadOnlyList<string>? openQuestions = null)
         {
             _files = files;
             Refusals = refusals;
+            OpenQuestions = openQuestions ?? Array.Empty<string>();
             Notes = notes;
             FileKeyColumn = fileKeyColumn;
             _condition = condition;
@@ -150,6 +164,14 @@ namespace Readers
         /// replicates are not numbered 1..N, and sample names whose one number disagrees with their replicate.
         /// </summary>
         public IReadOnlyList<string> Notes { get; }
+
+        /// <summary>
+        /// What the SDRF leaves open about which files are separate samples, for a caller that must know before a
+        /// search: samples it gives no biological replicate, and samples whose replicate a drafter filled in. Pooled
+        /// references are left out, because no comparison uses them. Listed for a refused design too, as far as its rows were read. Empty when nothing is open, or once
+        /// <see cref="SdrfLabelFreeDesignOptions.ReplicatesConfirmed"/> is set. Test whether it is empty, never its text.
+        /// </summary>
+        public IReadOnlyList<string> OpenQuestions { get; }
 
         /// <summary>The column the files were keyed on (MAP-12), or null when neither was present.</summary>
         public string? FileKeyColumn { get; }
@@ -300,10 +322,13 @@ namespace Readers
                     return new SdrfLabelFreeDesign(new List<SpectraFileInfo>(), refusals, notes, keyColumn, condition);
             }
 
+            SdrfDesignRules.NoteMissingTechnicalReplicates(header, notes);
+
             // Read every row, collecting every problem rather than stopping at the first. A row for a
             // file the search does not read is dropped BEFORE it is checked, as MetaMorpheus's reader
             // skips it: a problem in a row nothing reads must not refuse the design.
             var parsed = new List<ParsedRow>();
+            var filledIn = new List<string>();
             var unreadFiles = new HashSet<string>(StringComparer.Ordinal);
             var dropped = new List<(int Line, string FileName)>();
 
@@ -327,7 +352,7 @@ namespace Readers
                     continue;
                 }
 
-                var row = ParseRow(rows[i], line, keyColumn!, condition, cleared, refusals, keptUnknown);
+                var row = ParseRow(rows[i], line, keyColumn!, condition, cleared, options.ReplicatesConfirmed, filledIn, refusals, keptUnknown);
                 if (row != null)
                     parsed.Add(row);
                 else if (fileName.Length > 0)
@@ -350,15 +375,18 @@ namespace Readers
                     row.FilePath = searchedByName[row.FileName];
             }
 
+            var openQuestions = options.ReplicatesConfirmed
+                ? new List<string>()
+                : SdrfDesignRules.FilledInQuestion(filledIn).Concat(UnstatedReplicates(parsed)).ToList();
             if (refusals.Count > 0)
-                return new SdrfLabelFreeDesign(new List<SpectraFileInfo>(), refusals, notes, keyColumn, condition);
+                return new SdrfLabelFreeDesign(new List<SpectraFileInfo>(), refusals, notes, keyColumn, condition, openQuestions);
 
             var setAside = rowsSetAside is { } joined
                 ? new SdrfDesignRules.SetAsideRows(joined + dropped.Count, Counted: true)
                 : new SdrfDesignRules.SetAsideRows(dropped.Count, Counted: false);
             var bioreps = NumberBiologicalReplicates(parsed, setAside, notes, refusals);
             if (refusals.Count > 0)
-                return new SdrfLabelFreeDesign(new List<SpectraFileInfo>(), refusals, notes, keyColumn, condition);
+                return new SdrfLabelFreeDesign(new List<SpectraFileInfo>(), refusals, notes, keyColumn, condition, openQuestions);
 
             var files = parsed
                 .Select(r => new SpectraFileInfo(r.FilePath, r.Condition, bioreps[r] - 1, r.TechnicalReplicate - 1, r.Fraction - 1)
@@ -370,7 +398,7 @@ namespace Readers
             RefuseWhatMetaMorpheusWouldReject(files, refusals);
             NoteFractionAndTechrepGaps(files, setAside, notes);
 
-            return new SdrfLabelFreeDesign(files, refusals, notes, keyColumn, condition);
+            return new SdrfLabelFreeDesign(files, refusals, notes, keyColumn, condition, openQuestions);
         }
 
         private sealed class ParsedRow
@@ -393,7 +421,7 @@ namespace Readers
         }
 
         private static ParsedRow? ParseRow(SdrfRow row, int line, string keyColumn, SdrfDesignRules.ConditionRule condition,
-            SdrfDesignRules.ClearedReferenceSignals cleared, List<string> refusals,
+            SdrfDesignRules.ClearedReferenceSignals cleared, bool replicatesConfirmed, List<string> filledIn, List<string> refusals,
             List<(string Column, string Value, string FileName)> keptUnknown)
         {
             int before = refusals.Count;
@@ -417,6 +445,14 @@ namespace Readers
                 isReference: referenceSignals.Count > 0);
 
             int? biorep = ReadBiologicalReplicate(row, line, fileName, refusals);
+            string sourceName = (row[SourceNameColumn] ?? string.Empty).Trim();
+            // A pooled reference is never refused (GR-20), and no comparison uses its replicate.
+            if (referenceSignals.Count == 0)
+            {
+                string sample = sourceName.Length > 0 ? sourceName : fileName;
+                SdrfDesignRules.RefuseFilledInReplicate(row, $"Line {line}{SdrfDesignRules.Describe(fileName)}: '{sample}'", sample,
+                    replicatesConfirmed, filledIn, refusals);
+            }
             int fraction = SdrfDesignRules.ReadPositiveInteger(row, FractionColumn, line, fileName, required: false, refusals);
             int techrep = SdrfDesignRules.ReadPositiveInteger(row, TechnicalReplicateColumn, line, fileName, required: false, refusals);
 
@@ -431,7 +467,7 @@ namespace Readers
                 Condition = SdrfDesignRules.JoinCondition(factorValues),
                 FactorValues = factorValues,
                 BiologicalReplicate = biorep,
-                SourceName = (row[SourceNameColumn] ?? string.Empty).Trim(),
+                SourceName = sourceName,
                 Fraction = fraction,
                 TechnicalReplicate = techrep,
                 ReferenceSignals = referenceSignals,
@@ -466,6 +502,22 @@ namespace Readers
 
             refusals.Add($"Line {line}{SdrfDesignRules.Describe(fileName)}: '{BiologicalReplicateColumn}' is '{text}', not an integer of 1 or more.");
             return null;
+        }
+
+        // One question per condition with a study sample the SDRF gives no number: the samples NumberBiologicalReplicates numbers
+        // anew. A row whose source name is numbered on another row is that sample, which is no question.
+        private static IEnumerable<string> UnstatedReplicates(List<ParsedRow> rows)
+        {
+            foreach (var condition in rows.GroupBy(r => r.Condition, StringComparer.Ordinal))
+            {
+                var numbered = condition.Where(r => r.BiologicalReplicate.HasValue && r.SourceName.Length > 0)
+                    .Select(r => r.SourceName).ToHashSet(StringComparer.Ordinal);
+                var samples = condition.Where(r => !r.BiologicalReplicate.HasValue && !r.IsReference && !numbered.Contains(r.SourceName))
+                    .Select(r => r.SourceName.Length > 0 ? r.SourceName : r.FileName).Distinct(StringComparer.Ordinal).ToList();
+                if (samples.Count > 0)
+                    yield return $"Condition '{condition.Key}': the SDRF gives no biological replicate for {samples.Count} sample(s), so each " +
+                                 $"was counted as a separate sample: {SdrfDesignRules.Quoted(samples)}.";
+            }
         }
 
         /// <summary>

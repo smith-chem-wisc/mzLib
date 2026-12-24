@@ -1206,7 +1206,7 @@ namespace Test.FileReadingTests
 
             Assert.That(design.Refusals, Is.Empty, design.Report());
             Assert.That(design.Files.Select(f => f.BiologicalReplicate + 1), Is.EqualTo(new[] { 1, 1, 2, 2, 3, 3 }), "the SDRF's replicates, kept");
-            Assert.That(design.Notes, Is.EqualTo(new[]
+            Assert.That(design.Notes.Where(n => n.StartsWith("Line ")), Is.EqualTo(new[]
             {
                 "Line 2: 'source name' is 'patient_07', whose only number (7) is not its biological replicate (1). " +
                 "Kept as the SDRF gives it; check which is meant."
@@ -1225,13 +1225,13 @@ namespace Test.FileReadingTests
         private static readonly string[] NoFactorColumns =
         {
             "source name", "characteristics[organism]", "characteristics[organism part]", "characteristics[individual]",
-            "characteristics[disease]", "characteristics[biological replicate]", "comment[label]", "comment[data file]",
+            "characteristics[disease]", "characteristics[biological replicate]", "comment[technical replicate]", "comment[label]", "comment[data file]",
         };
 
         /// <summary>Two samples, one per file, with no factor value column: liver and heart of two mice; disease stated for one.</summary>
         private static SdrfDocument LiverAndHeart(string secondOrganismPart = "heart") => Table(NoFactorColumns,
-            new[] { "mouse 1 liver", "Mus musculus", "liver", "mouse 1", "not available", "1", "label free sample", "a.raw" },
-            new[] { "mouse 2 " + secondOrganismPart, "Mus musculus", secondOrganismPart, "mouse 2", "normal", "2", "label free sample", "b.raw" });
+            new[] { "mouse 1 liver", "Mus musculus", "liver", "mouse 1", "not available", "1", "1", "label free sample", "a.raw" },
+            new[] { "mouse 2 " + secondOrganismPart, "Mus musculus", secondOrganismPart, "mouse 2", "normal", "2", "1", "label free sample", "b.raw" });
 
         /// <summary>
         /// QP-S42 (b), ruled 2026-11-11: no factor value column is always refused, never read as one group. The refusal
@@ -1380,6 +1380,122 @@ namespace Test.FileReadingTests
             var design = SdrfLabelFreeDesign.Read(Document((first, "A", "1", "1", "1"), (second, "A", "1", "1", "1")));
 
             Assert.That(design.Refusals.Single(), Does.EndWith("declare the factor that tells them apart."));
+        }
+
+        // ---------------------------------------------------------------- open questions (QP-S49)
+
+        /// <summary>A label-free SDRF in memory with a word for where each biological replicate came from.</summary>
+        private static SdrfDocument Sourced(params (string Source, string Biorep, string Marker, string File, string SampleType)[] rows)
+        {
+            var header = new SdrfHeader(new[]
+            {
+                "source name", "characteristics[biological replicate]", "characteristics[sample type]", "comment[label]",
+                SdrfIsobaricDesign.BiologicalReplicateSourceColumn, "comment[technical replicate]", "comment[data file]", "factor value[condition]"
+            });
+            return new SdrfDocument(header, rows.Select(r => new SdrfRow(header, new[]
+                { r.Source, r.Biorep, r.SampleType, "label free sample", r.Marker, "1", r.File, "A" })));
+        }
+
+        /// <summary>
+        /// A study sample the SDRF gives no biological replicate still gives a design, as v2.0.0 allows, but it is an open
+        /// question, by the same samples whether the column is absent or the cell says nothing.
+        /// </summary>
+        [TestCase(false, "")]
+        [TestCase(true, "")]
+        [TestCase(true, "not available")]
+        public void SamplesWithNoStatedReplicateAreAnOpenQuestionUntilConfirmed(bool withColumn, string cell)
+        {
+            var sdrf = Samples(withColumn, ("mouse X", cell, "x_f1.raw", "A", "1"), ("mouse X", cell, "x_f2.raw", "A", "2"),
+                ("mouse Y", cell, "y_f1.raw", "A", "1"), ("", cell, "z.raw", "B", "1"));
+
+            var asked = SdrfLabelFreeDesign.Read(sdrf);
+            var confirmed = SdrfLabelFreeDesign.Read(sdrf, new SdrfLabelFreeDesignOptions { ReplicatesConfirmed = true });
+
+            Assert.That(asked.IsValid, asked.Report());
+            Assert.That(asked.OpenQuestions, Is.EqualTo(new[]
+            {
+                "Condition 'A': the SDRF gives no biological replicate for 2 sample(s), so each was counted as a separate sample: 'mouse X', 'mouse Y'.",
+                "Condition 'B': the SDRF gives no biological replicate for 1 sample(s), so each was counted as a separate sample: 'z.raw'.",
+            }));
+            Assert.That(confirmed.OpenQuestions, Is.Empty);
+            Assert.That(confirmed.Report(), Is.EqualTo(asked.Report()), "confirming changes no number and hides no note");
+        }
+
+        /// <summary>
+        /// Nothing is open when every study sample has a number: stated on its row, or on another row of the same sample. A
+        /// pooled reference without one is no question, because no comparison uses it.
+        /// </summary>
+        [Test]
+        public void StatedReplicatesAndPooledReferencesLeaveNoOpenQuestion()
+        {
+            var stated = SdrfLabelFreeDesign.Read(Samples(true,
+                ("mouse X", "2", "x_f1.raw", "A", "1"), ("mouse X", "not available", "x_f2.raw", "A", "2")));
+            var pool = SdrfLabelFreeDesign.Read(RoleSamples(
+                new RoleRow("s1", "a.raw", "A"), new RoleRow("QC", "qc.raw", "A", Biorep: "pooled")));
+
+            Assert.That(stated.IsValid, stated.Report());
+            Assert.That(stated.OpenQuestions, Is.Empty);
+            Assert.That(pool.Files.Count(f => f.IsReference), Is.EqualTo(1), pool.Report());
+            Assert.That(pool.OpenQuestions, Is.Empty);
+        }
+
+        /// <summary>
+        /// A replicate a drafter filled in is refused, as in an isobaric design, whatever the marker's case, and still listed as
+        /// the open question. Once confirmed, the written numbers are used. A pooled reference is never refused for it.
+        /// </summary>
+        [Test]
+        public void AFilledInReplicateIsRefusedUntilConfirmed()
+        {
+            var sdrf = Sourced(("s1", "1", "deposited", "a.raw", "not available"), ("s2", "4", "Default", "b.raw", "not available"),
+                ("s3", "", "default", "c.raw", "not available"), ("QC", "9", "default", "qc.raw", "reference"));
+
+            var asked = SdrfLabelFreeDesign.Read(sdrf);
+            var confirmed = SdrfLabelFreeDesign.Read(sdrf, new SdrfLabelFreeDesignOptions { ReplicatesConfirmed = true });
+
+            Assert.That(asked.Refusals, Is.EqualTo(new[]
+            {
+                "Line 3 (b.raw): 's2' has 'comment[biological replicate source]' 'Default', so its biological replicate was filled in rather than stated. State it, or remove the row.",
+                "Line 4 (c.raw): 's3' has 'comment[biological replicate source]' 'default', so its biological replicate was filled in rather than stated. State it, or remove the row.",
+            }));
+            Assert.That(asked.OpenQuestions, Is.EqualTo(new[] { "The biological replicate of 2 sample(s) was filled in, not stated: 's2', 's3'." }));
+            Assert.That(confirmed.Files.Select(f => f.BiologicalReplicate + 1), Is.EqualTo(new[] { 1, 4, 10, 9 }), confirmed.Report());
+            Assert.That(confirmed.OpenQuestions, Is.Empty);
+        }
+
+        /// <summary>
+        /// SDRF v2.0.0: a reader that writes 1 for a technical replicate the file leaves out says so. It is no open question,
+        /// because two runs of one sample it cannot tell apart are refused.
+        /// </summary>
+        [Test]
+        public void AMissingTechnicalReplicateColumnIsNotedAndNeverJoinsTwoRuns()
+        {
+            var one = SdrfLabelFreeDesign.Read(Samples(true, ("s1", "1", "a.raw", "A", "1")));
+            var two = SdrfLabelFreeDesign.Read(Samples(true, ("s1", "1", "a.raw", "A", "1"), ("s1", "1", "b.raw", "A", "1")));
+            var stated = SdrfLabelFreeDesign.Read(Document(("a.raw", "A", "1", "1", "1")));
+
+            Assert.That(one.IsValid, one.Report());
+            Assert.That(one.Notes.Single(), Does.StartWith("The SDRF has no 'comment[technical replicate]' column"));
+            Assert.That(one.OpenQuestions, Is.Empty);
+            Assert.That(two.IsValid, Is.False);
+            Assert.That(stated.Notes, Is.Empty);
+        }
+
+        /// <summary>
+        /// The question stands beside a refusal for another reason, so a caller sees both at once.
+        /// </summary>
+        [Test]
+        public void ARefusedDesignStillListsItsOpenQuestions()
+        {
+            var shared = SdrfLabelFreeDesign.Read(Samples(false, ("s1", "", "a.raw", "A", "1"), ("s1", "", "b.raw", "A", "1")));
+            var badFraction = SdrfLabelFreeDesign.Read(Samples(false, ("s1", "", "a.raw", "A", "1"), ("s2", "", "b.raw", "A", "x")));
+            var severalNumbers = SdrfLabelFreeDesign.Read(Samples(true, ("s1", "1", "a.raw", "A", "1"), ("s1", "2", "b.raw", "A", "2"),
+                ("s1", "", "c.raw", "A", "3"), ("s2", "", "d.raw", "A", "1")));
+
+            foreach (var (design, sample) in new[] { (shared, "s1"), (badFraction, "s1"), (severalNumbers, "s2") })
+            {
+                Assert.That(design.IsValid, Is.False);
+                Assert.That(design.OpenQuestions.Single(), Does.EndWith($"for 1 sample(s), so each was counted as a separate sample: '{sample}'."));
+            }
         }
     }
 }

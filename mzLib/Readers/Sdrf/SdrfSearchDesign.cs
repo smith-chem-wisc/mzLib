@@ -57,6 +57,12 @@ namespace Readers
         public bool UnknownFactorIsOwnCondition { get; init; }
 
         /// <summary>
+        /// The user has checked and confirmed which samples are separate, as
+        /// <see cref="SdrfLabelFreeDesignOptions.ReplicatesConfirmed"/> (QP-S49).
+        /// </summary>
+        public bool ReplicatesConfirmed { get; init; }
+
+        /// <summary>
         /// Optional: searched file (as given) -> the acquired file it came from, when the caller knows it. Passed to
         /// <see cref="SdrfSearchScope.Restrict"/>, where it overrides the suffix rule for those files.
         /// </summary>
@@ -129,6 +135,14 @@ namespace Readers
         /// </summary>
         public IReadOnlyList<string> Notes =>
             _notes.Concat(LabelFree?.Notes ?? Isobaric?.Notes ?? Array.Empty<string>()).ToList();
+
+        /// <summary>
+        /// What the SDRF leaves open about which files are separate samples: the reader's own
+        /// (<see cref="SdrfLabelFreeDesign.OpenQuestions"/>, <see cref="SdrfIsobaricDesign.OpenQuestions"/>). A valid design can
+        /// have some, so a pipeline that treats such an SDRF differently checks this besides <see cref="IsValid"/>.
+        /// </summary>
+        public IReadOnlyList<string> OpenQuestions =>
+            LabelFree?.OpenQuestions ?? Isobaric?.OpenQuestions ?? Array.Empty<string>();
 
         /// <summary>
         /// A human-readable account: how the SDRF was joined to the searched files, then the reader's report, or this
@@ -270,6 +284,7 @@ namespace Readers
                     ConditionColumns = conditionColumns,
                     SingleCondition = options.SingleCondition,
                     UnknownFactorIsOwnCondition = options.UnknownFactorIsOwnCondition,
+                    ReplicatesConfirmed = options.ReplicatesConfirmed,
                     SearchedFiles = searched,
                 };
                 var isobaric = scoping is null
@@ -283,6 +298,7 @@ namespace Readers
                 ConditionColumns = conditionColumns,
                 SingleCondition = options.SingleCondition,
                 UnknownFactorIsOwnCondition = options.UnknownFactorIsOwnCondition,
+                ReplicatesConfirmed = options.ReplicatesConfirmed,
                 SearchedFiles = searched,
             };
             var labelFree = scoping is null

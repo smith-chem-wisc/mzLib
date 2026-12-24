@@ -401,5 +401,33 @@ namespace Test.FileReadingTests
             }
             Assert.Throws<ArgumentNullException>(() => refusedByReader.WriteDesign(null!));
         }
+
+        // ---------------------------------------------------------------- open questions (QP-S49)
+
+        /// <summary>
+        /// The open questions are the reader's, and the confirmation reaches it, for a label-free search and an isobaric one.
+        /// A design no reader made has none.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheReadersOpenQuestionsAreCarriedAndConfirmed(bool isobaric)
+        {
+            var header = new SdrfHeader(new[] { "source name", "characteristics[biological replicate]", "comment[label]",
+                "comment[data file]", SdrfIsobaricDesign.BiologicalReplicateSourceColumn, "factor value[condition]" });
+            var sdrf = new SdrfDocument(header, new[] { new SdrfRow(header,
+                new[] { "s1", "1", isobaric ? "TMT126" : "label free sample", "a.raw", "default", "A" }) });
+            SdrfSearchDesign Read(bool confirmed, string file) => SdrfSearchDesign.Read(sdrf, new[] { file }, new SdrfSearchDesignOptions
+                { Tag = isobaric ? Tmt10() : null, SinglePlex = isobaric ? "P1" : null, ReplicatesConfirmed = confirmed });
+
+            var asked = Read(false, "a.raw");
+            Assert.That(asked.IsValid, Is.False);
+            Assert.That(asked.OpenQuestions, Is.EqualTo(new[] { "The biological replicate of 1 sample(s) was filled in, not stated: 's1'." }));
+
+            var confirmed = Read(true, "a.raw");
+            Assert.That(confirmed.IsValid, confirmed.Report());
+            Assert.That(confirmed.OpenQuestions, Is.Empty);
+
+            Assert.That(Read(false, "elsewhere.raw").OpenQuestions, Is.Empty);
+        }
     }
 }
