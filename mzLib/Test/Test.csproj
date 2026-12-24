@@ -483,6 +483,18 @@
     <None Update="FileReadingTests\ExternalFileTypes\MzTab\OpenMS3.7_ProteomicsLFQ_1_out.mzTab">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuantSettings\MaxQuant2.1.0.0_PXD064681_summary.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuantSettings\MaxQuant1.5.1.2_PXD036532_summary.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuantSettings\MaxQuant2.1.0.0_PXD064681_parameters.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="FileReadingTests\ExternalFileTypes\MaxQuantSettings\MaxQuant2.1.0.0_PXD064681_mqpar.xml">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="FileReadingTests\ExternalFileTypes\MzTab\MaxQuant1.6.3.1_PXD011194_excerpt.mzTab">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
