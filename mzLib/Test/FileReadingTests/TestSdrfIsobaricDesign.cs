@@ -968,5 +968,46 @@ namespace Test.FileReadingTests
 
             Assert.That(design.Refusals, Has.All.Contains(nameof(SdrfLabelFreeDesign)));
         }
+
+        // ---------------------------------------------------------------- open questions (QP-S49)
+
+        /// <summary>
+        /// QP-S23's refusal is an open question, one per sample however many fractions it has, and ends when the user has
+        /// confirmed the numbers.
+        /// </summary>
+        [Test]
+        public void AFilledInReplicateIsAnOpenQuestionUntilConfirmed()
+        {
+            var sdrf = Document(new[] { "1", "2" }.SelectMany(f => new[]
+            {
+                new Row($"f{f}.raw", "TMT126", "S1", Fraction: f),
+                new Row($"f{f}.raw", "TMT127N", "S2", Biorep: "2", Fraction: f, ReplicateSource: "default"),
+            }).ToArray());
+
+            var asked = SdrfIsobaricDesign.Read(sdrf, ByColumn());
+            var confirmed = SdrfIsobaricDesign.Read(sdrf, new SdrfIsobaricDesignOptions
+                { Tag = Tag(IsobaricMassTagType.TMT10), PlexColumn = PlexColumn, ReplicatesConfirmed = true });
+
+            Assert.That(asked.Refusals, Has.Count.EqualTo(2), asked.Report());
+            Assert.That(asked.OpenQuestions, Is.EqualTo(new[] { "The biological replicate of 1 sample(s) was filled in, not stated: 'S2'." }));
+            Assert.That(confirmed.IsValid, confirmed.Report());
+            Assert.That(confirmed.Files[0].Channels.Select(c => c.BiologicalReplicate), Is.EqualTo(new[] { 1, 2 }));
+            Assert.That(confirmed.OpenQuestions, Is.Empty);
+            Assert.That(SdrfIsobaricDesign.Read(Document(TwoChannels()), ByColumn()).OpenQuestions, Is.Empty);
+        }
+
+        [Test]
+        public void AMissingTechnicalReplicateColumnIsNoted()
+        {
+            var full = Document(TwoChannels());
+            int techrep = full.Header.IndexOf(SdrfLabelFreeDesign.TechnicalReplicateColumn);
+            var header = new SdrfHeader(full.Header.Where((_, i) => i != techrep));
+            var design = SdrfIsobaricDesign.Read(new SdrfDocument(header,
+                full.Results.Select(r => new SdrfRow(header, r.Cells.Where((_, i) => i != techrep).ToArray()))), ByColumn());
+
+            Assert.That(design.Files.Single().TechnicalReplicate, Is.EqualTo(1), design.Report());
+            Assert.That(design.Notes.Single(), Does.StartWith("The SDRF has no 'comment[technical replicate]' column"));
+            Assert.That(SdrfIsobaricDesign.Read(full, ByColumn()).Notes, Is.Empty);
+        }
     }
 }

@@ -475,6 +475,43 @@ namespace Readers
         /// <summary>The condition a row's factor values make: joined with <c>_</c> in declared order.</summary>
         internal static string JoinCondition(IReadOnlyList<string> factorValues) => string.Join("_", factorValues);
 
+        /// <summary>
+        /// Reads the marker a drafter leaves beside a biological replicate nobody stated (QP-S23, QP-S49). Such a row is
+        /// refused, and its sample added to <paramref name="filledIn"/>, unless the caller says the user confirmed it.
+        /// </summary>
+        /// <param name="what">The row as the refusal names it.</param>
+        internal static void RefuseFilledInReplicate(SdrfRow row, string what, string sampleName, bool confirmed,
+            List<string> filledIn, List<string> refusals)
+        {
+            string? source = row[SdrfIsobaricDesign.BiologicalReplicateSourceColumn]?.Trim();
+            if (confirmed || !string.Equals(source, SdrfIsobaricDesign.DefaultReplicateSource, StringComparison.OrdinalIgnoreCase))
+                return;
+            filledIn.Add(sampleName);
+            refusals.Add($"{what} has '{SdrfIsobaricDesign.BiologicalReplicateSourceColumn}' '{source}', " +
+                         "so its biological replicate was filled in rather than stated. State it, or remove the row.");
+        }
+
+        /// <summary>The open question samples whose biological replicate was filled in make, if there are any.</summary>
+        internal static IEnumerable<string> FilledInQuestion(IEnumerable<string> filledIn)
+        {
+            var samples = filledIn.Distinct(StringComparer.Ordinal).ToList();
+            if (samples.Count > 0)
+                yield return $"The biological replicate of {samples.Count} sample(s) was filled in, not stated: {Quoted(samples)}.";
+        }
+
+        internal static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{n}'"));
+
+        /// <summary>
+        /// Says that an SDRF without technical replicates was read as 1 everywhere, as SDRF v2.0.0 asks. A note, not an open
+        /// question: two files this leaves at one sample and fraction are refused, so it never joins two runs unseen.
+        /// </summary>
+        internal static void NoteMissingTechnicalReplicates(SdrfHeader header, List<string> notes)
+        {
+            if (!header.Contains(SdrfLabelFreeDesign.TechnicalReplicateColumn))
+                notes.Add($"The SDRF has no '{SdrfLabelFreeDesign.TechnicalReplicateColumn}' column, so every file was read as technical " +
+                          "replicate 1. It does not say whether any files are repeat injections of one sample.");
+        }
+
         // MAP-34 (fractions) and MAP-21 (technical replicates): copied as they are, never renumbered;
         // anything that is not an integer >= 1 is refused. An absent optional column means 1.
         internal static int ReadPositiveInteger(SdrfRow row, string column, int line, string fileName, bool required,
