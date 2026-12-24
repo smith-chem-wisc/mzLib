@@ -246,7 +246,7 @@ public sealed record SetEstimate
     public required double Df { get; init; }
     /// <summary><c>residual</c> (set model), or the single's STAT1 <c>df_method</c>.</summary>
     public required string DfMethod { get; init; }
-    /// <summary><c>set_summary</c> or <c>stat1_row</c>.</summary>
+    /// <summary><c>set_summary</c>, <c>stat1_row</c>, <c>share_summary</c> or <c>share_set_summary</c>.</summary>
     public required string ModelUsed { get; init; }
     /// <summary>The protein groups that entered, each once.</summary>
     public int Terms { get; init; }
@@ -321,6 +321,18 @@ public static class SetModel
 
         // A member summarized in parts (samples no chain of its peptides links) is a level per part.
         var values = groups.SelectMany(g => proteins[g].Values.Select(v => (Level: g + '\t' + v.Nuisance, Sample: v.SampleId, v.Log2))).ToList();
+        return FitValues(setup, values, out notRun) is { } fit
+            ? fit with { ModelUsed = SetSummary, Terms = groups.Count, Peptides = groups.Sum(g => proteins[g].PeptideCount) }
+            : null;
+    }
+
+    /// <summary>
+    /// The members' values averaged to one per sample (<see cref="SampleAverages"/>), then the samples' averages ~ the contrast's
+    /// design by ordinary least squares.
+    /// </summary>
+    internal static SetEstimate? FitValues(SetContrastSetup setup, IReadOnlyList<(string Level, string Sample, double Log2)> values,
+        out string? notRun)
+    {
         var averages = SampleAverages(values);
         if (averages is null)
         {
@@ -329,10 +341,11 @@ public static class SetModel
         }
 
         // The design on the samples that have a value, as a protein's row is fitted.
+        AnalysisDesign design = setup.Design!;
         var rows = Enumerable.Range(0, design.Samples.Count).Where(i => averages.ContainsKey(design.Samples[i].SampleId)).ToArray();
         double[,] matrix = design.Matrix;
         var own = FeatureDesign.Build(Take(matrix, rows, Enumerable.Range(0, matrix.GetLength(1)).ToArray()), null, design.ColumnTerms);
-        string estimability = own.Estimability(setup.Contrast.Weights);
+        string estimability = own.Estimability(setup.Contrast!.Weights);
         if (estimability != AnalysisDesign.Estimable)
         {
             notRun = estimability;
@@ -356,8 +369,6 @@ public static class SetModel
             Df = fit.DfResidual[0],
             DfMethod = DfResidual,
             ModelUsed = SetSummary,
-            Terms = groups.Count,
-            Peptides = groups.Sum(g => proteins[g].PeptideCount),
             Observations = values.Count,
             ResidualVariance = fit.Sigma[0] * fit.Sigma[0],
             SampleValues = averages,
@@ -543,8 +554,10 @@ public sealed record SetContrastOutcome
     public required SetDatasetContrast Contrast { get; init; }
     /// <summary>The setup.</summary>
     public required SetContrastSetup Setup { get; init; }
-    /// <summary>Every member of the contrast, with its final state; empty when the contrast is not run.</summary>
+    /// <summary>Every member of the contrast, with its final state; empty when the contrast is not run, and for a share part.</summary>
     public IReadOnlyList<SetMemberResult> Members { get; init; } = Array.Empty<SetMemberResult>();
+    /// <summary>A share part's members (<see cref="ShareTest.Run"/>), with their share states and peptides; empty for a protein part.</summary>
+    public IReadOnlyList<ShareMemberResult> ShareMembers { get; init; } = Array.Empty<ShareMemberResult>();
     /// <summary><see cref="SetVerdictName.NotRun"/> or <see cref="SetVerdictName.NotTestable"/> before any test; null when tested.</summary>
     public string? Untested { get; init; }
     /// <summary>The reason for <see cref="Untested"/>.</summary>
@@ -592,6 +605,8 @@ public static class SetTest
         ArgumentNullException.ThrowIfNull(part);
         ArgumentNullException.ThrowIfNull(contrast);
         ArgumentNullException.ThrowIfNull(setup);
+        if (!string.Equals(part.Measure, SetTestFreeze.ProteinMeasure, StringComparison.Ordinal))
+            throw new ArgumentException($"{part.HypothesisId} {SetTestFreeze.PredictionName(part.Prediction)} is a {part.Measure} part; ShareTest.Run tests it.", nameof(part));
         var outcome = new SetContrastOutcome { Part = part, Contrast = contrast, Setup = setup };
         if (setup.NotRun is not null)
             return outcome with { Untested = SetVerdictName.NotRun, UntestedReason = setup.NotRun };
@@ -651,33 +666,46 @@ public static class SetTest
         }
 
         var test = SetVerdict.Test(part.Prediction, estimate, margin, attenuation, mrnaMean);
+        var (blocked, agree, disagree) = Guards(part.Prediction, members.Select(x => (x.Assignment.Member, x.Assignment.State)));
+        return outcome with { Test = test, BlockedBy = blocked, OneSideAgree = agree, OneSideDisagree = disagree };
+    }
+
+    /// <summary>
+    /// <c>DEF-DIFF-SET-VERDICT</c>'s guards over the members' final states: for up and down, the <c>seen_one_side</c>
+    /// members on the predicted side and the other side; for the no-change kinds, the members that block <c>supported</c>.
+    /// </summary>
+    internal static (List<string> Blocked, int Agree, int Disagree) Guards(SetPrediction prediction,
+        IEnumerable<(string Member, string? State)> members)
+    {
         var blocked = new List<string>();
         int agree = 0, disagree = 0;
-        foreach (var x in members)
+        foreach (var (member, state) in members)
         {
-            string? state = x.Assignment.State;
             bool numeratorOnly = state == SetMemberStateFromRow.SeenNumeratorOnly;
             bool denominatorOnly = state == SetMemberStateFromRow.SeenDenominatorOnly;
-            switch (part.Prediction)
+            switch (prediction)
             {
                 case SetPrediction.Up or SetPrediction.Down:
-                    bool up = part.Prediction == SetPrediction.Up;
+                    bool up = prediction == SetPrediction.Up;
                     if (numeratorOnly) { if (up) agree++; else disagree++; }
                     if (denominatorOnly) { if (up) disagree++; else agree++; }
                     break;
                 case SetPrediction.NotUp:
-                    if (numeratorOnly || state == SetMemberStateFromRow.Incomplete) blocked.Add(x.Assignment.Member);
+                    if (numeratorOnly || state == SetMemberStateFromRow.Incomplete) blocked.Add(member);
                     break;
                 case SetPrediction.NotDown:
-                    if (denominatorOnly || state == SetMemberStateFromRow.Incomplete) blocked.Add(x.Assignment.Member);
+                    if (denominatorOnly || state == SetMemberStateFromRow.Incomplete) blocked.Add(member);
                     break;
                 default:
-                    if (numeratorOnly || denominatorOnly || state == SetMemberStateFromRow.Incomplete) blocked.Add(x.Assignment.Member);
+                    if (numeratorOnly || denominatorOnly || state == SetMemberStateFromRow.Incomplete) blocked.Add(member);
                     break;
             }
         }
-        return outcome with { Test = test, BlockedBy = blocked, OneSideAgree = agree, OneSideDisagree = disagree };
+        return (blocked, agree, disagree);
     }
+
+    /// <summary>The one value every member row of a contrast gives for a margin; margins are frozen per hypothesis.</summary>
+    internal static double? OneMargin(IEnumerable<double?> values, string column, SetDatasetContrast contrast) => One(values, column, contrast);
 
     private static double? One(IEnumerable<double?> values, string column, SetDatasetContrast contrast)
     {
