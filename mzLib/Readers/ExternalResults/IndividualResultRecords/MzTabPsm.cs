@@ -140,7 +140,8 @@ public class MzTabPsm : ISpectralMatch
     /// <summary>The decoy column's verdict for the PSM, or null when the file has no decoy column or leaves it null.</summary>
     internal bool? DecoyColumn { get; set; }
 
-    private static readonly string[] DecoyPrefixes = ["REV__", "XXX_", "DECOY_", "dec_"];
+    /// <summary>The accession prefixes that mark a decoy, for PSMs and for <see cref="MzTabProtein.IsDecoy"/>.</summary>
+    internal static readonly string[] DecoyPrefixes = ["REV__", "XXX_", "DECOY_", "dec_"];
 
     /// <summary>
     /// Adds the proteins that are not already listed, in order. An exact copy of a row (Proteome Discoverer repeats
