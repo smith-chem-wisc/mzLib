@@ -630,6 +630,9 @@ namespace Readers
                 .Where(k => draft.Rows.Any(r => FromEvidence(r.Factors[k].Source))).ToList();
             bool namesFromEvidence = draft.Rows.Any(r => FromEvidence(r.SourceName.Source));
 
+            // The builder leaves the technical replicate column out when any row's is unknown, so its source goes too.
+            bool technicalReplicates = draft.Rows.All(r => r.TechnicalReplicate.Source != SdrfDraftSource.NotAvailable);
+
             var rows = draft.Rows.Select(r =>
             {
                 var stated = new List<(string Name, SdrfDraftCell Cell)>
@@ -666,7 +669,7 @@ namespace Readers
                 // comment[] column, so every row says where they came from (dataRepo SDRF-DR10).
                 // A value nothing states has no source.
                 if (r.Fraction.Source != SdrfDraftSource.NotAvailable) comments["comment[fraction identifier source]"] = SourceWord(r.Fraction.Source);
-                if (r.TechnicalReplicate.Source != SdrfDraftSource.NotAvailable) comments["comment[technical replicate source]"] = SourceWord(r.TechnicalReplicate.Source);
+                if (technicalReplicates) comments["comment[technical replicate source]"] = SourceWord(r.TechnicalReplicate.Source);
                 // QuantProject's plex column (their 114); exactly `not available` where nothing states it, which their reader refuses.
                 if (r.Plex != null)
                 {
@@ -675,7 +678,7 @@ namespace Readers
                 }
                 if (r.Label != null) WriteProvenance(comments, "label", r.Label);
                 foreach (var (name, cell) in new[] { ("fraction identifier", r.Fraction), ("technical replicate", r.TechnicalReplicate) })
-                    if (FromEvidence(cell.Source))
+                    if (FromEvidence(cell.Source) && (name != "technical replicate" || technicalReplicates))
                     {
                         if (!string.IsNullOrEmpty(cell.Reference)) comments[$"comment[{name} source reference]"] = cell.Reference;
                         if (!string.IsNullOrEmpty(cell.Method)) comments[$"comment[{name} source method]"] = cell.Method;

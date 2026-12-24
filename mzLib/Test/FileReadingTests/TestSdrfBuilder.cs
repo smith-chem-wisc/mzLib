@@ -354,7 +354,7 @@ namespace Test.FileReadingTests
         {
             string Version(string supplied) => SdrfBuilder
                 .Build(new[] { new SdrfRowInput(Sample(), Assay()) },
-                       new SdrfBuilderOptions { SdrfVersion = supplied })
+                       new SdrfBuilderOptions { SdrfVersion = supplied, SdrfTemplate = "" })
                 .Results[0]["comment[sdrf version]"];
 
             Assert.That(Version("1.1.0"), Is.EqualTo("v1.1.0"));
@@ -425,22 +425,91 @@ namespace Test.FileReadingTests
         }
 
         [Test]
-        public void AnUnknownReplicateOrFractionIsNotAvailableNotAGuessedOne()
+        public void AnUnknownReplicateIsLeftOutAndAnUnknownFractionIsNotAvailable()
         {
             // MetaMorpheus #2816 review: with no experimental design, writing 1 states that every run is its own
-            // unfractionated sample -- a filled cell that no coverage report can flag.
+            // unfractionated sample -- a filled cell that no coverage report can flag. Specification v2.0.0 leaves an
+            // unknown replicate column out and does not allow `not available` in it; the fraction is still required.
             var sample = Sample() with { BiologicalReplicate = null };
             var assay = Assay() with { TechnicalReplicate = null, Fraction = null };
             var options = new SdrfBuilderOptions { RequireSampleMetadata = false };
 
-            var row = SdrfBuilder.Build(new[] { new SdrfRowInput(sample, assay) }, options).Results[0];
+            var document = SdrfBuilder.Build(new[] { new SdrfRowInput(sample, assay) }, options);
 
-            Assert.That((row["characteristics[biological replicate]"], row["comment[technical replicate]"], row["comment[fraction identifier]"]),
-                Is.EqualTo(("not available", "not available", "not available")));
+            Assert.That(document.Header, Has.None.Contains("replicate]"));
+            Assert.That(document.Results[0]["comment[fraction identifier]"], Is.EqualTo("not available"));
+            Assert.That(document.Results[0].Cells, Has.Count.EqualTo(document.Header.Count));
             var thrown = Assert.Throws<MzLibException>(() => SdrfBuilder.Build(new[] { new SdrfRowInput(Sample(), assay) }));
             Assert.That(thrown!.Message, Does.Contain("comment[fraction identifier]"), "refused like any missing fact when metadata is required");
             Assert.That(SdrfBuilder.Build(new[] { new SdrfRowInput(Sample(), Assay()) }).Results[0]["comment[fraction identifier]"],
                 Is.EqualTo("1"), "the default is still 1");
+        }
+
+        /// <summary>
+        /// Specification v2.0.0: "A replicate column that is present needs a value in every row." So one unknown row leaves
+        /// the column out for all of them, a pool included, and the two columns are decided apart.
+        /// </summary>
+        [Test]
+        public void OneUnknownReplicateLeavesOutTheWholeColumn([Values] bool biological, [Values] bool pooled)
+        {
+            var known = new SdrfRowInput(Sample("S1") with { BiologicalReplicate = pooled ? null : 2, Pooled = pooled }, Assay("a.raw") with { TechnicalReplicate = 3 });
+            var unknown = biological
+                ? new SdrfRowInput(Sample("S2") with { BiologicalReplicate = null }, Assay("b.raw"))
+                : new SdrfRowInput(Sample("S2"), Assay("b.raw") with { TechnicalReplicate = null });
+            var lenient = new SdrfBuilderOptions { RequireSampleMetadata = false };
+
+            var document = SdrfBuilder.Build(new[] { known, unknown }, lenient);
+
+            string left = biological ? "characteristics[biological replicate]" : "comment[technical replicate]";
+            string kept = biological ? "comment[technical replicate]" : "characteristics[biological replicate]";
+            Assert.That(document.Header, Has.None.EqualTo(left).And.Some.EqualTo(kept));
+            Assert.That(document.Results[0][kept], Is.EqualTo(biological ? "3" : pooled ? "pooled" : "2"));
+            Assert.That(document.Results.Select(r => r["comment[data file]"]), Is.EqualTo(new[] { "a.raw", "b.raw" }), "the later cells still line up");
+
+            var refused = Assert.Throws<MzLibException>(() => SdrfBuilder.Build(new[] { known, unknown }));
+            Assert.That(refused!.Message, Does.Contain(left), "a caller that requires its metadata is told, not given a thinner file");
+        }
+
+        /// <summary>A 0-based number is a caller error whether or not another row makes the column go.</summary>
+        [Test]
+        public void AZeroBasedReplicateIsRefusedEvenWhereItsColumnIsLeftOut([Values] bool biological)
+        {
+            var unknown = new SdrfRowInput(Sample("S1") with { BiologicalReplicate = null }, Assay("a.raw") with { TechnicalReplicate = null });
+            var zero = biological
+                ? new SdrfRowInput(Sample("S2") with { BiologicalReplicate = 0 }, Assay("b.raw"))
+                : new SdrfRowInput(Sample("S2"), Assay("b.raw") with { TechnicalReplicate = 0 });
+
+            var thrown = Assert.Throws<MzLibException>(() =>
+                SdrfBuilder.Build(new[] { unknown, zero }, new SdrfBuilderOptions { RequireSampleMetadata = false }));
+            Assert.That(thrown!.Message, Does.Contain("1-based"));
+        }
+
+        /// <summary>
+        /// The base template's own pattern, and VERSIONING.adoc: a core template has the specification's major version,
+        /// every other template has its own.
+        /// </summary>
+        [TestCase("2.0.0", "ms-proteomics v2.0.0")]
+        [TestCase("v2.1.0", "NT=ms-proteomics;VV=v2.0.0")]
+        [TestCase("2.0.0", "NT=human;VV=v1.1.0")]
+        [TestCase("1.1.0", "NT=ms-proteomics;VV=v1.1.0")]
+        [TestCase("", "NT=ms-proteomics;VV=v1.1.0")]
+        public void ATemplateThatAgreesWithTheVersionIsWrittenAsGiven(string version, string template)
+        {
+            var document = SdrfBuilder.Build(new[] { new SdrfRowInput(Sample(), Assay()) },
+                new SdrfBuilderOptions { SdrfVersion = version, SdrfTemplate = template });
+            Assert.That(document.Results[0]["comment[sdrf template]"], Is.EqualTo(template));
+        }
+
+        [TestCase("3.0.0", "NT=ms-proteomics;VV=v2.0.0", "major")]
+        [TestCase("1.1.0", "ms-proteomics v2.0.0", "major")]
+        [TestCase("2.0.0", "NT=ms-proteomics", "NT=name;VV=vX.Y.Z")]
+        [TestCase("2.0.0", "NT=ms-proteomics;VV=2.0.0", "NT=name;VV=vX.Y.Z")]
+        [TestCase("2.0.0", "ms-proteomics v2.0.0\n", "NT=name;VV=vX.Y.Z")]
+        public void ATemplateThatIsMalformedOrDisagreesWithTheVersionIsRefused(string version, string template, string says)
+        {
+            var thrown = Assert.Throws<ArgumentException>(() => SdrfBuilder.Build(new[] { new SdrfRowInput(Sample(), Assay()) },
+                new SdrfBuilderOptions { SdrfVersion = version, SdrfTemplate = template }));
+            Assert.That(thrown!.Message, Does.Contain(says));
         }
 
         [Test]

@@ -188,7 +188,8 @@ namespace Test.FileReadingTests
 
             var result = SdrfValidator.Validate(document);
             Assert.That(result.IsValid, Is.True, "a missing recommended column must not invalidate");
-            Assert.That(result.Warnings.Any(w => w.Rule == "RecommendedColumn"));
+            var warning = result.Warnings.Single(w => w.Rule == "RecommendedColumn");
+            Assert.That(warning.Message, Does.Contain("is recommended").And.Not.Contain("mandatory"), "specification v2.0.0 only recommends it");
         }
 
         /// <summary>

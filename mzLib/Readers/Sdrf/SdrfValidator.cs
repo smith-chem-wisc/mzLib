@@ -43,11 +43,11 @@ namespace Readers
         /// Columns the specification requires that are also present in EVERY one of the 1,236 curated corpus files, so
         /// demanding them condemns nothing the community considers valid — which is the whole calibration rule.
         ///
-        /// Thirteen columns are universal there. Two of them, the biological and the technical replicate, are not
+        /// Eleven are listed here. Thirteen are universal there, but two, the biological and the technical replicate, are not
         /// demanded: specification v2.0.0 made them recommended, to be left out when unknown rather than filled with a
         /// placeholder. They are in <see cref="RecommendedColumns"/>.
         ///
-        /// Thirteen, not the three an earlier revision listed. That mistake came from
+        /// An earlier revision listed only three. That mistake came from
         /// reading the survey's OCCURRENCE counts as FILE counts: a column that repeats inflates its
         /// occurrences, so comment[modification parameters] shows 2,564 occurrences while sitting in
         /// only 1,176 files, and characteristics[organism] shows 1,242 while being genuinely
@@ -69,10 +69,10 @@ namespace Readers
         };
 
         /// <summary>
-        /// Columns whose absence is a warning, of two kinds. Three the specification lists as mandatory but which are
-        /// genuinely absent from part of the curated corpus, so requiring them would invalidate curated data:
-        /// characteristics[disease] misses 4 files, characteristics[cell type] 15, comment[modification parameters] 60.
-        /// And the two replicate columns, which specification v2.0.0 recommends.
+        /// Columns specification v2.0.0 recommends, whose absence is a warning. Three are missing from part of the curated
+        /// corpus: characteristics[disease] from 4 files, characteristics[cell type] from 15 and
+        /// comment[modification parameters] from 60. The two replicate columns are in every file, but are to be left out
+        /// when unknown. (The human template requires disease; this validator checks the ms-proteomics template only.)
         /// </summary>
         public static readonly IReadOnlyList<string> RecommendedColumns = new[]
         {
@@ -184,7 +184,7 @@ namespace Readers
                         recommended is BiologicalReplicateColumn or TechnicalReplicateColumn
                             ? $"Column '{recommended}' is recommended and is absent{CasingHint(header, recommended)}. " +
                               "Add it if the replicates are known; if not, leave it out rather than writing a placeholder."
-                            : $"Column '{recommended}' is listed as mandatory for MS proteomics but is " +
+                            : $"Column '{recommended}' is recommended for MS proteomics and is " +
                               $"absent{CasingHint(header, recommended)}.",
                         null, recommended));
             }

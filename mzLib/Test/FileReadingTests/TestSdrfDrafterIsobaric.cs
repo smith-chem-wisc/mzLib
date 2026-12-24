@@ -101,13 +101,32 @@ namespace Test.FileReadingTests
             Assert.That(d.Rows.All(r => r.TechnicalReplicate.Source == SdrfDraftSource.NotAvailable));
 
             var doc = SdrfDrafter.ToDocument(d);
+            Assert.That(doc.Header, Has.None.StartsWith("comment[technical replicate"), "specification v2.0.0 leaves an unknown replicate out");
             foreach (var row in doc.Results)
             {
                 Assert.That(row["comment[plex]"], Is.EqualTo("not available"), "QP-S48: exactly `not available`, which the reader refuses");
                 Assert.That(row["comment[fraction identifier]"], Is.EqualTo("not available"));
-                Assert.That(row["comment[technical replicate]"], Is.EqualTo("not available"));
                 if (doc.Header.Contains("comment[fraction identifier source]"))
                     Assert.That(row["comment[fraction identifier source]"], Is.Not.EqualTo("inferred"), "a value nobody states has no source");
+            }
+        }
+
+        /// <summary>Specification v2.0.0: a technical replicate evidence states for one run only leaves the column out, and
+        /// with it the columns that say where the number came from. Stated for every run, both are written.</summary>
+        [Test]
+        public void ATechnicalReplicateStatedForSomeRunsOnlyIsLeftOutWithItsSource([Values] bool everyRun)
+        {
+            var claims = Files.Take(everyRun ? Files.Length : 1).Select(f =>
+                new SdrfEvidence(f, "", "comment[technical replicate]", "2", "publication", "Table S1", "file-key", SdrfEvidenceConfidence.Certain)).ToList();
+
+            var doc = SdrfDrafter.ToDocument(SdrfDrafter.Draft(Project(Tmt10), Files, claims));
+
+            var written = doc.Header.Where(h => h.StartsWith("comment[technical replicate")).ToList();
+            if (!everyRun) Assert.That(written, Is.Empty);
+            else
+            {
+                Assert.That(written, Does.Contain("comment[technical replicate]").And.Contain("comment[technical replicate source]"));
+                Assert.That(doc.Results.Select(r => r["comment[technical replicate]"]), Is.All.EqualTo("2"));
             }
         }
 

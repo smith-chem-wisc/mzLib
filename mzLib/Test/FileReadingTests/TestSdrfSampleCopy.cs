@@ -160,6 +160,21 @@ namespace Test.FileReadingTests
         }
 
         /// <summary>The input's own not available is a statement; RequireSampleMetadata (the default) must not refuse it.</summary>
+        /// <summary>
+        /// The technical replicate is the search's column, so an unknown one is left out as in any document. The biological
+        /// replicate is the input's, and a copied `not available` stays what the input says.
+        /// </summary>
+        [Test]
+        public void AnUnknownTechnicalReplicateIsLeftOutBesideACopiedBiologicalOne()
+        {
+            var built = SdrfBuilder.Build(new[] { new SdrfRowInput(Copied(Input(InputRow(replicate: "not available"))), Assay() with { TechnicalReplicate = null }) },
+                new SdrfBuilderOptions { RequireSampleMetadata = false });
+
+            Assert.That(built.Header, Has.None.EqualTo("comment[technical replicate]"));
+            Assert.That(built.Results[0]["characteristics[biological replicate]"], Is.EqualTo("not available"));
+            Assert.That(built.Results[0].Cells, Has.Count.EqualTo(built.Header.Count));
+        }
+
         [Test]
         public void ACopiedReservedWordSatisfiesRequireSampleMetadata()
         {
