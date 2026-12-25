@@ -804,8 +804,9 @@ namespace UsefulProteomicsDatabases
         /// (<c>&lt;Error&gt;&lt;Code&gt;</c>, 2026-10-08), which a size check cannot see. A resumed transfer is read
         /// once more at the end, because its start arrived in an earlier attempt.
         /// <para>
-        /// An attempt that brings EBI's error text stops at the read that brought it, instead of downloading the
-        /// rest of a file that can only fail, and is downloaded again from its first byte. Without the MD5 that is
+        /// An attempt that brings EBI's error text stops at the read that brought it. The ".partial" is cut where the text
+        /// starts, because the bytes before it are good (EBI writes the text where its own read of the file broke off,
+        /// 2026-10-12), and the next attempt resumes there. Without the MD5 that is
         /// any <c>&lt;Error&gt;&lt;Code&gt;</c>. With it, only EBI's exact opening,
         /// <c>&lt;Error&gt;&lt;Code&gt;ConnectionClosedException&lt;/Code&gt;</c>, which every one of the 62 error texts
         /// recorded from 2026-10-08 to 2026-10-12 begins with: a file's own bytes could hold the short marker, and the
@@ -819,10 +820,16 @@ namespace UsefulProteomicsDatabases
         /// downloaded again and replaced, instead of being returned as if it were complete.
         /// </para>
         /// <para>
-        /// A download that fails the check is deleted, with its ".partial.validator", and downloaded again from its
-        /// first byte, never resumed, within the same retry budget as a transient failure. EBI's damage is
-        /// transient: a fresh download of the same file usually comes out right. Only when every attempt fails does
-        /// it throw <see cref="MzLibException"/>, leaving no ".partial" behind.
+        /// A download that fails the check any other way (its size or MD5, with no error text to say where) is deleted, with its
+        /// ".partial.validator", and downloaded again from its first byte. Both are retried within the budget of a transient
+        /// failure, which starts over whenever an attempt leaves the ".partial" at least 16 MB longer than any before it: a
+        /// large file can take many attempts, and is given up only when it stops getting further. Then it throws
+        /// <see cref="MzLibException"/>. A ".partial" cut at an error text is kept for the next call to resume; one that failed
+        /// otherwise is not.
+        /// </para>
+        /// <para>
+        /// A file put together from more than one transfer has its MD5 checked whatever <paramref name="verifyMd5"/> says. It has
+        /// to be read again at the end in any case, because no attempt saw all of it.
         /// </para>
         /// <para>
         /// Cancelling keeps the ".partial", and its ".partial.validator" when there is one, whether the file was
@@ -853,7 +860,7 @@ namespace UsefulProteomicsDatabases
         /// <exception cref="ArgumentException">As for the overload without a checksum, or <paramref name="expected"/> is for a different file name.</exception>
         /// <exception cref="NotSupportedException">The file exposes no HTTPS-reachable location (e.g. Aspera-only) and must be downloaded.</exception>
         /// <exception cref="HttpRequestException">As for the overload without a checksum.</exception>
-        /// <exception cref="MzLibException">On every attempt, the downloaded file's size differed from <paramref name="expected"/>, or its MD5 did when <paramref name="verifyMd5"/> is true, or it held EBI's error text (any <c>&lt;Error&gt;&lt;Code&gt;</c> without the MD5; EBI's exact opening with it). The message, the last attempt's, names the file and host, never the URL.</exception>
+        /// <exception cref="MzLibException">On every attempt since the last that got further, the downloaded file's size differed from <paramref name="expected"/>, or its MD5 did when it was checked, or it held EBI's error text (any <c>&lt;Error&gt;&lt;Code&gt;</c> without the MD5; EBI's exact opening with it). The message, the last attempt's, names the file and host, never the URL.</exception>
         /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
         public Task<string> DownloadFileAsync(PrideArchiveFile file, string destinationDirectory,
             PrideFileChecksum expected, bool overwrite = true, bool verifyMd5 = false,
@@ -916,13 +923,12 @@ namespace UsefulProteomicsDatabases
                     && new FileInfo(partialPath).Length == expected.SizeBytes)
                 {
                     digest.Invalidate();
-                    complete = await ContentMismatchAsync(partialPath, expected, verifyMd5, digest, cancellationToken).ConfigureAwait(false) == null;
-                    if (!complete)
-                        Discard(partialPath, validatorPath, transfer);
+                    complete = await CheckArrivedAsync(cancellationToken).ConfigureAwait(false) == null;
                 }
 
                 if (!complete)
                 {
+                    long furthest = transfer.CanResume ? LengthOf(partialPath) : 0;
                     await _engine.WithRetryAsync(async () =>
                     {
                         try
@@ -931,8 +937,7 @@ namespace UsefulProteomicsDatabases
                         }
                         catch (ContentMismatchException)
                         {
-                            // Stopped at EBI's error text: the bytes on disk are what is wrong, so they are never resumed.
-                            Discard(partialPath, validatorPath, transfer);
+                            CutOrDiscard(partialPath, validatorPath, transfer, digest.ServerErrorAt);
                             throw;
                         }
                         if (expected == null)
@@ -940,18 +945,22 @@ namespace UsefulProteomicsDatabases
 
                         // Checked before the move, so a file that fails never reaches the destination path. The
                         // check is made inside the attempt so that a failure is retried: EBI has served files at
-                        // their full size with its own storage error text in place of some of their bytes, and a
-                        // fresh download of the same file usually comes out right (measured 2026-10-08).
+                        // their full size with its own storage error text in place of some of their bytes, and
+                        // asking again usually brings the right ones (measured 2026-10-08).
                         cancellationToken.ThrowIfCancellationRequested();
-                        string mismatch = await ContentMismatchAsync(partialPath, expected, verifyMd5, digest, cancellationToken).ConfigureAwait(false);
+                        string mismatch = await CheckArrivedAsync(cancellationToken).ConfigureAwait(false);
                         if (mismatch != null)
-                        {
-                            // Never resumed: the bytes on disk are what is wrong.
-                            Discard(partialPath, validatorPath, transfer);
                             throw new ContentMismatchException($"The PRIDE download of {described} {mismatch}.");
-                        }
                         return true;
-                    }, host, cancellationToken, maxRetries: singleAttempt ? 0 : null).ConfigureAwait(false);
+                    }, host, cancellationToken, maxRetries: singleAttempt ? 0 : null, movedOn: () =>
+                    {
+                        // Only bytes the next attempt will resume count. One that starts over has got nowhere.
+                        long length = transfer.CanResume ? LengthOf(partialPath) : 0;
+                        if (length < furthest + ProgressThatRenewsRetries)
+                            return false;
+                        furthest = length;
+                        return true;
+                    }).ConfigureAwait(false);
                 }
 
                 File.Move(partialPath, destinationPath, overwrite: true);
@@ -959,10 +968,9 @@ namespace UsefulProteomicsDatabases
             }
             catch (ContentMismatchException e)
             {
-                // Every attempt came back wrong, so this is no longer an outage worth waiting out: PRIDE's file and
-                // PRIDE's own list disagree. Nothing is kept; the partial went with the attempt that failed.
-                DownloadEngine.DeleteQuietly(partialPath);
-                DownloadEngine.DeleteQuietly(validatorPath);
+                // Every attempt came back wrong and none got further, so this is no longer an outage worth waiting out.
+                // What is left on disk is right: the bytes before EBI's error text, for the next call to resume. Bytes
+                // that were wrong went with the attempt that brought them.
                 throw new MzLibException(e.Message, e);
             }
             catch (HttpRequestException e) when (_engine.IsTransient(e, host) && transfer.CanResume && File.Exists(partialPath))
@@ -996,7 +1004,28 @@ namespace UsefulProteomicsDatabases
             }
 
             return destinationPath;
+
+            // Checks the partial once it is whole, and deals with it when it fails. A file no attempt saw all of is read again
+            // here in any case, so its MD5 is taken too: it was put together from more than one transfer.
+            async Task<string> CheckArrivedAsync(CancellationToken token)
+            {
+                bool joined = !digest.SawWholeFile;
+                using DownloadDigest md5 = joined && !verifyMd5 ? new DownloadDigest(verifyMd5: true) : null;
+                md5?.Invalidate();
+                DownloadDigest check = md5 ?? digest;
+                string mismatch = await ContentMismatchAsync(partialPath, expected, verifyMd5 || joined, check, token).ConfigureAwait(false);
+                if (mismatch != null)
+                    CutOrDiscard(partialPath, validatorPath, transfer, check.ServerErrorAt);
+                return mismatch;
+            }
         }
+
+        /// <summary>
+        /// How much longer than ever before an attempt must leave a <c>.partial</c> for the retries to start over
+        /// (16 MB). It bounds the attempts at one file by its size, and a server that sends a few bytes and drops still
+        /// runs out of retries.
+        /// </summary>
+        internal const long ProgressThatRenewsRetries = 16 << 20;
 
         /// <summary>
         /// Checks the arguments every download takes and returns the file's name, safe to combine with
@@ -1110,6 +1139,30 @@ namespace UsefulProteomicsDatabases
         }
 
         /// <summary>
+        /// Cuts a partial where EBI's error text starts, so the next attempt resumes there: the bytes before it are good
+        /// (PXReprise, 2026-10-12: in all 25 error texts checked, the text starts where EBI's own read of the file broke
+        /// off). With no text, or a partial that may not be resumed, or nothing before the text, it is discarded.
+        /// </summary>
+        /// <param name="serverErrorAt">Where the text starts in the file (<see cref="DownloadDigest.ServerErrorAt"/>), or -1.</param>
+        private static void CutOrDiscard(string partialPath, string validatorPath, ResumableTransfer transfer, long serverErrorAt)
+        {
+            if (serverErrorAt <= 0 || !transfer.CanResume || LengthOf(partialPath) == 0)
+            {
+                Discard(partialPath, validatorPath, transfer);
+                return;
+            }
+
+            // The read that brought the text was not written, so the partial usually ends before it already.
+            if (LengthOf(partialPath) > serverErrorAt)
+            {
+                using var partial = new FileStream(partialPath, FileMode.Open, FileAccess.Write, FileShare.None);
+                partial.SetLength(serverErrorAt);
+            }
+        }
+
+        private static long LengthOf(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
+
+        /// <summary>
         /// The MD5 of a download, or a scan of it for <see cref="ServerErrorMarker"/>, taken in the same pass that
         /// writes it, so checking a multi-gigabyte file costs no second read.
         /// </summary>
@@ -1181,12 +1234,14 @@ namespace UsefulProteomicsDatabases
             /// <summary>
             /// Continues a resumed transfer whose bytes resume at <paramref name="offset"/> in the file. Its start is on
             /// disk, not in this stream, so the file must be read again to be checked; a marker seen from here on is
-            /// still reported at its offset in the file. When this digest saw the start itself (an earlier attempt of
-            /// the same call), the bytes carried over from it still count, so a marker cut by the drop is found.
+            /// still reported at its offset in the file, and one seen before is forgotten, because the partial was cut there.
+            /// When this digest saw the start itself (an earlier attempt of the same call), the bytes carried over from it
+            /// still count, so a marker cut by the drop is found.
             /// </summary>
             internal void ContinueAt(long offset)
             {
                 SawWholeFile = false;
+                ServerErrorAt = -1;
                 if (offset != _length)
                 {
                     // The start came from an earlier call and was never seen here: nothing carries over from it.

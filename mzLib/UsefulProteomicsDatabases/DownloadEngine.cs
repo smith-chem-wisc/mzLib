@@ -171,8 +171,13 @@ namespace UsefulProteomicsDatabases
         /// This call's retry limit in place of <see cref="MaxRetries"/>; null (the default) uses it. A caller that runs
         /// its own retries passes 0, so the two budgets do not multiply.
         /// </param>
+        /// <param name="movedOn">
+        /// Asked after each transient failure: whether that attempt got further than any before it. If it did, the retries and
+        /// their waits start over, so a long transfer that keeps breaking off is given up only once it stops getting further.
+        /// Null (the default) counts every failure. A limit of 0 stays one attempt.
+        /// </param>
         internal async Task<T> WithRetryAsync<T>(Func<Task<T>> attempt, string host, CancellationToken cancellationToken,
-            int? maxRetries = null)
+            int? maxRetries = null, Func<bool> movedOn = null)
         {
             int limit = maxRetries ?? MaxRetries;
             for (int retry = 0; ; retry++)
@@ -181,14 +186,16 @@ namespace UsefulProteomicsDatabases
                 {
                     return await attempt().ConfigureAwait(false);
                 }
-                catch (HttpRequestException e) when (retry < limit && IsTransient(e, host))
-                {
-                    await RetryDelay(BackoffFor(retry, e), cancellationToken).ConfigureAwait(false);
-                }
                 catch (HttpRequestException e) when (IsTransient(e, host))
                 {
-                    ServiceFailure.MarkTransient(e);
-                    throw;
+                    if (movedOn?.Invoke() == true)
+                        retry = 0;
+                    if (retry >= limit)
+                    {
+                        ServiceFailure.MarkTransient(e);
+                        throw;
+                    }
+                    await RetryDelay(BackoffFor(retry, e), cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -662,8 +669,8 @@ namespace UsefulProteomicsDatabases
     /// <summary>
     /// A downloaded file is not the attempt's failure but its content's: wrong size, wrong MD5, or a server's error
     /// text inside it. It has no status, so <see cref="DownloadEngine.WithRetryAsync{T}"/> treats it as transient and
-    /// downloads the file again from zero; once the retries are spent the client turns it into an
-    /// <c>MzLibException</c>.
+    /// tries again, from where the good bytes end when the client knows that, else from zero; once the retries are spent the
+    /// client turns it into an <c>MzLibException</c>.
     /// </summary>
     internal sealed class ContentMismatchException(string message) : HttpRequestException(message);
 }
