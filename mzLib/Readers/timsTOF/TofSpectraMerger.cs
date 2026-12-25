@@ -191,6 +191,99 @@ namespace Readers
         }
 
         /// <summary>
+        /// Sums a range of one frame's mobility scans into one spectrum, centroided by <see cref="CentroidAroundApexes"/>.
+        /// </summary>
+        /// <param name="scanStart">First mobility scan, zero-based</param>
+        /// <param name="scanEnd">Last mobility scan, exclusive</param>
+        /// <returns>The spectrum, or null if the scans hold no peaks</returns>
+        internal static MzSpectrum MergeFrameScansToSpectrum(FrameProxy frame, int scanStart, int scanEnd, FrameProxyFactory proxyFactory,
+            FilteringParams filteringParams = null, int msnLevel = 1)
+        {
+            var indexList = new List<uint>();
+            var intensityList = new List<int>();
+            for (int scan = scanStart; scan < scanEnd; scan++)
+            {
+                indexList.AddRange(frame.GetScanIndices(scan));
+                intensityList.AddRange(frame.GetScanIntensities(scan));
+            }
+            if (indexList.Count == 0)
+                return null;
+
+            uint[] indices = indexList.ToArray();
+            int[] intensities = intensityList.ToArray();
+            Array.Sort(indices, intensities);
+
+            var centroided = CentroidAroundApexes(indices, intensities, proxyFactory.MzLookupArray);
+            return CreateFilteredSpectrum(centroided.Mzs, centroided.Intensities, filteringParams, msnLevel);
+        }
+
+        /// <summary>
+        /// How many TOF indices on each side of an apex belong to its peak. An index is 5 to 8 ppm wide.
+        /// </summary>
+        internal const int ApexHalfWidth = 2;
+
+        /// <summary>
+        /// Centroids a dense spectrum: from the most intense index down, each index not yet taken becomes a peak together
+        /// with its untaken neighbours within <see cref="ApexHalfWidth"/>. The m/z is the intensity-weighted mean.
+        /// CollapseArrays joins every run of peaks less than 10 ppm apart, which suits the few scans of a DDA precursor. A
+        /// whole diaPASEF frame fills most TOF indices, so there those runs join unrelated ions over hundreds of ppm.
+        /// </summary>
+        /// <param name="sortedIndices">TOF indices, ascending; an index may repeat</param>
+        /// <param name="intensities">The intensity at each index</param>
+        /// <param name="mzLookup">The m/z of each TOF index</param>
+        internal static (double[] Mzs, int[] Intensities) CentroidAroundApexes(uint[] sortedIndices, int[] intensities, double[] mzLookup)
+        {
+            // Sum the repeats of each index
+            var indices = new List<uint>();
+            var summed = new List<int>();
+            for (int i = 0; i < sortedIndices.Length; i++)
+            {
+                if (indices.Count > 0 && indices[^1] == sortedIndices[i])
+                {
+                    summed[^1] += intensities[i];
+                }
+                else
+                {
+                    indices.Add(sortedIndices[i]);
+                    summed.Add(intensities[i]);
+                }
+            }
+
+            // Most intense first; ties by index, so the result does not depend on the sort
+            int[] byIntensity = Enumerable.Range(0, indices.Count).ToArray();
+            Array.Sort(byIntensity, (a, b) => summed[a] != summed[b] ? summed[b].CompareTo(summed[a]) : a.CompareTo(b));
+
+            var taken = new bool[indices.Count];
+            var mzs = new List<double>();
+            var peakIntensities = new List<int>();
+            foreach (int apex in byIntensity)
+            {
+                if (taken[apex]) continue;
+
+                int first = apex;
+                while (first > 0 && !taken[first - 1] && indices[apex] - indices[first - 1] <= ApexHalfWidth) first--;
+                int last = apex;
+                while (last < indices.Count - 1 && !taken[last + 1] && indices[last + 1] - indices[apex] <= ApexHalfWidth) last++;
+
+                int total = 0;
+                double weightedMz = 0;
+                for (int i = first; i <= last; i++)
+                {
+                    taken[i] = true;
+                    total += summed[i];
+                    weightedMz += summed[i] * mzLookup[indices[i]];
+                }
+                mzs.Add(weightedMz / total);
+                peakIntensities.Add(total);
+            }
+
+            double[] mzArray = mzs.ToArray();
+            int[] intensityArray = peakIntensities.ToArray();
+            Array.Sort(mzArray, intensityArray);
+            return (mzArray, intensityArray);
+        }
+
+        /// <summary>
         /// Merges multiple m/z and intensity arrays into an MS2 spectrum.
         /// This operation is somewhere between averaging and centroiding.
         /// In the TimsTofFileReader, MS2 component spectrum are stored as 

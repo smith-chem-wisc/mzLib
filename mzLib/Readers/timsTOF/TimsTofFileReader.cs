@@ -105,7 +105,7 @@ namespace Readers
             if (Scans.IsNotNullOrEmpty() && Scans.All(s => s != null)) // If all scans have been loaded, then don't reload
                 return;
 
-            // Currently, only MRM data is supported in addition to DDA_PASEF. For MRM, no additional functions need to be called
+            // Currently, MRM and diaPASEF data are supported in addition to DDA_PASEF. For those, no additional functions need to be called
             // however, as additional data becomes supported, this switch statement could grow
             switch (ScanMode)
             {
@@ -411,8 +411,11 @@ namespace Readers
                         CloseFrameReaderForWorker);
                     AssignScanNumbersToMrmScans();
                     break;
+                case ScanMode.DIA:
+                    LoadDiaScans(filteringParams);
+                    break;
                 default:
-                    throw new MzLibException($"The timsTOF file contains unsupported scan mode: {Enum.GetName((ScanMode)ScanMode)}. Only DDA-PASEF and MRM data is supported at this time.");
+                    throw new MzLibException($"The timsTOF file contains unsupported scan mode: {Enum.GetName((ScanMode)ScanMode)}. Only DDA-PASEF, diaPASEF and MRM data is supported at this time.");
             }
         }
 
@@ -607,6 +610,156 @@ namespace Readers
                 MrmScanArray[(int)frameId - 1] = dataScan;
             }
         }   
+
+        /// <summary>
+        /// Loads a diaPASEF file. Each MS1 frame becomes one MS1 scan. Each MS2 frame becomes one MS2 scan per isolation
+        /// window, because the quadrupole steps through several windows while one frame's ions elute from the TIMS: a scan
+        /// holds only the peaks of its own window's mobility range. Scans are in frame order, then mobility order, and
+        /// those without peaks are left out.
+        /// </summary>
+        private void LoadDiaScans(FilteringParams filteringParams)
+        {
+            Dictionary<long, List<DiaWindowRecord>> windowsByFrame = GetDiaWindowsByFrame();
+            var scansByFrame = new List<TimsDataScan>[NumberOfFrames];
+            Parallel.ForEach(
+                Partitioner.Create(0, NumberOfFrames),
+                new ParallelOptions() { MaxDegreeOfParallelism = _maxThreads },
+                OpenFrameReaderForWorker,
+                (range, _, frames) =>
+                {
+                    for (int i = range.Item1; i < range.Item2; i++)
+                    {
+                        scansByFrame[i] = BuildDiaScans(FrameProxyFactory.FramesTable.OneBasedFrameIndex[i], windowsByFrame, filteringParams, frames);
+                    }
+                    return frames;
+                },
+                CloseFrameReaderForWorker);
+
+            var scans = scansByFrame.SelectMany(frameScans => frameScans).ToArray();
+            int? precursorScanNumber = null;
+            for (int i = 0; i < scans.Length; i++)
+            {
+                scans[i].SetOneBasedScanNumber(i + 1);
+                if (scans[i].MsnOrder == 1)
+                    precursorScanNumber = i + 1;
+                else if (precursorScanNumber.HasValue)
+                    scans[i].SetOneBasedPrecursorScanNumber(precursorScanNumber.Value);
+            }
+            Scans = scans;
+        }
+
+        /// <summary>
+        /// The scans of one diaPASEF frame: one for an MS1 frame, one per isolation window for an MS2 frame
+        /// </summary>
+        private List<TimsDataScan> BuildDiaScans(long frameId, Dictionary<long, List<DiaWindowRecord>> windowsByFrame,
+            FilteringParams filteringParams, FrameProxyFactory frames)
+        {
+            var scans = new List<TimsDataScan>();
+            bool isMs1 = FrameProxyFactory.FramesTable.GetAnalysisType((int)frameId) == TimsTofMsMsType.MS;
+            List<DiaWindowRecord> windows = null;
+            if (!isMs1 && !windowsByFrame.TryGetValue(frameId, out windows))
+                return scans; // An MS2 frame without isolation windows can't be interpreted
+
+            FrameProxy frame = frames.GetFrameProxy(frameId);
+            if (!frame.IsFrameValid())
+            {
+                lock (FaultyFrameIds)
+                {
+                    FaultyFrameIds.Add(frameId);
+                }
+                return scans;
+            }
+
+            if (isMs1)
+            {
+                AddIfNotNull(GetDiaScan(frame, 0, frame.NumberOfScans, null, filteringParams));
+            }
+            else
+            {
+                foreach (DiaWindowRecord window in windows)
+                    AddIfNotNull(GetDiaScan(frame, window.ScanStart, Math.Min(window.ScanEnd, frame.NumberOfScans), window, filteringParams));
+            }
+            return scans;
+
+            void AddIfNotNull(TimsDataScan scan)
+            {
+                if (scan != null) scans.Add(scan);
+            }
+        }
+
+        /// <summary>
+        /// Sums the mobility scans from scanStart (zero-based, inclusive) to scanEnd (exclusive) of one diaPASEF frame into
+        /// one scan: an MS2 scan of the given isolation window, or an MS1 scan if the window is null. Null if there are no peaks.
+        /// </summary>
+        private TimsDataScan GetDiaScan(FrameProxy frame, int scanStart, int scanEnd, DiaWindowRecord? window, FilteringParams filteringParams)
+        {
+            int msnOrder = window.HasValue ? 2 : 1;
+            MzSpectrum spectrum = TofSpectraMerger.MergeFrameScansToSpectrum(frame, scanStart, scanEnd, FrameProxyFactory, filteringParams, msnOrder);
+            if (spectrum == null || spectrum.Size < 1)
+                return null;
+
+            return new TimsDataScan(
+                massSpectrum: spectrum,
+                oneBasedScanNumber: -1, // This gets adjusted once all data has been read
+                msnOrder: msnOrder,
+                isCentroid: true,
+                polarity: FrameProxyFactory.GetPolarity(frame.FrameId),
+                retentionTime: FrameProxyFactory.GetRetentionTime(frame.FrameId),
+                scanWindowRange: ScanWindow,
+                scanFilter: ScanFilter,
+                mzAnalyzer: MZAnalyzerType.TOF,
+                totalIonCurrent: spectrum.SumOfAllY,
+                injectionTime: FrameProxyFactory.GetInjectionTime(frame.FrameId),
+                noiseData: null,
+                nativeId: "frame=" + frame.FrameId.ToString() +
+                    ";scans=" + scanStart.ToString() + "-" + scanEnd.ToString(),
+                frameId: frame.FrameId,
+                scanNumberStart: scanStart,
+                scanNumberEnd: scanEnd,
+                // The middle of the zero-based scans summed, plus one because GetOneOverK0 takes a one-based scan number
+                medianOneOverK0: FrameProxyFactory.GetOneOverK0((scanStart + scanEnd - 1) / 2.0 + 1),
+                selectedIonMz: window?.IsolationMz,
+                isolationMZ: window?.IsolationMz,
+                isolationWidth: window?.IsolationWidth,
+                dissociationType: window.HasValue ? DissociationType.CID : null,
+                hcdEnergy: window?.CollisionEnergy.ToString());
+        }
+
+        /// <summary>
+        /// The isolation windows of every diaPASEF MS2 frame, in mobility order. Frames of one window group share a list.
+        /// </summary>
+        private Dictionary<long, List<DiaWindowRecord>> GetDiaWindowsByFrame()
+        {
+            var windowsByGroup = new Dictionary<int, List<DiaWindowRecord>>();
+            using (var command = new SQLiteCommand(_sqlConnection))
+            {
+                command.CommandText =
+                    @"SELECT WindowGroup, ScanNumBegin, ScanNumEnd, IsolationMz, IsolationWidth, CollisionEnergy" +
+                    " FROM DiaFrameMsMsWindows ORDER BY WindowGroup, ScanNumBegin;";
+                using var sqliteReader = command.ExecuteReader();
+                while (sqliteReader.Read())
+                {
+                    int group = sqliteReader.GetInt32(0);
+                    if (!windowsByGroup.TryGetValue(group, out var windows))
+                        windowsByGroup[group] = windows = new List<DiaWindowRecord>();
+                    windows.Add(new DiaWindowRecord(sqliteReader.GetInt32(1), sqliteReader.GetInt32(2),
+                        sqliteReader.GetDouble(3), sqliteReader.GetDouble(4), sqliteReader.GetFloat(5)));
+                }
+            }
+
+            var windowsByFrame = new Dictionary<long, List<DiaWindowRecord>>();
+            using (var command = new SQLiteCommand(_sqlConnection))
+            {
+                command.CommandText = @"SELECT Frame, WindowGroup FROM DiaFrameMsMsInfo;";
+                using var sqliteReader = command.ExecuteReader();
+                while (sqliteReader.Read())
+                {
+                    if (windowsByGroup.TryGetValue(sqliteReader.GetInt32(1), out var windows))
+                        windowsByFrame[sqliteReader.GetInt64(0)] = windows;
+                }
+            }
+            return windowsByFrame;
+        }
 
         internal List<Ms1Record> GetMs1Records(long frameId)
         {
