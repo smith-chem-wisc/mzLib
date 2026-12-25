@@ -1299,6 +1299,8 @@ namespace UsefulProteomicsDatabases
         /// <param name="filter">
         /// An optional predicate selecting which files to download (e.g. by category or extension — see
         /// <see cref="PrideArchiveExtensions"/>). When null, every file in the manifest is downloaded.
+        /// To cap the size: <c>f =&gt; f.FileSizeBytes &lt;= cap</c>. PRIDE often lists a <c>.gz</c> as larger than it is, so
+        /// that can leave out one that would fit; <see cref="GetFileChecksumsAsync"/> has the real sizes.
         /// </param>
         /// <param name="overwrite">
         /// Passed through to each download; default true. With false, an existing file that has a checksum row is
