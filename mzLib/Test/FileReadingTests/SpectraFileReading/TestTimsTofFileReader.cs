@@ -73,15 +73,85 @@ namespace Test.FileReadingTests.SpectraFileReading
         }
 
         [Test]
-        public static void TestDiaFileThrowsAppropriateException()
+        public static void TestReadDiaPasefFile()
         {
             string diaFilePath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DataFiles", "timsTOF_DIA.d");
             var reader = new TimsTofFileReader(diaFilePath);
-            NUnit.Framework.Assert.That(
-                () => reader.LoadAllStaticData(filteringParams: new FilteringParams()),
-                Throws.TypeOf<MzLibException>()
-                    .With.Message.EqualTo("The timsTOF file contains unsupported scan mode: DIA. Only DDA-PASEF and MRM data is supported at this time.")
-            );
+            reader.LoadAllStaticData(maxThreads: 4);
+            var scans = reader.Scans.Cast<TimsDataScan>().ToArray();
+
+            NUnit.Framework.Assert.Multiple(() =>
+            {
+                NUnit.Framework.Assert.That(reader.ScanMode, Is.EqualTo(ScanMode.DIA));
+                // The file has 33 MS1 frames and 527 MS2 frames, each with two isolation windows
+                NUnit.Framework.Assert.That(scans.Count(s => s.MsnOrder == 1), Is.EqualTo(33));
+                NUnit.Framework.Assert.That(scans.Count(s => s.MsnOrder == 2), Is.EqualTo(2 * 527));
+                NUnit.Framework.Assert.That(scans.Select(s => s.OneBasedScanNumber), Is.EqualTo(Enumerable.Range(1, scans.Length)));
+                NUnit.Framework.Assert.That(scans.Select(s => s.RetentionTime), Is.Ordered);
+                NUnit.Framework.Assert.That(scans.Where(s => s.MsnOrder == 2).Select(s => (s.IsolationMz, s.IsolationWidth)).Distinct().Count(), Is.EqualTo(32));
+            });
+
+            // Frame 2 is of window group 1: 813 m/z over mobility scans 392-657, then 413 m/z over 657-918
+            var frame2 = scans.Where(s => s.FrameId == 2).ToArray();
+            NUnit.Framework.Assert.That(frame2.Length, Is.EqualTo(2));
+            NUnit.Framework.Assert.Multiple(() =>
+            {
+                NUnit.Framework.Assert.That(frame2.Select(s => s.IsolationMz), Is.EqualTo(new double?[] { 813, 413 }));
+                NUnit.Framework.Assert.That(frame2.Select(s => s.IsolationWidth), Is.EqualTo(new double?[] { 26, 26 }));
+                NUnit.Framework.Assert.That(frame2[0].IsolationRange.Minimum, Is.EqualTo(800).Within(1e-6));
+                NUnit.Framework.Assert.That(frame2[0].IsolationRange.Maximum, Is.EqualTo(826).Within(1e-6));
+                NUnit.Framework.Assert.That(frame2.Select(s => (s.ScanNumberStart, s.ScanNumberEnd)), Is.EqualTo(new[] { (392, 657), (657, 918) }));
+                NUnit.Framework.Assert.That(double.Parse(frame2[0].HcdEnergy), Is.EqualTo(37.33).Within(0.01));
+                NUnit.Framework.Assert.That(frame2[0].OneOverK0, Is.GreaterThan(frame2[1].OneOverK0)); // mobility falls as scan number rises
+                NUnit.Framework.Assert.That(frame2.Select(s => s.OneBasedPrecursorScanNumber), Is.EqualTo(new int?[] { 1, 1 }));
+                NUnit.Framework.Assert.That(frame2.Select(s => s.DissociationType), Is.All.EqualTo(DissociationType.CID));
+            });
+        }
+
+        [Test]
+        public static void TestDiaPasefScansHoldOnlyTheirWindowsIons()
+        {
+            string diaFilePath = Path.Combine(TestContext.CurrentContext.TestDirectory, "DataFiles", "timsTOF_DIA.d");
+            var reader = new TimsTofFileReader(diaFilePath);
+            reader.LoadAllStaticData();
+            var scansByFrame = reader.Scans.Cast<TimsDataScan>().ToLookup(s => s.FrameId);
+
+            reader.InitiateDynamicConnection();
+            try
+            {
+                // An MS1 frame and MS2 frames of three window groups
+                foreach (long frameId in new long[] { 1, 2, 9, 300 })
+                {
+                    FrameProxy frame = reader.FrameProxyFactory.GetFrameProxy(frameId);
+                    NUnit.Framework.Assert.That(scansByFrame[frameId], Is.Not.Empty);
+                    foreach (var scan in scansByFrame[frameId])
+                    {
+                        long rawIonCurrent = Enumerable.Range(scan.ScanNumberStart, scan.ScanNumberEnd - scan.ScanNumberStart)
+                            .Sum(i => frame.GetScanIntensities(i).Sum(x => (long)x));
+                        NUnit.Framework.Assert.That(scan.TotalIonCurrent, Is.EqualTo(rawIonCurrent), scan.NativeId);
+                        NUnit.Framework.Assert.That(scan.MassSpectrum.SumOfAllY, Is.EqualTo(rawIonCurrent), scan.NativeId);
+                        NUnit.Framework.Assert.That(scan.MassSpectrum.XArray, Is.Ordered);
+                    }
+                }
+            }
+            finally
+            {
+                reader.CloseDynamicConnection();
+            }
+        }
+
+        [Test]
+        public static void TestCentroidAroundApexesKeepsNeighbouringPeaksApart()
+        {
+            // Two peaks, at indices 10 and 15, with signal at every index between them. Joining neighbours would give one peak.
+            uint[] indices = { 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 17 };
+            int[] intensities = { 1, 10, 50, 50, 10, 1, 2, 20, 200, 20, 2 };
+            double[] mzLookup = Enumerable.Range(0, 20).Select(i => 500 + i * 0.003).ToArray();
+
+            var (mzs, summed) = TofSpectraMerger.CentroidAroundApexes(indices, intensities, mzLookup);
+
+            NUnit.Framework.Assert.That(mzs, Is.EqualTo(new[] { mzLookup[10], mzLookup[15] }).Within(1e-9));
+            NUnit.Framework.Assert.That(summed, Is.EqualTo(new[] { 122, 244 }));
         }
 
         [Test]

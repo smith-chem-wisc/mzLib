@@ -42,6 +42,12 @@ namespace Readers
         }
     }
 
+    /// <summary>
+    /// One diaPASEF isolation window: the mobility scans it spans in a frame (zero-based, end exclusive) and what the
+    /// quadrupole isolated during them
+    /// </summary>
+    internal readonly record struct DiaWindowRecord(int ScanStart, int ScanEnd, double IsolationMz, double IsolationWidth, float CollisionEnergy);
+
     internal readonly struct PasefRecord
     {
         internal IEnumerable<long> FrameList { get; }
