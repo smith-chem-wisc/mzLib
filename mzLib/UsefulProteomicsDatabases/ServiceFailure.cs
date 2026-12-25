@@ -4,7 +4,7 @@ namespace UsefulProteomicsDatabases
 {
     /// <summary>
     /// Tells a repository client's failure that is worth trying again later apart from one that will not change,
-    /// for the exceptions <see cref="PrideArchiveClient"/>, <see cref="MassiveClient"/> and
+    /// for the exceptions <see cref="PrideArchiveClient"/>, <see cref="MassiveClient"/>, <see cref="EuropePmcClient"/> and
     /// <see cref="PrideDepositUploader"/> throw.
     /// </summary>
     public static class ServiceFailure

@@ -32,7 +32,8 @@ namespace Test.DatabaseTests
 
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
-                RequestedUris.Add(request.RequestUri!.ToString());
+                lock (RequestedUris)
+                    RequestedUris.Add(request.RequestUri!.ToString());
                 return Task.FromResult(_responder(request));
             }
         }
@@ -115,7 +116,7 @@ namespace Test.DatabaseTests
         [TestCase(HttpStatusCode.Forbidden, typeof(MzLibException))]
         public void AnOutageIsATransportFailureAndAnyOtherRefusalIsNot(HttpStatusCode status, Type expected)
         {
-            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text("{}", status))));
+            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text("{}", status)))) { MaxRetries = 0 };
 
             var e = Assert.CatchAsync(() => client.TryFindArticleAsync(31836719, ""));
             Assert.That(e, Is.TypeOf(expected));
@@ -284,7 +285,7 @@ namespace Test.DatabaseTests
         [Test]
         public void AServerTimeoutIsAnOutageAndACallerCancellationIsNot()
         {
-            using var client = new EuropePmcClient(new HttpClient(new HangingHandler()) { Timeout = TimeSpan.FromMilliseconds(200) });
+            using var client = new EuropePmcClient(new HttpClient(new HangingHandler()) { Timeout = TimeSpan.FromMilliseconds(200) }) { MaxRetries = 0 };
 
             var search = Assert.ThrowsAsync<HttpRequestException>(() => client.TryFindArticleAsync(31836719, ""));
             Assert.That(search!.Message, Does.Contain("search").And.Not.Contain("http"));
@@ -343,7 +344,7 @@ namespace Test.DatabaseTests
         {
             string dir = TempDir();
             var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new DroppingStream()) });
-            using var client = new EuropePmcClient(new HttpClient(handler));
+            using var client = new EuropePmcClient(new HttpClient(handler)) { MaxRetries = 0 };
 
             var e = Assert.ThrowsAsync<HttpRequestException>(() => client.TryDownloadFullTextXmlAsync(Open, dir));
 
@@ -384,19 +385,260 @@ namespace Test.DatabaseTests
             Assert.That(handler.RequestedUris, Has.Count.EqualTo(2), "overwrite ignores the file on disk");
         }
 
-        [TestCase(null)]
+        [TestCase(new byte[0])]
         [TestCase(new byte[] { (byte)'P', (byte)'K', 3 })]
         [TestCase(new byte[] { (byte)'P', (byte)'X', 3, 4 })]
         [TestCase(new byte[] { (byte)'<', (byte)'K', 3, 4 })]
-        public async Task OnlyAZipIsASupplement(byte[] body)
+        public void AnAnswerThatIsNeitherAZipNorAMessageIsAFailureAndNotNoSupplements(byte[] body)
         {
             string dir = TempDir();
-            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => body == null ? Text("", HttpStatusCode.NotFound) : Bytes(body))));
+            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Bytes(body))));
 
-            var (found, _) = await client.TryDownloadSupplementaryFilesAsync(Open, dir);
+            var e = Assert.ThrowsAsync<MzLibException>(() => client.TryDownloadSupplementaryFilesAsync(Open, dir));
 
-            Assert.That(found, Is.False);
+            Assert.That(e!.Message, Does.Contain("PMC6910996 supplementary files").And.Contain("something else"));
             Assert.That(Directory.GetFiles(dir), Is.Empty);
+        }
+
+        private const string Beans = " xmlns:slx=\"http://www.scholix.org\" xmlns:ns4=\"http://webservice.cdb.ebi.ac.uk/\"";
+
+        // Captured live on 2026-12-22, one of each kind, every one a 200: what a paper with no supplements gets (11 of 11), an
+        // unknown PMCID, and an article that is not open.
+        private const string EmptyBean = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><ns4:fullTextXMLBean" + Beans + "/>";
+        private const string SilentError = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><ns4:errorBean" + Beans + "><errCode>0</errCode></ns4:errorBean>";
+
+        private static string ErrorSaying(string message) =>
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><ns4:errorBean" + Beans + "><errCode>0</errCode><errMsg>" + message + "</errMsg></ns4:errorBean>";
+
+        private static IEnumerable<string> ThereIsNone() => new[] { EmptyBean, SilentError, ErrorSaying("Article with id PMC6910996 is not open access one") };
+
+        [TestCaseSource(nameof(ThereIsNone))]
+        public async Task AMessageThatThereIsNoneIsAValueForEitherDownload(string message)
+        {
+            string dir = TempDir();
+            var handler = new StubHandler(_ => Text(message, type: "application/xml"));
+            using var client = new EuropePmcClient(new HttpClient(handler));
+
+            Assert.That((await client.TryDownloadSupplementaryFilesAsync(Open, dir)), Is.EqualTo((false, (string)null!)));
+            Assert.That((await client.TryDownloadFullTextXmlAsync(Open, dir)), Is.EqualTo((false, (string)null!)), "a message is never saved as an article");
+            Assert.That(Directory.GetFiles(dir), Is.Empty);
+            Assert.That(handler.RequestedUris, Has.Count.EqualTo(2), "an answer is not retried");
+        }
+
+        [Test]
+        public async Task AFailureReportedInsideA200IsRetriedAndNotTakenForNoSupplements()
+        {
+            // Captured live on 2026-12-22 for a paper that has supplements.
+            string dir = TempDir();
+            int n = 0;
+            var handler = new StubHandler(_ => ++n == 1 ? Text(ErrorSaying("Failed: HTTP error code: 429"), type: "application/xml") : Bytes(Zip()));
+            using var client = new EuropePmcClient(new HttpClient(handler)) { RetryDelay = (_, _) => Task.CompletedTask };
+
+            var (found, path) = await client.TryDownloadSupplementaryFilesAsync(Open, dir);
+
+            Assert.That(found, Is.True);
+            Assert.That(File.ReadAllBytes(path)[0], Is.EqualTo((byte)'P'));
+            Assert.That(Directory.GetFiles(dir), Is.EqualTo(new[] { path }));
+        }
+
+        [TestCase("Failed: HTTP error code: 429", HttpStatusCode.TooManyRequests)]
+        [TestCase("Failed: HTTP error code: 503", HttpStatusCode.ServiceUnavailable)]
+        public void AFailureReportedInsideA200ThatPersistsIsAnOutage(string message, HttpStatusCode status)
+        {
+            var handler = new StubHandler(_ => Text(ErrorSaying(message), type: "application/xml"));
+            using var client = new EuropePmcClient(new HttpClient(handler)) { MaxRetries = 2, RetryDelay = (_, _) => Task.CompletedTask };
+
+            var e = Assert.ThrowsAsync<HttpRequestException>(() => client.TryDownloadSupplementaryFilesAsync(Open, TempDir()));
+
+            Assert.That(e!.StatusCode, Is.EqualTo(status));
+            Assert.That(ServiceFailure.IsTransient(e), Is.True);
+            Assert.That(e.Message, Does.Contain(message));
+            Assert.That(handler.RequestedUris, Has.Count.EqualTo(3));
+        }
+
+        [TestCase("Failed: HTTP error code: 403")]
+        [TestCase("Something new")]
+        public void AnyOtherMessageIsAFailureThatNamesIt(string message)
+        {
+            var handler = new StubHandler(_ => Text(ErrorSaying(message), type: "application/xml"));
+            using var client = new EuropePmcClient(new HttpClient(handler));
+
+            var e = Assert.ThrowsAsync<MzLibException>(() => client.TryDownloadSupplementaryFilesAsync(Open, TempDir()));
+
+            Assert.That(e!.Message, Does.Contain(message));
+            Assert.That(handler.RequestedUris, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void ABeanWithContentNotSeenBeforeIsAFailure()
+        {
+            string body = EmptyBean.Replace("/>", "><new>1</new></ns4:fullTextXMLBean>");
+            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text(body, type: "application/xml"))));
+
+            Assert.ThrowsAsync<MzLibException>(() => client.TryDownloadSupplementaryFilesAsync(Open, TempDir()));
+        }
+
+        [Test]
+        public async Task ALongArticleAndAnArticleWithADoctypeAreSavedAsTheyCame()
+        {
+            string dir = TempDir();
+            foreach (string body in new[]
+            {
+                "<!DOCTYPE article PUBLIC \"-//NLM//DTD JATS\" \"JATS-archivearticle1.dtd\"><article><body/></article>",
+                "<article>" + new string('x', 20_000) + "</article>"
+            })
+            {
+                using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text(body, type: "application/xml"))));
+                var (found, path) = await client.TryDownloadFullTextXmlAsync(Open, dir, overwrite: true);
+                Assert.That(found, Is.True);
+                Assert.That(File.ReadAllText(path), Is.EqualTo(body));
+            }
+        }
+
+        [Test]
+        public async Task AMissingSupplementIsAValue()
+        {
+            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text("", HttpStatusCode.NotFound))));
+
+            Assert.That((await client.TryDownloadSupplementaryFilesAsync(Open, TempDir())).Found, Is.False);
+        }
+
+        [Test]
+        public async Task APassingOutageIsRetriedForTheSearchAndForADownload()
+        {
+            int n = 0;
+            var handler = new StubHandler(_ => ++n % 2 == 1 ? Text("", HttpStatusCode.InternalServerError) : Text(n == 2 ? Hit : "<article/>"));
+            var waits = new List<TimeSpan>();
+            using var client = new EuropePmcClient(new HttpClient(handler)) { RetryDelay = (wait, _) => { waits.Add(wait); return Task.CompletedTask; } };
+
+            var (found, article) = await client.TryFindArticleAsync(31836719, "");
+            Assert.That((await client.TryDownloadFullTextXmlAsync(article, TempDir())).Found, Is.True);
+
+            Assert.That(client.MaxRetries, Is.EqualTo(3));
+            Assert.That(waits, Is.EqualTo(new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5) }));
+        }
+
+        [Test]
+        public void ARefusedDownloadIsNotAnOutageAndIsNotRetried()
+        {
+            var handler = new StubHandler(_ => Text("", HttpStatusCode.Forbidden));
+            using var client = new EuropePmcClient(new HttpClient(handler));
+
+            var e = Assert.ThrowsAsync<MzLibException>(() => client.TryDownloadFullTextXmlAsync(Open, TempDir()));
+
+            Assert.That(e!.Message, Does.Contain("failed with status 403").And.Contain("PMC6910996 full text").And.Not.Contain("http"));
+            Assert.That(handler.RequestedUris, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task TwoDownloadsOfOnePaperAtOnceDoNotCollide()
+        {
+            string dir = TempDir();
+            byte[] zip = Zip();
+            for (int round = 0; round < 40; round++) // finishing at the same moment is a matter of chance
+            {
+                using var bothStarted = new Barrier(2);
+                var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MeetingStream(zip, bothStarted)) });
+                using var client = new EuropePmcClient(new HttpClient(handler)) { MaxRetries = 0 };
+
+                var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => client.TryDownloadSupplementaryFilesAsync(Open, dir, overwrite: true))));
+
+                Assert.That(results.Select(r => r.Found), Is.All.True);
+                Assert.That(File.ReadAllBytes(results[0].Path), Is.EqualTo(zip));
+                Assert.That(Directory.GetFiles(dir), Has.Length.EqualTo(1));
+            }
+        }
+
+        /// <summary>Gives its first byte only once the other download has its temporary file open too.</summary>
+        private sealed class MeetingStream(byte[] bytes, Barrier meet) : MemoryStream(bytes)
+        {
+            private bool _met;
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (!_met)
+                    meet.SignalAndWait(TimeSpan.FromSeconds(10));
+                _met = true;
+                return new ValueTask<int>(base.Read(buffer.Span));
+            }
+        }
+
+        // ---- finding the paper ---------------------------------------------------
+
+        private static string[] Queries(StubHandler handler) =>
+            handler.RequestedUris.Select(u => Uri.UnescapeDataString(u.Split("query=")[1])).ToArray();
+
+        [Test]
+        public async Task ADoiIsSearchedWhenThePubMedIdFindsNothing()
+        {
+            var handler = new StubHandler(r => Text(r.RequestUri!.ToString().Contains("EXT_ID") ? NoHit : Hit));
+            using var client = new EuropePmcClient(new HttpClient(handler));
+
+            var (found, article) = await client.TryFindArticleAsync(99, "10.1038/s41597-019-0317-x");
+
+            Assert.That((found, article.PmcId), Is.EqualTo((true, "PMC6910996")));
+            Assert.That(Queries(handler), Is.EqualTo(new[] { "EXT_ID:99 AND SRC:MED", "DOI:\"10.1038/s41597-019-0317-x\"" }));
+        }
+
+        [Test]
+        public async Task ADoiIsNotSearchedWhenThePubMedIdFindsThePaper_NorWhenThereIsNone()
+        {
+            var handler = new StubHandler(_ => Text(Hit));
+            using (var client = new EuropePmcClient(new HttpClient(handler)))
+                await client.TryFindArticleAsync(31836719, "10.1038/s41597-019-0317-x");
+            Assert.That(Queries(handler), Has.Length.EqualTo(1));
+
+            handler = new StubHandler(_ => Text(NoHit));
+            using (var client = new EuropePmcClient(new HttpClient(handler)))
+                Assert.That((await client.TryFindArticleAsync(99, "")).Found, Is.False);
+            Assert.That(Queries(handler), Has.Length.EqualTo(1));
+        }
+
+        [TestCase("https://doi.org/10.1038/x")]
+        [TestCase("http://dx.doi.org/10.1038/x")]
+        [TestCase(" HTTPS://DOI.ORG/10.1038/x ")]
+        [TestCase("doi:10.1038/x")]
+        [TestCase("DOI: 10.1038/x")]
+        [TestCase("10.1038/x")]
+        public async Task ADoiIsSearchedBareHoweverItIsWritten(string doi)
+        {
+            var handler = new StubHandler(_ => Text(Hit));
+            using var client = new EuropePmcClient(new HttpClient(handler));
+
+            await client.TryFindArticleAsync(0, doi);
+
+            Assert.That(Queries(handler), Is.EqualTo(new[] { "DOI:\"10.1038/x\"" }));
+        }
+
+        [Test]
+        public void ADoiThatIsOnlyAPrefixIsNoDoi()
+        {
+            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text(Hit))));
+            Assert.ThrowsAsync<ArgumentException>(() => client.TryFindArticleAsync(0, "https://doi.org/"));
+        }
+
+        [Test]
+        public async Task AHitWithAPmcIdIsPreferredToOneWithout()
+        {
+            const string both = """{"resultList":{"result":[{"pmid":"1","title":"first"},{"pmid":"1","pmcid":"PMC2","title":"second"}]}}""";
+            using var client = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text(both))));
+            Assert.That((await client.TryFindArticleAsync(1, "")).Article.PmcId, Is.EqualTo("PMC2"));
+
+            using var none = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text(both.Replace("\"pmcid\":\"PMC2\",", "")))));
+            Assert.That((await none.TryFindArticleAsync(1, "")).Article.Title, Is.EqualTo("first"));
+        }
+
+        [Test]
+        public async Task TheAbstractIsGivenAsEuropePmcWritesIt()
+        {
+            const string text = "<h4>Background</h4>About 10<sup>6</sup> cells.";
+            var handler = new StubHandler(_ => Text(Hit.Replace("\"journalTitle\"", "\"abstractText\":\"" + text + "\",\"journalTitle\"")));
+            using (var client = new EuropePmcClient(new HttpClient(handler)))
+                Assert.That((await client.TryFindArticleAsync(31836719, "")).Article.Abstract, Is.EqualTo(text));
+            Assert.That(handler.RequestedUris.Single(), Does.Contain("resultType=core"), "the shorter answer has no abstract");
+
+            using var without = new EuropePmcClient(new HttpClient(new StubHandler(_ => Text(Hit))));
+            Assert.That((await without.TryFindArticleAsync(31836719, "")).Article.Abstract, Is.Empty);
         }
 
         [Test]
@@ -416,6 +658,9 @@ namespace Test.DatabaseTests
         }
 
         [TestCase("PMC1/../../x")]
+        [TestCase("PMC1\\x")]
+        [TestCase("PMC1\n")]
+        [TestCase("31836719")]
         [TestCase("..")]
         public void APmcIdThatIsAPathIsRefusedBeforeAnyRequest(string pmcId)
         {
@@ -453,7 +698,7 @@ namespace Test.DatabaseTests
         {
             string dir = TempDir();
             var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(4)) });
-            using var client = new EuropePmcClient(new HttpClient(handler)) { BodyStallTimeout = TimeSpan.FromMilliseconds(200) };
+            using var client = new EuropePmcClient(new HttpClient(handler)) { BodyStallTimeout = TimeSpan.FromMilliseconds(200), MaxRetries = 0 };
 
             var e = Assert.ThrowsAsync<HttpRequestException>(() => client.TryDownloadFullTextXmlAsync(Open, dir));
 
@@ -496,11 +741,28 @@ namespace Test.DatabaseTests
         {
             await ExternalServiceTestHelper.RunAsync("Europe PMC", async () =>
             {
-                using var client = new EuropePmcClient();
+                using var client = new EuropePmcClient { MaxRetries = 0 };
                 var (found, article) = await client.TryFindArticleAsync(31836719, "");
                 Assert.That(found, Is.True);
                 Assert.That(article.PmcId, Is.EqualTo("PMC6910996"));
                 Assert.That(article.HasFullText, Is.True);
+
+                // A closed paper: its abstract is all Europe PMC can give.
+                (_, EuropePmcArticle closed) = await client.TryFindArticleAsync(33296138, "");
+                Assert.That(closed.Abstract, Is.Not.Empty);
+            });
+        }
+
+        /// <summary>Europe PMC's answer for "none" is a message inside a 200. If its form changes, the client must be taught the new one.</summary>
+        [Test]
+        public async Task ALivePaperWithNoSupplementsSaysSoInAWayTheClientKnows()
+        {
+            string dir = Path.Combine(TestContext.CurrentContext.WorkDirectory, "EuropePmcLive_" + Guid.NewGuid().ToString("N"));
+            await ExternalServiceTestHelper.RunAsync("Europe PMC", async () =>
+            {
+                using var client = new EuropePmcClient { MaxRetries = 0 };
+                var article = new EuropePmcArticle { PmcId = "PMC6910996", HasFullText = true };
+                Assert.That((await client.TryDownloadSupplementaryFilesAsync(article, dir)).Found, Is.False);
             });
         }
     }
