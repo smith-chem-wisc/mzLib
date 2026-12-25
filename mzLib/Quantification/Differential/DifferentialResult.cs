@@ -69,9 +69,9 @@ public sealed record DifferentialResult
     // ── Confidence ──
     /// <summary>Standard error of <see cref="Log2Effect"/>.</summary>
     public double? StandardError { get; init; }
-    /// <summary>Lower confidence bound.</summary>
+    /// <summary>Lower confidence bound; negative infinity, written as a blank, when the test has too few degrees of freedom to bound it.</summary>
     public double? CiLow { get; init; }
-    /// <summary>Upper confidence bound.</summary>
+    /// <summary>Upper confidence bound; infinity, written as a blank, when the test has too few degrees of freedom to bound it.</summary>
     public double? CiHigh { get; init; }
     /// <summary>The interval's level, e.g. 0.95.</summary>
     public double? CiLevel { get; init; }
