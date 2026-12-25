@@ -76,10 +76,16 @@ namespace Readers
         /// <summary>
         /// The first line's column names, split as <see cref="SplitHeader"/> does. Empty when the file is empty. Only the first
         /// line is read: detection calls this on files that are not Spectronaut's, where a quote that is never closed would
-        /// otherwise take in the whole file.
+        /// otherwise take in the whole file. A Parquet report's columns come under their text names, with a tab.
         /// </summary>
         internal static string[] ReadHeader(string filePath, out char delimiter)
         {
+            if (SpectronautParquet.IsParquet(filePath))
+            {
+                delimiter = '\t';
+                return SpectronautParquet.ReadHeader(filePath);
+            }
+
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream);
             string line = reader.ReadLine() ?? "";
@@ -239,7 +245,7 @@ namespace Readers
         /// <summary>
         /// Reads a Spectronaut report into records with the newest reader failure contract. A missing file throws
         /// <see cref="FileNotFoundException"/>. A file of another grain, a missing core column or any parse failure throws
-        /// <see cref="MzLibException"/> naming the file.
+        /// <see cref="MzLibException"/> naming the file. A .parquet report is read through <see cref="SpectronautParquet"/>.
         /// </summary>
         /// <param name="filePath">The report.</param>
         /// <param name="expected">The grain the calling reader reads.</param>
@@ -266,8 +272,10 @@ namespace Readers
                 if (missing is not null)
                     throw new MzLibException($"{what} '{filePath}' has no {missing} column.");
 
-                using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var reader = new StreamReader(stream);
+                // A Parquet report (Spectronaut 20 and later) is read as the text it mirrors
+                using TextReader reader = SpectronautParquet.IsParquet(filePath)
+                    ? SpectronautParquet.OpenAsText(filePath)
+                    : new StreamReader(new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
                 using var csv = new CsvReader(reader, Configuration(delimiter));
                 return collect(csv.GetRecords<T>());
             }

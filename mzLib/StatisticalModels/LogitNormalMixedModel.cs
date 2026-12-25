@@ -728,7 +728,7 @@ namespace StatisticalModels
                 bool unbounded = ridge || Math.Abs(ml.Beta[j]) >= bound;
                 if (!unbounded)
                 {
-                    double critical = double.IsNaN(df) ? 3.841458820694124 : Math.Pow(StudentT.InvCDF(0, 1, df, 0.975), 2);
+                    double critical = double.IsNaN(df) ? 3.841458820694124 : Math.Pow(StudentTDistribution.Quantile(0.975, df), 2);
                     unbounded = ReachesTheLikelihoodRegion(Reduced(data, j, (ml.Beta[j] < 0 ? -1 : 1) * bound), logSigmaGiven, start,
                         ml.Objective, critical);
                 }
