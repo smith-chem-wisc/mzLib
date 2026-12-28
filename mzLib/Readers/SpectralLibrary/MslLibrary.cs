@@ -1602,7 +1602,8 @@ public sealed class MslLibrary : IDisposable
 	///   nothing). Three options are fitted to Prosit 2025 iRT by default: the length corrections
 	///   (<see cref="MslRetentionTimeUpdateOptions.PredictionOffsetByLength"/>) and the tiebreak thresholds
 	///   (<see cref="MslRetentionTimeUpdateOptions.TiebreakFarFromPrediction"/>,
-	///   <see cref="MslRetentionTimeUpdateOptions.TiebreakNearPrediction"/>). With another predictor, set them for it.
+	///   <see cref="MslRetentionTimeUpdateOptions.TiebreakNearPrediction"/>). With another predictor, set them for it;
+	///   for ChronologerPtm on the Biognosys kit's iRT, pass <see cref="MslRetentionTimeUpdateOptions.ChronologerPtmIrt"/>.
 	/// </param>
 	/// <param name="outputPath">Destination of the updated library. Created or overwritten.</param>
 	/// <param name="predictLongPeptideIrt">

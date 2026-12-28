@@ -546,6 +546,47 @@ public sealed class TestMslRetentionTimeUpdate
 		Assert.That(farther.Challenged, Is.EqualTo(1));
 	}
 
+	[Test]
+	public void ThePresetForChronologerPtm_StrikesASingleRunTimeTheDefaultsAccept()
+	{
+		// Predicted exactly, and seen in one run 13.5 iRT away: within Prosit 2025's tolerance (15), beyond ChronologerPtm's
+		const string single = "SINGLERUNAGREEK";
+		var predictor = new Predictor { Known = { [single] = 44.0 - PredictionError(single) } };
+		var runs = Dataset(onlyInRun0: new() { [single] = 57.5 });
+		MslLibraryEntry Run(MslRetentionTimeUpdateOptions options) =>
+			Update(Library(Entry(single)), runs, predictor, options: options).Entries[single];
+
+		Assert.That(Run(new MslRetentionTimeUpdateOptions()).RtStatus, Is.EqualTo(ObservedOnce));
+		MslLibraryEntry struck = Run(MslRetentionTimeUpdateOptions.ChronologerPtmIrt);
+		Assert.That(struck.RtStatus, Is.EqualTo(Challenged));
+		Assert.That(struck.RtStruckByPrediction, Is.True);
+		Assert.That(struck.RetentionTime, Is.EqualTo(57.5).Within(1.0), "the measured time is kept");
+	}
+
+	[Test]
+	public void ThePresetForChronologerPtm_ChangesOnlyTheThresholdsInIrt()
+	{
+		var defaults = new MslRetentionTimeUpdateOptions();
+		var preset = MslRetentionTimeUpdateOptions.ChronologerPtmIrt;
+
+		// Counts and shares do not depend on the scale or the predictor
+		Assert.That((preset.AnchorsPerRun, preset.MinimumAnchors, preset.DatasetDisagreementLimit, preset.VoidFraction),
+			Is.EqualTo((defaults.AnchorsPerRun, defaults.MinimumAnchors, defaults.DatasetDisagreementLimit, defaults.VoidFraction)));
+
+		// The kit's scale is the shorter one (its 0 and 100 are 113 apart on Prosit 2025's), so every distance is smaller
+		foreach (var distance in new Func<MslRetentionTimeUpdateOptions, double>[]
+		{
+			o => o.MaxResidualSd, o => o.AgreementTolerance, o => o.StrongDisagreement, o => o.PredictionTolerance,
+			o => o.LongPeptidePredictionTolerance, o => o.DoublePeakGap, o => o.StreakSpan,
+			o => o.TiebreakFarFromPrediction, o => o.TiebreakNearPrediction,
+		})
+			Assert.That(distance(preset), Is.LessThan(distance(defaults)));
+		Assert.That(preset.PredictionOffsetByLength, Has.Count.EqualTo(5));
+		Assert.That(preset.PredictionOffsetByLength.Select(Math.Abs), Is.All.LessThan(1.5), "ChronologerPtm has little bias with length");
+		Assert.That(() => ((IList<double>)preset.PredictionOffsetByLength)[0] = 0, Throws.TypeOf<NotSupportedException>(),
+			"the shared preset cannot be changed");
+	}
+
 	// ── Stored times in run minutes ────────────────────────────────────────────
 
 	/// <summary>

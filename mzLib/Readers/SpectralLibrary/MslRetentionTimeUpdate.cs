@@ -39,7 +39,7 @@ public sealed record MslRunObservations(string RunName, IReadOnlyList<MslRunPsm>
 /// measured and tested on PXReprise's rat, mouse and human library chains (2026-11), with Prosit 2025 iRT
 /// as the predictor. Three of them depend on that predictor: <see cref="PredictionOffsetByLength"/>,
 /// <see cref="TiebreakFarFromPrediction"/> and <see cref="TiebreakNearPrediction"/>. With another
-/// predictor, set them for it.
+/// predictor, set them for it; for ChronologerPtm on the Biognosys kit's iRT, use <see cref="ChronologerPtmIrt"/>.
 /// </summary>
 /// <param name="AnchorsPerRun">Calibration anchors chosen per run (fewer when the run has fewer candidates).</param>
 /// <param name="MinimumAnchors">A run calibrated on fewer anchors than this contributes no times.</param>
@@ -74,6 +74,33 @@ public sealed record MslRetentionTimeUpdateOptions(
 	/// </summary>
 	public static IReadOnlyList<double> Prosit2025PredictionOffsetByLength { get; } =
 		Array.AsReadOnly(new[] { -3.54, 0.35, 2.39, 4.90, 4.91 });
+
+	/// <summary>
+	/// The thresholds for ChronologerPtm on the Biognosys kit's iRT
+	/// (<see cref="Chromatography.RetentionTimePrediction.Chronologer.ChronologerRetentionTimePredictor.CreatePtmOnIrtScale"/>)
+	/// as the predictor, for long peptides too. The defaults are distances on Prosit 2025's iRT, a longer scale (it puts the
+	/// kit's 0 and 100 at 24 and 137) with a less accurate predictor.
+	/// <para>
+	/// Measured on 775 unlabelled runs of 25 datasets the model was not trained on. Each tolerance accepts the same share of
+	/// times as the default does with Prosit 2025 on the same runs; <see cref="LongPeptidePredictionTolerance"/> takes
+	/// <see cref="PredictionTolerance"/>'s share, as Prosit 2025 stops at 30 residues. <see cref="MaxResidualSd"/>,
+	/// <see cref="DoublePeakGap"/> and <see cref="StreakSpan"/> are scaled by the ratio of the two models' calibrations. The
+	/// counts and shares are the defaults.
+	/// </para>
+	/// </summary>
+	public static MslRetentionTimeUpdateOptions ChronologerPtmIrt { get; } = new(
+		MaxResidualSd: 7.9,
+		AgreementTolerance: 5.9,
+		StrongDisagreement: 10.5,
+		PredictionTolerance: 11.7,
+		LongPeptidePredictionTolerance: 19.2,
+		DoublePeakGap: 2.6,
+		StreakSpan: 4.3)
+	{
+		PredictionOffsetByLength = Array.AsReadOnly(new[] { -0.52, 0.01, 0.06, 0.58, 0.98 }),
+		TiebreakFarFromPrediction = 11.5,
+		TiebreakNearPrediction = 3.6,
+	};
 
 	/// <summary>
 	/// Added to a predicted iRT to give the expected measured iRT, one value per base-length bin (7-10, 11-15,
