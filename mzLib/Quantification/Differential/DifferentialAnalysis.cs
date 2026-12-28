@@ -516,7 +516,9 @@ public static class DifferentialAnalysis
                 even: _isobaric && normalization != SharedPeptideNormalization.None);
             features = summary.Features;
             _structure = summary.Structure;
-            foreach (string group in summary.InParts)
+            // A stratum with no comparison (one group, say) has no rows, and a decision about a protein must name one.
+            bool compares = contrasts.Count > 0;
+            foreach (string group in compares ? summary.InParts : [])
                 Decide(DifferentialDecisionRules.SeparateParts, stratum, group, null, "no chain of shared peptides links all its samples",
                     "each linked set of samples summarized alone; sets are not compared with each other");
             if (summary.Averaged.Count > 0)
@@ -533,7 +535,7 @@ public static class DifferentialAnalysis
 
             var tested = TestedColumns(design, contrasts.Where(c => c.Estimability == AnalysisDesign.Estimable).Select(c => c.Contrast));
             var plans = new List<FeaturePlan>();
-            foreach (string group in included)
+            foreach (string group in compares ? included : [])
                 plans.Add(Plan(design, contrasts, group, features.GetValueOrDefault(group), groupInfo[group], tested));
 
             FitAndModerate(design, contrasts, plans, tested, normalization);
