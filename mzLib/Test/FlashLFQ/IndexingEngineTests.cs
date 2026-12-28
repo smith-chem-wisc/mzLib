@@ -527,7 +527,7 @@ namespace Test.FlashLFQ
         /// </summary>
         [Test]
         [TestCase(500.0)]
-        [TestCase(500.0099)] // the peaks fall in different bins
+        [TestCase(500.0035)] // the small peak and the peptide's own fall in different bins
         public static void TallestWithinTakesTheTallestPeakInsideItsToleranceOnly(double target)
         {
             double small = target * (1 + 1e-6), own = target * (1 + 5e-6), outside = target * (1 + 15e-6);
@@ -549,8 +549,8 @@ namespace Test.FlashLFQ
         public static void TallestWithinFallsBackToTheClosestPeak()
         {
             const double target = 500.0;
-            double near = target * (1 + 12e-6), far = target * (1 + 18e-6), tieClose = target * (1 - 2e-6), tieFar = target * (1 + 6e-6);
-            var engine = PeakIndexingEngine.InitializeIndexingEngine(ScansOf(2, s => s == 0 ? new[] { (near, 1e4), (far, 1e6) } : new[] { (tieClose, 1e5), (tieFar, 1e5) }))!;
+            double near = target * (1 + 12e-6), far = target * (1 + 18e-6), tieFar = target * (1 - 6e-6), tieClose = target * (1 + 2e-6);
+            var engine = PeakIndexingEngine.InitializeIndexingEngine(ScansOf(2, s => s == 0 ? new[] { (near, 1e4), (far, 1e6) } : new[] { (tieFar, 1e5), (tieClose, 1e5) }))!;
 
             var xic = engine.GetXicByScanIndex(target, 0, new PpmTolerance(20), 1, tallestWithin: new PpmTolerance(10));
 
