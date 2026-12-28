@@ -600,12 +600,14 @@ namespace FlashLFQ
                                 continue;
                             }
 
-                            // get XIC (peakfinding)
+                            // get XIC (peakfinding). A crowded MS1 scan (a whole timsTOF frame) often holds a small peak closer to
+                            // the target than the peptide's own, so the most intense peak within the tolerance is the one traced
                             List<IIndexedPeak> xic = IndexingEngineDictionary[fileInfo].GetXic(
                                     identification.PeakfindingMass.ToMz(chargeState),
                                     identification.Ms2RetentionTimeInMinutes,
                                     peakfindingTol,
-                                    MissedScansAllowed)
+                                    MissedScansAllowed,
+                                    tallestWithin: ppmTolerance)
                                 .OrderBy(p => p.RetentionTime)
                                 .ToList();
                             
@@ -1380,7 +1382,7 @@ namespace FlashLFQ
                 for (int j = start.ZeroBasedScanIndex; j <= end.ZeroBasedScanIndex; j++)
                 {
                     IIndexedPeak peak = IndexingEngineDictionary[acceptorFile]
-                        .GetIndexedPeak(donorIdentification.PeakfindingMass.ToMz(z), j, fileSpecificTol);
+                        .GetIndexedPeak(donorIdentification.PeakfindingMass.ToMz(z), j, fileSpecificTol, tallestWithin: fileSpecificTol);
                     if (peak != null)
                         chargeXic.Add(peak);
                 }
@@ -1431,7 +1433,7 @@ namespace FlashLFQ
 
             // Grab the first scan/envelope from charge envelopes. This should be the most intense envelope in the list
             IsotopicEnvelope seedEnv = chargeEnvelopes.First();
-            var xic = IndexingEngineDictionary[acceptorFile].GetXic(donorId.PeakfindingMass.ToMz(z), seedEnv.IndexedPeak.RetentionTime, mbrTol, MissedScansAllowed);
+            var xic = IndexingEngineDictionary[acceptorFile].GetXic(donorId.PeakfindingMass.ToMz(z), seedEnv.IndexedPeak.RetentionTime, mbrTol, MissedScansAllowed, tallestWithin: mbrTol);
             List<IsotopicEnvelope> bestChargeEnvelopes = GetIsotopicEnvelopes(xic, donorId, z, acceptorFile);
             acceptorPeak.IsotopicEnvelopes.AddRange(bestChargeEnvelopes);
             acceptorPeak.CalculateIntensityForThisFeature(FlashParams.Integrate);
