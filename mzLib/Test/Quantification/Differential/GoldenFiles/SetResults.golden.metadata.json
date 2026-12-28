@@ -1,0 +1,465 @@
+{
+  "definition_version": "DEF-DIFF-SET v2",
+  "freeze": "hypotheses-t",
+  "tests_sha256": "309bc10b0f895d50f03766feae3e538457f78a2610d4bf24ed1f556ce7334ca6",
+  "software": [
+    {
+      "name": "caller",
+      "version": "1.2.3"
+    },
+    {
+      "name": "mzLib",
+      "version": "9.9.9"
+    }
+  ],
+  "analyses": [
+    {
+      "dataset": "D1",
+      "quant_basis": "msms_only",
+      "analysis_id": "D1-msms_only",
+      "inputs": [
+        {
+          "role": "protein_database",
+          "file": "D1.xml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "dataset": "D1",
+      "quant_basis": "mbr_kept",
+      "analysis_id": "D1-mbr_kept",
+      "inputs": [
+        {
+          "role": "protein_database",
+          "file": "D1.xml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "dataset": "D2",
+      "quant_basis": "msms_only",
+      "analysis_id": "D2-msms_only",
+      "inputs": [
+        {
+          "role": "protein_database",
+          "file": "D2.xml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "dataset": "D2",
+      "quant_basis": "mbr_kept",
+      "analysis_id": "D2-mbr_kept",
+      "inputs": [
+        {
+          "role": "protein_database",
+          "file": "D2.xml",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "header_style": "machine",
+    "alpha": 0.05,
+    "default_margin_log2": 0.5,
+    "default_attenuation_fraction": 0.5,
+    "complete_minimum_samples_per_side": 2,
+    "complete_minimum_share_per_side": 0.5,
+    "minimum_tested_members": 3,
+    "maturation_note_prefix": "MATURATION CONTRAST"
+  },
+  "families": [
+    {
+      "quant_basis": "msms_only",
+      "family": "aging",
+      "size": 6,
+      "supported": 3,
+      "bb_level": 0.025000000000000005
+    },
+    {
+      "quant_basis": "msms_only",
+      "family": "maturation",
+      "size": 1,
+      "supported": 1
+    },
+    {
+      "quant_basis": "mbr_kept",
+      "family": "aging",
+      "size": 6,
+      "supported": 3,
+      "bb_level": 0.025000000000000005
+    },
+    {
+      "quant_basis": "mbr_kept",
+      "family": "maturation",
+      "size": 1,
+      "supported": 1
+    }
+  ],
+  "row_count": {
+    "results": 30,
+    "dataset_by_verdict": {
+      "contradicted": 2,
+      "not_informative": 12,
+      "not_run": 2,
+      "not_testable": 2,
+      "supported": 10
+    },
+    "pooled_by_verdict": {
+      "supported": 2
+    },
+    "members": 106,
+    "members_by_state": {
+      "incomplete": 2,
+      "no_group": 6,
+      "not_in_rowset:contaminant": 2,
+      "seen_one_side:denominator": 4,
+      "seen_one_side:numerator": 2,
+      "shared_group": 6,
+      "tested": 70,
+      "too_few": 4,
+      "unmapped": 4
+    }
+  },
+  "result_columns": [
+    {
+      "machine": "definition_id",
+      "human": "Definition ID"
+    },
+    {
+      "machine": "tests_sha256",
+      "human": "Tests SHA-256"
+    },
+    {
+      "machine": "freeze",
+      "human": "Freeze"
+    },
+    {
+      "machine": "hypothesis_id",
+      "human": "Hypothesis"
+    },
+    {
+      "machine": "kind",
+      "human": "Kind"
+    },
+    {
+      "machine": "prediction",
+      "human": "Prediction"
+    },
+    {
+      "machine": "level",
+      "human": "Level"
+    },
+    {
+      "machine": "dataset",
+      "human": "Dataset"
+    },
+    {
+      "machine": "stratum",
+      "human": "Stratum"
+    },
+    {
+      "machine": "contrast_label",
+      "human": "Contrast"
+    },
+    {
+      "machine": "numerator",
+      "human": "Numerator"
+    },
+    {
+      "machine": "denominator",
+      "human": "Denominator"
+    },
+    {
+      "machine": "contexts",
+      "human": "Contexts"
+    },
+    {
+      "machine": "contrast_kind",
+      "human": "Contrast Kind"
+    },
+    {
+      "machine": "independence",
+      "human": "Independence"
+    },
+    {
+      "machine": "post_hoc",
+      "human": "Post Hoc"
+    },
+    {
+      "machine": "quant_basis",
+      "human": "Quantification Basis"
+    },
+    {
+      "machine": "set_log2_effect",
+      "human": "Set Log2 Effect"
+    },
+    {
+      "machine": "se",
+      "human": "Standard Error"
+    },
+    {
+      "machine": "df",
+      "human": "Degrees of Freedom"
+    },
+    {
+      "machine": "df_method",
+      "human": "DF Method"
+    },
+    {
+      "machine": "ci90_low",
+      "human": "90% CI Lower"
+    },
+    {
+      "machine": "ci90_high",
+      "human": "90% CI Upper"
+    },
+    {
+      "machine": "margin_log2",
+      "human": "Margin (Log2)"
+    },
+    {
+      "machine": "attenuation_fraction",
+      "human": "Attenuation Fraction"
+    },
+    {
+      "machine": "mrna_log2_mean",
+      "human": "mRNA Log2 Mean"
+    },
+    {
+      "machine": "bound",
+      "human": "Tested Bound"
+    },
+    {
+      "machine": "p_value",
+      "human": "P-Value"
+    },
+    {
+      "machine": "p_adjusted",
+      "human": "Adjusted P-Value"
+    },
+    {
+      "machine": "in_family",
+      "human": "In Family"
+    },
+    {
+      "machine": "family",
+      "human": "Family"
+    },
+    {
+      "machine": "family_size",
+      "human": "Family Size"
+    },
+    {
+      "machine": "bb_level",
+      "human": "Benjamini-Bogomolov Level"
+    },
+    {
+      "machine": "smallest_margin_passed",
+      "human": "Smallest Margin Passed"
+    },
+    {
+      "machine": "verdict",
+      "human": "Verdict"
+    },
+    {
+      "machine": "verdict_detail",
+      "human": "Verdict Detail"
+    },
+    {
+      "machine": "n_members",
+      "human": "Members"
+    },
+    {
+      "machine": "n_tested",
+      "human": "Members Tested"
+    },
+    {
+      "machine": "n_seen_numerator_only",
+      "human": "Seen In Numerator Only"
+    },
+    {
+      "machine": "n_seen_denominator_only",
+      "human": "Seen In Denominator Only"
+    },
+    {
+      "machine": "n_one_side_agree",
+      "human": "One-Side Agreeing"
+    },
+    {
+      "machine": "n_one_side_disagree",
+      "human": "One-Side Disagreeing"
+    },
+    {
+      "machine": "n_too_few",
+      "human": "Members With Too Few Values"
+    },
+    {
+      "machine": "n_incomplete",
+      "human": "Members Incomplete"
+    },
+    {
+      "machine": "n_shared_group",
+      "human": "Members In A Shared Group"
+    },
+    {
+      "machine": "n_no_group",
+      "human": "Members With No Group"
+    },
+    {
+      "machine": "n_not_in_rowset",
+      "human": "Members Not In The Row Set"
+    },
+    {
+      "machine": "n_unmapped",
+      "human": "Members Unmapped"
+    },
+    {
+      "machine": "n_datasets_pooled",
+      "human": "Datasets Pooled"
+    },
+    {
+      "machine": "tau2",
+      "human": "Between-Dataset Variance"
+    },
+    {
+      "machine": "n_datasets_agree",
+      "human": "Datasets Agreeing"
+    },
+    {
+      "machine": "p_supported_in_2",
+      "human": "P (Supported In At Least 2)"
+    },
+    {
+      "machine": "model_used",
+      "human": "Model Used"
+    },
+    {
+      "machine": "n_peptides",
+      "human": "Peptides"
+    },
+    {
+      "machine": "n_observations",
+      "human": "Protein-Sample Values"
+    },
+    {
+      "machine": "normalization",
+      "human": "Normalization"
+    },
+    {
+      "machine": "method_version",
+      "human": "Method Version"
+    }
+  ],
+  "member_columns": [
+    {
+      "machine": "definition_id",
+      "human": "Definition ID"
+    },
+    {
+      "machine": "tests_sha256",
+      "human": "Tests SHA-256"
+    },
+    {
+      "machine": "hypothesis_id",
+      "human": "Hypothesis"
+    },
+    {
+      "machine": "prediction",
+      "human": "Prediction"
+    },
+    {
+      "machine": "member",
+      "human": "Member"
+    },
+    {
+      "machine": "dataset",
+      "human": "Dataset"
+    },
+    {
+      "machine": "stratum",
+      "human": "Stratum"
+    },
+    {
+      "machine": "contrast_label",
+      "human": "Contrast"
+    },
+    {
+      "machine": "contexts",
+      "human": "Contexts"
+    },
+    {
+      "machine": "contrast_kind",
+      "human": "Contrast Kind"
+    },
+    {
+      "machine": "quant_basis",
+      "human": "Quantification Basis"
+    },
+    {
+      "machine": "post_hoc",
+      "human": "Post Hoc"
+    },
+    {
+      "machine": "member_accessions_used",
+      "human": "Member Accessions"
+    },
+    {
+      "machine": "member_state",
+      "human": "Member State"
+    },
+    {
+      "machine": "protein_group",
+      "human": "Protein Group"
+    },
+    {
+      "machine": "group_genes",
+      "human": "Group Genes"
+    },
+    {
+      "machine": "other_groups",
+      "human": "Other Groups"
+    },
+    {
+      "machine": "in_set_estimate",
+      "human": "In Set Estimate"
+    },
+    {
+      "machine": "stat1_log2_effect",
+      "human": "STAT1 Log2 Effect"
+    },
+    {
+      "machine": "stat1_se",
+      "human": "STAT1 Standard Error"
+    },
+    {
+      "machine": "stat1_df",
+      "human": "STAT1 Degrees of Freedom"
+    },
+    {
+      "machine": "stat1_status",
+      "human": "STAT1 Status"
+    },
+    {
+      "machine": "n_samples_numerator",
+      "human": "Numerator Samples With Value"
+    },
+    {
+      "machine": "n_samples_denominator",
+      "human": "Denominator Samples With Value"
+    },
+    {
+      "machine": "n_samples_total",
+      "human": "Samples In Contrast"
+    },
+    {
+      "machine": "mrna_log2",
+      "human": "mRNA Log2"
+    }
+  ],
+  "cleaned_text_cells": 0
+}

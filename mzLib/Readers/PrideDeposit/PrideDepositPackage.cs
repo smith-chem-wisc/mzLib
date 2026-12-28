@@ -20,9 +20,10 @@ namespace Readers
     /// <c>.raw</c> an mzID names directly also gets an mzML peak list, because PRIDE cannot link identifications to
     /// spectra inside a vendor file. A peak list is copied. An mzID is copied as <c>.mzid</c> with its spectra and database
     /// locations pointed at the deposited files, and every spectrum it cites is checked against that peak list. A FASTA is
-    /// deposited uncompressed. The SDRF is copied, with its data-file cells renamed when a raw file's name changed. The
-    /// analysis folders go into one zip, without the spectra files, the files deposited on their own and the files of
-    /// a package built into them earlier.</para>
+    /// deposited uncompressed. The SDRF is copied, with a data-file cell changed where the deposit holds its raw data under
+    /// another name (<c>small.RAW</c> as <c>small.raw</c>, a Bruker <c>run1.d</c> as <c>run1.d.zip</c>). The analysis folders
+    /// go into one zip, without the spectra files, the files deposited on their own and the files of a package built into
+    /// them earlier.</para>
     /// <para>The package is built in a sibling folder and moved into place only when complete, so a failed build leaves no
     /// half package behind. It never builds over an existing package.</para>
     /// </remarks>
@@ -299,15 +300,16 @@ namespace Readers
                         return new(mzml, AsMzml: true);
                     }
                 }
-                reason = CompressedRawOf(fileName) is { } held
+                reason = CompressedRawsOf(fileName).FirstOrDefault() is { } held
                     ? $"which the deposit holds as '{held.DepositedName}', a form mzLib does not write as mzML for a deposit yet (only Thermo .raw), so"
                     : "which is not in the deposit (neither a raw file nor a peak list given), so";
                 return null;
             }
 
-            /// <summary>The raw input that is this spectra file or folder compressed (run1.d.zip for run1.d), or null.</summary>
-            private Planned? CompressedRawOf(string fileName) =>
-                CompressedEndings.Select(x => byInputName.GetValueOrDefault(fileName + x)).FirstOrDefault(p => p?.Role == Role.Raw);
+            /// <summary>The raw inputs that are this spectra file or folder compressed (run1.d.zip for run1.d).</summary>
+            private List<Planned> CompressedRawsOf(string fileName) =>
+                CompressedEndings.Select(x => byInputName.GetValueOrDefault(fileName + x)).OfType<Planned>()
+                    .Where(p => p.Role == Role.Raw).ToList();
 
             private string DatabaseNameOf(string fileName)
             {
@@ -409,35 +411,43 @@ namespace Readers
                 string target = Path.Combine(staging, planned.DepositedName);
                 var document = new SdrfDocument(planned.Path);
                 document.LoadResults();
-                int dataFile = document.Header.IndexOf(SdrfFacts.DataFileColumn);
-                bool rename = dataFile >= 0 && renamedRaws.Count > 0
-                    && document.Results.Any(r => dataFile < r.Cells.Count && renamedRaws.ContainsKey(r.Cells[dataFile]));
-                if (!rename)
+                var renames = document.Results.SelectMany(r => r.All(SdrfFacts.DataFileColumn)).Distinct()
+                    .Select(cell => (Cell: cell, Deposited: DepositedDataFileName(cell))).Where(r => r.Deposited != null)
+                    .ToDictionary(r => r.Cell, r => r.Deposited!, StringComparer.Ordinal);
+                if (renames.Count == 0)
                 {
                     Record(staging, planned.DepositedName, planned.Path,
                         planned.DepositedName == name ? "copied" : $"renamed from {name}", CopyAndHash(planned.Path, target, false));
                     return;
                 }
 
-                var renamed = new List<string>();
                 document.Results = document.Results.Select(row =>
                 {
                     var cells = row.Cells.ToList();
                     foreach (int i in document.Header.IndexesOf(SdrfFacts.DataFileColumn))
                     {
-                        if (i < cells.Count && renamedRaws.TryGetValue(cells[i], out var deposited))
-                        {
-                            renamed.Add(cells[i]);
-                            cells[i] = deposited;
-                        }
+                        if (i < cells.Count && renames.TryGetValue(cells[i], out var deposited)) cells[i] = deposited;
                     }
                     return new SdrfRow(document.Header, cells);
                 }).ToList();
                 document.WriteResults(target, out _);
                 Add(PrideCheckSeverity.Info, "sdrf_data_file_renamed", planned.DepositedName,
-                    $"The SDRF's {SdrfFacts.DataFileColumn} names {string.Join(", ", renamed.Distinct().Select(n => $"'{n}'"))} by "
-                    + "the deposited names, as the raw files were renamed.");
+                    $"The SDRF's {SdrfFacts.DataFileColumn} now gives the names the deposit holds its raw data by: "
+                    + string.Join(", ", renames.Take(5).Select(r => $"'{r.Key}' is '{r.Value}'")) + (renames.Count > 5 ? ", ..." : "") + ".");
                 Record(staging, planned.DepositedName, planned.Path, "copied, data-file cells renamed", PrideSubmissionCheck.Sha1Hex(target, token));
+            }
+
+            /// <summary>
+            /// The name the deposit holds an SDRF data-file cell's raw data by, when it is not the cell's own: a renamed raw
+            /// file's, or a compressed one's (run1.d.zip for run1.d). Null leaves the cell alone: the deposit holds that very
+            /// name, holds no such raw data, or holds it compressed twice, when nothing says which one the cell means.
+            /// </summary>
+            private string? DepositedDataFileName(string cell)
+            {
+                if (renamedRaws.TryGetValue(cell, out var renamed)) return renamed;
+                if (depositedNames.Contains(cell)) return null;
+                var held = CompressedRawsOf(cell);
+                return held.Count == 1 ? held[0].DepositedName : null;
             }
 
             /// <summary>
@@ -457,7 +467,11 @@ namespace Readers
                         + "deposit a search by a release, which readers can get and run.");
                 var deposited = new HashSet<string>(files.Select(f => f.Name), StringComparer.Ordinal);
                 var absent = sdrf.DataFiles.Where(n => !deposited.Contains(n)).ToList();
-                string Named(string n) => $"'{n}'" + (CompressedRawOf(n) is { } held ? $" (it holds '{held.DepositedName}')" : "");
+                string Named(string n)
+                {
+                    var held = CompressedRawsOf(n);
+                    return $"'{n}'" + (held.Count > 0 ? $" (it holds {string.Join(" and ", held.Select(h => $"'{h.DepositedName}'"))})" : "");
+                }
                 if (absent.Count > 0)
                     Add(PrideCheckSeverity.Warning, "sdrf_data_file", sdrf.FileName,
                         $"The SDRF's {SdrfFacts.DataFileColumn} names {absent.Count} file{(absent.Count == 1 ? "" : "s")} the deposit "

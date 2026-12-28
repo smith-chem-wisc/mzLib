@@ -80,6 +80,7 @@ namespace Test.FileReadingTests
             G("G15", "P77777|P77777-2|P77777-3"),
             G("G16", "P77777-3"),
             G("G17", "Random_P22222_f0"),
+            G("G18", "Random_Q11111_f0|P55555"),
         };
 
         private static readonly string[] None = Array.Empty<string>();
@@ -108,6 +109,7 @@ namespace Test.FileReadingTests
             ["Random_foreign_Q99999"] = new("annotated", new[] { "R-SCE-7001" }),
             ["Random_P11111_f0"] = new("no_reference", None), // in the database, shuffled: its copied references are not its own
             ["Random_P22222_f0"] = new("no_entry", None), // entrapment never borrows its target's rows
+            ["Random_Q11111_f0"] = new("species_not_covered", None), // shuffled too, and no mouse entry carries a reference
             ["CON_P02768"] = new("no_entry", None),
         };
 
@@ -134,6 +136,7 @@ namespace Test.FileReadingTests
             ["G15"] = new("annotated", 3, C(("R-HSA-7701", "P77777-2")), None),
             ["G16"] = new("no_reference", 1, C(), None),
             ["G17"] = new("no_entry", 1, C(), new[] { "Random_P22222_f0" }),
+            ["G18"] = new("species_not_covered", 2, C(), new[] { "Random_Q11111_f0" }),
         };
 
         /// <summary>The stored tables of one database and one search, through files only.</summary>
@@ -152,8 +155,9 @@ namespace Test.FileReadingTests
         /// The catalog view's member join, from the stored tables with equality joins only: whole-entry rows on
         /// annotated_as, isoform rows on sequence_accession, DISTINCT. no_entry when (c) says so; annotated when any row
         /// carries a pathway; otherwise the status of the annotated_as entry, except that an annotated entry gives
-        /// no_reference (D20: its references are scoped to other isoforms), and so does a shuffled_entrapment one:
-        /// entrapment is a label on the member, not its status.
+        /// no_reference (D20: its references are scoped to other isoforms), and a shuffled_entrapment one gives what an
+        /// entry with no reference reads: no_reference when its organism is covered, species_not_covered when not.
+        /// Entrapment is a label on the member, not its status.
         /// </summary>
         internal static Dictionary<string, MemberAnswer> JoinMembers(AnnotationTable<MemberResolution> c, AnnotationTable<ReactomeMembershipRow> t1)
         {
@@ -161,6 +165,12 @@ namespace Test.FileReadingTests
             var isoform = t1.Rows.Where(r => r.SequenceAccession != null).ToLookup(r => r.SequenceAccession, StringComparer.Ordinal);
             var entryStatus = t1.Rows.GroupBy(r => r.Accession, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => ReactomeMembershipTsv.StatusName(g.First().Status), StringComparer.Ordinal);
+            // An organism is covered when an entry of it has a reference of its own: some entry then carries one, or reads
+            // no_reference because the species check dropped them all.
+            var covered = t1.Rows
+                .Where(r => r.Inherited == false || r.Status == ReactomeMembershipStatus.NoReference)
+                .Select(r => r.Organism)
+                .ToHashSet(StringComparer.Ordinal);
 
             var answers = new Dictionary<string, MemberAnswer>(StringComparer.Ordinal);
             foreach (var r in c.Rows)
@@ -176,10 +186,15 @@ namespace Test.FileReadingTests
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(p => p, StringComparer.Ordinal)
                     .ToArray();
-                string entry = entryStatus[r.AnnotatedAs];
+                string status = entryStatus[r.AnnotatedAs] switch
+                {
+                    "annotated" => "no_reference",
+                    "shuffled_entrapment" => covered.Contains(whole[r.AnnotatedAs].First().Organism) ? "no_reference" : "species_not_covered",
+                    var entry => entry
+                };
                 answers[r.Accession] = pathways.Length > 0
                     ? new MemberAnswer("annotated", pathways)
-                    : new MemberAnswer(entry is "annotated" or "shuffled_entrapment" ? "no_reference" : entry, None);
+                    : new MemberAnswer(status, None);
             }
             return answers;
         }

@@ -306,7 +306,7 @@ public static class DifferentialResultWriter
     /// Moves each finished file over its destination. Every existing destination is moved aside first; if any move fails,
     /// whatever was moved in is removed and the previous files go back, so the files are either all new or all as they were.
     /// </summary>
-    private static void Replace((string Source, string Destination)[] files, string stamp)
+    internal static void Replace((string Source, string Destination)[] files, string stamp)
     {
         var movedAside = new List<(string Destination, string Backup)>();
         var placed = new List<string>();

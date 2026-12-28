@@ -175,14 +175,74 @@ public class FixedModificationDigestionTests
         Assert.That(fullLength.AllModsOneIsNterminus[rna.Length + 2], Is.EqualTo(cTermModification));
     }
 
-    private static Modification CreateModification(string id, char target)
+    /// <summary>
+    /// MASK and, after its Met is removed, ASK both start the protein; PEPCTK ends it.
+    /// </summary>
+    [TestCase("N-terminal.", "Peptide N-terminal.", "MASK", "ASK")]
+    [TestCase("C-terminal.", "Peptide C-terminal.", "PEPCTK")]
+    public void FixedModOfTheProteinTerminusIsKeptOverOneOfThePeptideTerminusInEitherOrder(string proteinTerminus, string peptideTerminus,
+        params string[] peptidesAtTheProteinTerminus)
+    {
+        var proteinMod = CreateModification("Protein", 'X', proteinTerminus);
+        var peptideMod = CreateModification("Peptide", 'X', peptideTerminus);
+
+        foreach (List<Modification> fixedMods in new List<Modification>[] { [proteinMod, peptideMod], [peptideMod, proteinMod] })
+        {
+            foreach (var (peptide, mod) in DigestToTerminalMods(fixedMods))
+            {
+                Assert.That(mod, Is.EqualTo(peptidesAtTheProteinTerminus.Contains(peptide) ? proteinMod : peptideMod),
+                    $"{peptide}, with {fixedMods[0].OriginalId} listed first");
+            }
+        }
+    }
+
+    [TestCase("N-terminal.", "MASK", "ASK")]
+    [TestCase("C-terminal.", "PEPCTK")]
+    [TestCase("Peptide N-terminal.", "MASK", "ASK", "PEPCTK")]
+    [TestCase("Peptide C-terminal.", "MASK", "ASK", "PEPCTK")]
+    public void LastFixedModOfATerminusIsUsedOnEveryPeptide(string terminus, params string[] modifiedPeptides)
+    {
+        var first = CreateModification("First", 'X', terminus);
+        var last = CreateModification("Last", 'X', terminus);
+
+        var terminalMods = DigestToTerminalMods([first, last]);
+        Assert.That(terminalMods.Keys, Is.EquivalentTo(modifiedPeptides));
+        Assert.That(terminalMods.Values, Is.All.EqualTo(last));
+    }
+
+    [TestCase("5'-terminal.", "Oligo 5'-terminal.", 1)]
+    [TestCase("3'-terminal.", "Oligo 3'-terminal.", 8)]
+    public void FixedModOfTheRnaTerminusIsKeptOverOneOfTheOligoTerminusInEitherOrder(string rnaTerminus, string oligoTerminus, int position)
+    {
+        var rnaMod = CreateModification("Rna", 'X', rnaTerminus);
+        var oligoMod = CreateModification("Oligo", 'X', oligoTerminus);
+
+        foreach (List<Modification> fixedMods in new List<Modification>[] { [rnaMod, oligoMod], [oligoMod, rnaMod] })
+        {
+            var fullLength = new RNA("GUACUG").Digest(new RnaDigestionParams("top-down"), fixedMods, []).Single();
+            Assert.That(fullLength.AllModsOneIsNterminus[position], Is.EqualTo(rnaMod), $"{fixedMods[0].OriginalId} listed first");
+        }
+    }
+
+    /// <summary>The terminal modification of each peptide that has one; each peptide can have only one here.</summary>
+    private static Dictionary<string, Modification> DigestToTerminalMods(List<Modification> fixedMods)
+    {
+        var peptides = new Protein("MASKPEPCTK", "P1")
+            .Digest(new DigestionParams(maxMissedCleavages: 0, minPeptideLength: 1), fixedMods, new List<Modification>())
+            .ToList();
+        Assert.That(peptides.Select(p => p.BaseSequence), Is.EquivalentTo(new[] { "MASK", "ASK", "PEPCTK" }));
+        return peptides.Where(p => p.AllModsOneIsNterminus.Count > 0)
+            .ToDictionary(p => p.BaseSequence, p => p.AllModsOneIsNterminus.Values.Single());
+    }
+
+    private static Modification CreateModification(string id, char target, string locationRestriction = "Anywhere.")
     {
         Assert.That(ModificationMotif.TryGetMotif(target.ToString(), out var motif), Is.True);
         return new Modification(
             _originalId: id,
             _modificationType: "Test",
             _target: motif,
-            _locationRestriction: "Anywhere.",
+            _locationRestriction: locationRestriction,
             _chemicalFormula: ChemicalFormula.ParseFormula("CH2"));
     }
 }

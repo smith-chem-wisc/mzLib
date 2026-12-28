@@ -197,6 +197,8 @@ namespace Test.FileReadingTests
             Assert.That(Protein.ReactomeDatabaseReferenceType, Is.EqualTo("Reactome"));
             Assert.That(ProteinDbLoader.KeggDatabaseReferenceType, Is.EqualTo("KEGG"));
             Assert.That(Protein.KeggDatabaseReferenceType, Is.EqualTo("KEGG"));
+            Assert.That(ProteinDbLoader.NcbiGeneDatabaseReferenceType, Is.EqualTo("GeneID"));
+            Assert.That(Protein.NcbiGeneDatabaseReferenceType, Is.EqualTo("GeneID"));
         }
 
         [Test]

@@ -87,6 +87,12 @@ namespace UsefulProteomicsDatabases
         public const string KeggDatabaseReferenceType = Protein.KeggDatabaseReferenceType;
 
         /// <summary>
+        /// The dbReference type UniProt uses for NCBI Gene ids. Re-exported for the same reason. Read the ids from
+        /// <see cref="Protein.NcbiGeneIds"/>.
+        /// </summary>
+        public const string NcbiGeneDatabaseReferenceType = Protein.NcbiGeneDatabaseReferenceType;
+
+        /// <summary>
         /// Whether an accession is entrapment by the rule the loaders apply when no whole-database flag is
         /// given: it contains <paramref name="entrapmentIdentifier"/> anywhere, ignoring case. A caller holding
         /// only accessions -- a stored results file, which MetaMorpheus writes T/D/C without an entrapment

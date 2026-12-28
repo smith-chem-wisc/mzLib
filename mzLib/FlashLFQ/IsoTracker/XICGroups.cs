@@ -264,10 +264,7 @@ namespace FlashLFQ.IsoTracker
                     {
                         // The moved id is the id with the modified retention time,
                         // ex. XIC no.1 (TimeShift is 0.5 min, id retentionTime is 10 min), then the moved id retention time is 10.5 min in reference XIC
-                        MovedIdentification moveId = new MovedIdentification(id.FileInfo, id.BaseSequence, id.ModifiedSequence,
-                            id.MonoisotopicMass, id.Ms2RetentionTimeInMinutes, id.PrecursorChargeState, id.ProteinGroups.ToList(), xic.RtShift);
-                        moveId.PeakfindingMass = id.PeakfindingMass;
-                        IdList.Add(moveId);
+                        IdList.Add(new MovedIdentification(id, xic.RtShift));
                     }
                 }
             }

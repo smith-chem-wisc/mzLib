@@ -117,7 +117,7 @@ namespace StatisticalModels
                 double spread = ws.Zip(estimates, (wi, bi) => wi * Math.Pow(bi - estimates[0] - shift, 2)).Sum();
                 se = Math.Sqrt(spread / (df * sws));
                 if (inference == RandomEffectsInference.HartungKnappAdHoc) se = Math.Max(se, seDerSimonianLaird);
-                quantile = StudentT.InvCDF(0, 1, df, 0.5 + confidenceLevel / 2);
+                quantile = StudentTDistribution.Quantile(0.5 + confidenceLevel / 2, df);
                 p = 2 * StudentT.CDF(0, 1, df, -Math.Abs(estimate / se));
             }
             else

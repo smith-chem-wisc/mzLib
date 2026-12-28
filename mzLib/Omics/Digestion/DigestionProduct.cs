@@ -202,19 +202,9 @@ namespace Omics.Digestion
                                 if (OneBasedStartResidue != 1)
                                     fixedModsOneIsNterminus[1] = mod;
                             }
-                            else if (OneBasedStartResidue == 1) // Modified BioPolymer Start Residue (e.g. Protein N-Terminal)
+                            else
                             {
-                                if (!fixedModsOneIsNterminus.TryAdd(1, mod)) // Check if a protein N-terminal mod is already present
-                                {
-                                    if (mod.LocationRestriction is "N-terminal." or "5'-terminal.") // Only overwrite if new mod is N-terminal, not peptide N-terminal
-                                    {
-                                        fixedModsOneIsNterminus[1] = mod;
-                                    }
-                                }
-                            }
-                            else //Normal N-terminal peptide modification
-                            {
-                                fixedModsOneIsNterminus[1] = mod;
+                                SetFixedTerminalMod(fixedModsOneIsNterminus, 1, mod);
                             }
                         }
                         break;
@@ -246,19 +236,9 @@ namespace Omics.Digestion
                                 if (OneBasedEndResidue != Parent.Length)
                                     fixedModsOneIsNterminus[length + 2] = mod;
                             }
-                            else if (OneBasedEndResidue == Parent.Length) // Modified BioPolymer End Residue (e.g. Protein C-Terminal)
+                            else
                             {
-                                if (!fixedModsOneIsNterminus.TryAdd(length + 2, mod)) // Check if a protein C-terminal mod is already present
-                                {
-                                    if (mod.LocationRestriction is "C-terminal." or "3'-terminal.") // Only overwrite if new mod is C-terminal, not peptide C-terminal
-                                    {
-                                        fixedModsOneIsNterminus[length + 2] = mod;
-                                    }
-                                }
-                            }
-                            else //Normal C-terminal peptide modification 
-                            {
-                                fixedModsOneIsNterminus[length + 2] = mod;
+                                SetFixedTerminalMod(fixedModsOneIsNterminus, length + 2, mod);
                             }
                         }
                         break;
@@ -278,6 +258,24 @@ namespace Omics.Digestion
                     fixedModsOneIsNterminus[entry.Key - OneBasedStartResidue + 2] = entry.Value;
             }
         }
+
+        /// <summary>
+        /// Sets a terminus to the last fixed modification that fits it, except that one for any product's terminus (e.g. Peptide N-terminal.)
+        /// never replaces one for the biopolymer's own (e.g. N-terminal.). The latter also fits a product that starts after a removed
+        /// initiator methionine, so the modifications are compared, not the product's position.
+        /// </summary>
+        private static void SetFixedTerminalMod(Dictionary<int, Modification> fixedModsOneIsNterminus, int terminus, Modification mod)
+        {
+            if (IsForBioPolymerTerminus(mod)
+                || !fixedModsOneIsNterminus.TryGetValue(terminus, out var present)
+                || !IsForBioPolymerTerminus(present))
+            {
+                fixedModsOneIsNterminus[terminus] = mod;
+            }
+        }
+
+        private static bool IsForBioPolymerTerminus(Modification mod) =>
+            mod.LocationRestriction is "N-terminal." or "5'-terminal." or "C-terminal." or "3'-terminal.";
 
         /// <summary>
         /// Populates the variable modifications dictionary  from both the variable modifications and the localized mods from xml reading, 

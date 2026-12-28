@@ -16,13 +16,18 @@ namespace FlashLFQ
         /// ex. if the time shift is 0.5, the identification is 0.5 minutes later than the original identification
         /// </summary>
         public readonly double TimeShift;
-        public MovedIdentification(SpectraFileInfo fileInfo, string BaseSequence, string ModifiedSequence,
-            double monoisotopicMass,
-            double ms2RetentionTimeInMinutes, int chargeState, List<ProteinGroup> proteinGroups, double timeShift) : base(fileInfo, BaseSequence, ModifiedSequence,
-            monoisotopicMass,ms2RetentionTimeInMinutes + timeShift, chargeState, proteinGroups ) 
+
+        /// <summary>
+        /// A copy of <paramref name="id"/>, moved by <paramref name="timeShift"/> minutes. Everything else is carried over:
+        /// match-between-runs chooses its donors by the copy's q-value and score.
+        /// </summary>
+        public MovedIdentification(Identification id, double timeShift)
+            : base(id.FileInfo, id.BaseSequence, id.ModifiedSequence, id.MonoisotopicMass, id.Ms2RetentionTimeInMinutes + timeShift,
+                id.PrecursorChargeState, new List<ProteinGroup>(id.ProteinGroups), id.OptionalChemicalFormula, id.UseForProteinQuant,
+                id.PsmScore, id.QValue, id.IsDecoy, id.DigestionAgentName)
         {
-            
-            this.TimeShift = timeShift;
+            PeakfindingMass = id.PeakfindingMass;
+            TimeShift = timeShift;
         }
 
         /// <summary>

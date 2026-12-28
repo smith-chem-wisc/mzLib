@@ -159,6 +159,11 @@ public static class SetMemberStateFromRow
     /// <summary>None of the above.</summary>
     public const string Tested = "tested";
 
+    /// <summary>The fewest samples with a value on each side for a member to be complete (see <see cref="Incomplete"/>).</summary>
+    public const int CompleteMinimumSamples = 2;
+    /// <summary>The smallest share of each side's samples with a value for a member to be complete.</summary>
+    public const double CompleteMinimumShare = 0.5;
+
     /// <summary>
     /// Reads each resolved member's final state, in the contract's order: <see cref="TooFew"/>, the two
     /// <c>seen_one_side</c> states, <see cref="Incomplete"/> (no-change predictions only), else <see cref="Tested"/>.
@@ -218,7 +223,8 @@ public static class SetMemberStateFromRow
     }
 
     /// <summary>Fewer than half, or fewer than 2, of the side's samples have a value.</summary>
-    internal static bool IncompleteSide(int withValue, int sideSize) => withValue < 2 || 2 * withValue < sideSize;
+    internal static bool IncompleteSide(int withValue, int sideSize) =>
+        withValue < CompleteMinimumSamples || withValue < CompleteMinimumShare * sideSize;
 
     private static int SamplesWithValue(ObservationTable table, string group, IReadOnlyList<string> samples)
     {
@@ -473,7 +479,7 @@ public sealed record SetVerdict
         double Cdf(double t) => double.IsPositiveInfinity(df) ? Normal.CDF(0, 1, t) : StudentT.CDF(0, 1, df, t);
         double Upper(double bound) => 1 - Cdf((b - bound) / se); // H0: β̄ ≤ bound
         double Lower(double bound) => Cdf((b - bound) / se);     // H0: β̄ ≥ bound
-        double tq = double.IsPositiveInfinity(df) ? Normal.InvCDF(0, 1, 1 - Alpha) : StudentT.InvCDF(0, 1, df, 1 - Alpha);
+        double tq = StudentTDistribution.Quantile(1 - Alpha, df);
         double low = b - tq * se, high = b + tq * se;
         double fm = attenuated ? f * mrnaMean!.Value : double.NaN;
         string R(double v) => v.ToString("R", CultureInfo.InvariantCulture);

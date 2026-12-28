@@ -51,7 +51,7 @@ namespace UsefulProteomicsDatabases.Pathways
 
     /// <summary>
     /// The Reactome membership of one annotation database, independent of any search
-    /// (kegg:DEF-REACTOME-MEMBERSHIP v1). For every entry: the pathways UniProt lists on it, each scoped to the whole
+    /// (kegg:DEF-REACTOME-MEMBERSHIP v2). For every entry: the pathways UniProt lists on it, each scoped to the whole
     /// entry or to one isoform, after a species check. Ancestors are not here; they are a property of the Reactome
     /// release (the per-release Reactome tables). Which entry a protein-group member takes is
     /// <see cref="Annotation.MemberResolver"/>'s.
@@ -106,9 +106,13 @@ namespace UsefulProteomicsDatabases.Pathways
         /// <param name="annotationProteins">The target proteins of one search, every file it loaded. Decoys and nulls are
         /// skipped. An accession present more than once has its references unioned.</param>
         /// <param name="annotationDbSha256">The target-set hash the artefact is keyed by.</param>
+        /// <param name="entrapmentIdentifier">The entrapment identifier the databases were loaded with. A foreign-proteome
+        /// entry is recognised, and keeps its references, only under this one (<see cref="OwnsNoReferences"/>).</param>
         /// <exception cref="ArgumentNullException">annotationProteins is null.</exception>
-        /// <exception cref="ArgumentException">annotationDbSha256 is null or empty: the table is per database.</exception>
-        public ReactomeAccessionAnnotation(IEnumerable<Protein> annotationProteins, string annotationDbSha256)
+        /// <exception cref="ArgumentException">annotationDbSha256 is null or empty: the table is per database. Or
+        /// entrapmentIdentifier is null or empty.</exception>
+        public ReactomeAccessionAnnotation(IEnumerable<Protein> annotationProteins, string annotationDbSha256,
+            string entrapmentIdentifier = ProteinDbLoader.DefaultEntrapmentIdentifier)
         {
             ArgumentNullException.ThrowIfNull(annotationProteins);
             if (string.IsNullOrEmpty(annotationDbSha256))
@@ -118,7 +122,7 @@ namespace UsefulProteomicsDatabases.Pathways
             }
             AnnotationDbSha256 = annotationDbSha256;
 
-            var entries = ReadEntries(annotationProteins);
+            var entries = ReadEntries(annotationProteins, entrapmentIdentifier);
             Accessions = entries.Keys.ToArray();
 
             // Species: count each organism's references, read its code, then drop the references a code rules out.
@@ -222,9 +226,17 @@ namespace UsefulProteomicsDatabases.Pathways
         /// shuffled partner's references were copied from its target, so they say nothing true of its sequence. This is
         /// GO's rule for its terms (GoAccessionAnnotation, go's D39); <see cref="KeggGeneLinksTsv.Links"/> applies it too.
         /// </summary>
-        internal static bool OwnsNoReferences(Protein protein) =>
-            (protein.IsEntrapment || ProteinDbLoader.IsEntrapmentAccession(protein.Accession))
-            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _);
+        /// <remarks>
+        /// A foreign entry is recognised only by the exact form the generator gives it under
+        /// <paramref name="entrapmentIdentifier"/>. The foreign marker alone is not enough, because a shuffled partner can
+        /// hold it: Trap_X_foreign_1_f0 is the partner of target X_foreign_1. The default identifier marks entrapment
+        /// whichever identifier is given, so giving another never hands a Random_ partner its target's references.
+        /// </remarks>
+        internal static bool OwnsNoReferences(Protein protein, string entrapmentIdentifier) =>
+            (ProteinDbLoader.IsEntrapmentAccession(protein.Accession, entrapmentIdentifier)
+             || ProteinDbLoader.IsEntrapmentAccession(protein.Accession)
+             || protein.IsEntrapment)
+            && !EntrapmentAccession.TryParseForeign(protein.Accession, out _, entrapmentIdentifier);
 
         /// <summary>One accession of the database, its copies merged.</summary>
         private sealed class Entry
@@ -255,7 +267,7 @@ namespace UsefulProteomicsDatabases.Pathways
             public IReadOnlyList<ReactomePathway> KeptPathways { get; set; }
         }
 
-        private static SortedDictionary<string, Entry> ReadEntries(IEnumerable<Protein> proteins)
+        private static SortedDictionary<string, Entry> ReadEntries(IEnumerable<Protein> proteins, string entrapmentIdentifier)
         {
             var entries = new SortedDictionary<string, Entry>(StringComparer.Ordinal);
             foreach (var protein in proteins)
@@ -272,7 +284,7 @@ namespace UsefulProteomicsDatabases.Pathways
                 string taxon = protein.NcbiTaxonomyId;
                 entry.Organism ??= string.IsNullOrEmpty(taxon) ? null : "NCBITaxon:" + taxon;
                 entry.DisplayedIsoformId ??= protein.DisplayedIsoformId;
-                if (OwnsNoReferences(protein))
+                if (OwnsNoReferences(protein, entrapmentIdentifier))
                 {
                     continue;
                 }

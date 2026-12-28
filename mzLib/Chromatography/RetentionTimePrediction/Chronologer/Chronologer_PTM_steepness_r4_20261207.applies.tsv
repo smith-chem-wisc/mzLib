@@ -1,0 +1,36 @@
+# Where the steepness covariates of Chronologer_PTM_steepness_r4_20261207 apply (the iRT project's D25): unmodified
+# peptides always; a modification class when the test split had at least 200 of its rows and the covariates did not
+# widen its spread there (IrtHarness steepguard on steepclasses' test table). Every other class keeps the plain calibration.
+# Measured against the ChronologerPtm weights these ship beside, Chronologer_PTM_20261212 (iRT, 2026-12-21). An earlier
+# table read the same rule against the round before them, and switched on two classes this one does not: TMTpro
+# acetylation, and ubiquitination (GG) on unlabelled peptides, whose covariates no longer help now that those weights
+# predict GG better.
+label_class	peptidoform_class	test_rows	test_spread_plain	test_spread_steepness	applies
+TMT	unmodified	631102	0.02680	0.02383	yes
+TMT	Oxidation	49064	0.02954	0.02669	yes
+TMT	Acetylation	10259	0.04692	0.05484	no
+TMT	Two or more types	2136	0.06976	0.06848	yes
+TMT	Phosphorylation	1753	0.05259	0.06054	no
+TMT	Methylation	1532	0.10527	0.11755	no
+TMT	Hydroxylation	870	0.02786	0.02976	no
+TMT	Succinylation	396	0.06736	0.07590	no
+TMTpro	unmodified	495009	0.03129	0.02880	yes
+TMTpro	Phosphorylation	14134	0.07642	0.09180	no
+TMTpro	Acetylation	8684	0.05127	0.05364	no
+TMTpro	Oxidation	6848	0.05417	0.04596	yes
+TMTpro	Two or more types	2443	0.07052	0.10416	no
+TMTpro	Methylation	800	0.05265	0.04729	yes
+unlabelled	unmodified	1506305	0.02244	0.01832	yes
+unlabelled	Oxidation	83829	0.03372	0.02788	yes
+unlabelled	Carbamylation	66792	0.05705	0.05555	yes
+unlabelled	Deamidation	62733	0.03629	0.03267	yes
+unlabelled	Ammonia loss	31433	0.05146	0.04747	yes
+unlabelled	Two or more types	29770	0.06973	0.06784	yes
+unlabelled	Acetylation	24266	0.03376	0.02777	yes
+unlabelled	Hydroxylation	24051	0.04433	0.04112	yes
+unlabelled	Phosphorylation	8379	0.03616	0.03987	no
+unlabelled	Methylation	6232	0.11486	0.10820	yes
+unlabelled	Water loss	4030	0.05985	0.05190	yes
+unlabelled	Citrullination	3799	0.08326	0.08935	no
+unlabelled	Succinylation	980	0.08921	0.10645	no
+unlabelled	Ubiquitination (GG)	211	0.04030	0.04886	no

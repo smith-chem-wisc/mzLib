@@ -692,7 +692,7 @@ namespace StatisticalModels
                     double dfTotal = Math.Min(feature.Df + prior.Df, dfCap);
                     double se = Math.Sqrt(post) * feature.StdevUnscaled;
                     double t = feature.Estimate / se;
-                    double half = Quantile(upper, dfTotal) * se;
+                    double half = StudentTDistribution.Quantile(upper, dfTotal) * se;
                     result.EstimateValues[f] = feature.Estimate;
                     result.PosteriorVarianceValues[f] = post;
                     result.StandardErrorValues[f] = se;
@@ -709,9 +709,6 @@ namespace StatisticalModels
             return results;
         }
 
-        /// <summary>The <paramref name="probability"/> quantile of Student's t on <paramref name="df"/> degrees of freedom; normal when df is infinite.</summary>
-        internal static double Quantile(double probability, double df) =>
-            double.IsPositiveInfinity(df) ? Normal.InvCDF(0, 1, probability) : StudentT.InvCDF(0, 1, df, probability);
         internal static double TwoSidedP(double t, double df)
         {
             if (!double.IsFinite(t)) return double.NaN;

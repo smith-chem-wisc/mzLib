@@ -1,6 +1,8 @@
 ﻿using Omics.Modifications;
 using System.Collections.Concurrent;
+using System.Globalization;
 using Omics;
+using Omics.SequenceConversion;
 
 namespace Readers;
 
@@ -54,6 +56,17 @@ public static class ModificationConverter
                     Modification? mod = null;
                     Exception? toThrow = null;
                     string modString = fullSequence.Substring(currentModStart, r - currentModStart);
+
+                    // A mass shift with no name, such as Casanovo's N-terminal "[+25.980265]-", names no modification to
+                    // match by name: resolve it by mass, at its site and terminus, or not at all
+                    if (TryParseMassShift(modString, out double massShift))
+                    {
+                        AddMassShift(allModsOneIsNterminus, fullSequence, baseSequence, modString, massShift,
+                            PsiLocationOf(fullSequence, baseSequence, currentModStart, r, currentModificationLocation));
+                        currentlyReadingMod = false;
+                        continue;
+                    }
+
                     try
                     {
                         //remove the beginning section (e.g. "Fixed", "Variable", "Uniprot") if present
@@ -101,7 +114,7 @@ public static class ModificationConverter
                     // Set the C-terminus modification index to its OneIsNTerminus Index.
                     // Checks if the location restriction for the mod contains C-terminal' (for protein and peptide BioPolymer objects)
                     // or '3'-terminal' (for nucleic acid BioPolymer objects) and if we are at the last residue of the full sequence.
-                    if ((mod.LocationRestriction.Contains("C-terminal.") || mod.LocationRestriction.Contains("3'-terminal.") && r == fullSequence.Length - 1))
+                    if ((mod.LocationRestriction.Contains("C-terminal.") || mod.LocationRestriction.Contains("3'-terminal.")) && r == fullSequence.Length - 1)
                     {
                         currentModificationLocation = baseSequence.Length + 2;
                     }
@@ -118,6 +131,50 @@ public static class ModificationConverter
         }
 
         return allModsOneIsNterminus;
+    }
+
+    /// <summary>True when <paramref name="text"/> is a signed mass and nothing else, as ProForma writes one ("+25.980265").</summary>
+    private static bool TryParseMassShift(string text, out double mass)
+    {
+        mass = 0;
+        string trimmed = text.Trim();
+        return trimmed.Length > 1 && trimmed[0] is '+' or '-'
+            && double.TryParse(trimmed, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out mass);
+    }
+
+    /// <summary>
+    /// The PSI location (0 the N-terminus, 1 to length a residue, length + 1 the C-terminus) of the bracket that opens
+    /// at <paramref name="modStart"/> and closes at <paramref name="modEnd"/>.
+    /// </summary>
+    /// <param name="oneIsNterminusLocation">The AllModsOneIsNterminus key a residue modification here would have.</param>
+    private static int PsiLocationOf(string fullSequence, string baseSequence, int modStart, int modEnd, int oneIsNterminusLocation)
+    {
+        if (oneIsNterminusLocation == 1)
+            return 0;
+        if (modEnd == fullSequence.Length - 1 && modStart >= 2 && fullSequence[modStart - 2] == '-')
+            return baseSequence.Length + 1;
+        return oneIsNterminusLocation - 1;
+    }
+
+    /// <summary>
+    /// Adds the mass shift <paramref name="massText"/> at <paramref name="location"/> as the one Unimod modification of that
+    /// mass that can sit there, matched to the precision the mass is written with.
+    /// </summary>
+    /// <exception cref="MzLibUtil.MzLibException">No single Unimod modification of that mass can sit there.</exception>
+    private static void AddMassShift(Dictionary<int, Modification> mods, string fullSequence, string baseSequence,
+        string massText, double mass, int location)
+    {
+        string? reason;
+        if (baseSequence.Length == 0)
+            reason = $"{massText} has no residue to sit on";
+        else if (PsiModificationLocation.MassTolerance(massText) is not double tolerance)
+            reason = $"{massText} gives the mass with fewer than two decimals, too coarse to name one modification";
+        else if (PsiModificationLocation.TryAddByMass(mods, baseSequence, location, massText, mass, tolerance,
+                     UnimodModificationLookup.Instance, out reason))
+            return;
+
+        throw new MzLibUtil.MzLibException("Could not find modification while reading string: " + fullSequence
+                                           + Environment.NewLine + reason);
     }
 
 

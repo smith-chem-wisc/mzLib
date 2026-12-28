@@ -80,6 +80,9 @@ namespace UsefulProteomicsDatabases.Ensembl
     /// the search database's view unchanged; filtering to EnsemblXrefAgrees == true gives Ensembl's.
     /// EnsemblXrefAgreement splits the rows where it is false into Silent and Disagrees, so "Ensembl agrees, or
     /// has not heard of the accession" is a filter too.
+    ///
+    /// A row with Source <see cref="EnsemblGeneResolver.NcbiGeneSource"/> was linked in two steps, by the NCBI Gene id
+    /// in NcbiGeneId. Filtering that source out gives the direct links alone.
     /// </summary>
     public sealed record GeneResolution(
         string Accession,
@@ -101,7 +104,9 @@ namespace UsefulProteomicsDatabases.Ensembl
         bool? EnsemblXrefAgrees,
         string EnsemblXrefInfoType,
         string EnsemblXrefSha256,
-        EnsemblXrefAgreement? EnsemblXrefAgreement);
+        EnsemblXrefAgreement? EnsemblXrefAgreement,
+        string NcbiGeneId,
+        string NcbiGeneXrefSha256);
 
     /// <summary>
     /// Resolves proteins to stable Ensembl gene ids, counted against one release's gene set.
@@ -123,15 +128,27 @@ namespace UsefulProteomicsDatabases.Ensembl
         /// </summary>
         public const string EnsemblXrefSource = "ensembl_xref";
 
+        /// <summary>
+        /// The Source value for a gene reached through an NCBI Gene id: the search database links the entry to the id,
+        /// and Ensembl links the id to the gene. Only an entry that neither direct source links to a gene of the set has
+        /// such rows, and they carry the search database's Outcome, so they never change it.
+        /// </summary>
+        public const string NcbiGeneSource = "ncbi_gene";
+
         /// <param name="geneSet">The release gene set every resolution is counted against.</param>
         /// <param name="xrefs">Optional: Ensembl's own cross-references. They say per gene row whether Ensembl
         /// agrees with the search database's link, and add a row (Source <see cref="EnsemblXrefSource"/>) for
         /// every gene in the set Ensembl links and the search database does not, so that neither source's
         /// answer is dropped. Without it, agreement is unknown (null), not false, and no such rows exist.</param>
-        public EnsemblGeneResolver(EnsemblGeneSet geneSet, EnsemblXrefTable xrefs = null)
+        /// <param name="ncbiGenes">Optional: Ensembl's NCBI Gene cross-references (the release's .entrez.tsv.gz). An entry
+        /// that neither the search database nor <paramref name="xrefs"/> links to a gene in the set gets a row (Source
+        /// <see cref="NcbiGeneSource"/>) for every gene its NCBI Gene ids reach. Every other entry's rows are the same
+        /// with or without it.</param>
+        public EnsemblGeneResolver(EnsemblGeneSet geneSet, EnsemblXrefTable xrefs = null, EnsemblXrefTable ncbiGenes = null)
         {
             GeneSet = geneSet ?? throw new ArgumentNullException(nameof(geneSet));
             Xrefs = xrefs;
+            NcbiGenes = ncbiGenes;
         }
 
         /// <summary>The gene set every resolution is counted against.</summary>
@@ -139,6 +156,9 @@ namespace UsefulProteomicsDatabases.Ensembl
 
         /// <summary>Ensembl's cross-references used for the agreement column, or null.</summary>
         public EnsemblXrefTable Xrefs { get; }
+
+        /// <summary>Ensembl's NCBI Gene cross-references used for entries with no direct link, or null.</summary>
+        public EnsemblXrefTable NcbiGenes { get; }
 
         /// <summary>
         /// Every row for one protein. Never empty: a protein always gets at least one outcome.
@@ -157,7 +177,7 @@ namespace UsefulProteomicsDatabases.Ensembl
             string uniProtGeneName = PrimaryGeneName(protein) ?? PrimaryGeneName(entry);
 
             GeneResolution Row(GeneResolutionOutcome outcome, int geneCount = 0, string geneId = null,
-                string versionedGeneId = null, int offPrimary = 0, string source = SearchDatabaseSource)
+                string versionedGeneId = null, int offPrimary = 0, string source = SearchDatabaseSource, string ncbiGeneId = null)
             {
                 EnsemblGene gene = null;
                 if (geneId != null) GeneSet.TryGetGene(geneId, out gene);
@@ -175,7 +195,8 @@ namespace UsefulProteomicsDatabases.Ensembl
                 return new GeneResolution(accession.Verbatim, accession.EntryAccession, accession.Isoform,
                     accession.Namespace, outcome, geneCount, geneId, versionedGeneId, gene?.Symbol, gene?.Biotype,
                     offPrimary, uniProtGeneName, source, searchDatabaseSha256, GeneSet.Release,
-                    GeneSet.SourceSha256, agrees, xrefInfo, Xrefs?.SourceSha256, agreement);
+                    GeneSet.SourceSha256, agrees, xrefInfo, Xrefs?.SourceSha256, agreement,
+                    ncbiGeneId, NcbiGenes?.SourceSha256);
             }
 
             if (protein.IsContaminant)
@@ -223,13 +244,30 @@ namespace UsefulProteomicsDatabases.Ensembl
             // carry the search database's outcome and gene count: they add an answer, never change one.
             foreach (var geneId in XrefGenes(accession).Where(g => GeneSet.Contains(g) && !versionedByGene.ContainsKey(g)))
             {
-                GeneSet.TryGetGene(geneId, out var gene);
-                string versioned = gene.Version is int v ? $"{geneId}.{v}" : null;
-                rows.Add(Row(outcome, onAssembly.Count, geneId, versioned, offAssembly, EnsemblXrefSource));
+                rows.Add(Row(outcome, onAssembly.Count, geneId, VersionInSet(geneId), offAssembly, EnsemblXrefSource));
+            }
+
+            // Last, and only for an entry that still has no gene: through its NCBI Gene ids. A direct link is never
+            // second-guessed, and several genes are several rows here too.
+            if (NcbiGenes != null && rows.All(r => r.GeneId == null))
+            {
+                var ncbiIds = protein.NcbiGeneIds.Count > 0 ? protein.NcbiGeneIds : entry.NcbiGeneIds;
+                foreach (var link in ncbiIds
+                    .SelectMany(id => NcbiGenes.GenesFor(id).Select(g => (g.GeneId, NcbiGeneId: id)))
+                    .Where(l => GeneSet.Contains(l.GeneId))
+                    .DistinctBy(l => l.GeneId)
+                    .OrderBy(l => l.GeneId, StringComparer.Ordinal))
+                {
+                    rows.Add(Row(outcome, onAssembly.Count, link.GeneId, VersionInSet(link.GeneId), offAssembly, NcbiGeneSource, link.NcbiGeneId));
+                }
             }
 
             return rows;
         }
+
+        /// <summary>The versioned id of a gene of the set that no search-database link spelled out, or null when the set has no version.</summary>
+        private string VersionInSet(string geneId) =>
+            GeneSet.TryGetGene(geneId, out var gene) && gene.Version is int v ? $"{geneId}.{v}" : null;
 
         /// <summary>Resolves every protein, in order.</summary>
         public IEnumerable<GeneResolution> ResolveAll(IEnumerable<Protein> proteins, string searchDatabaseSha256)
@@ -317,6 +355,8 @@ namespace UsefulProteomicsDatabases.Ensembl
             new("ensembl_xref_info_type", r => r.EnsemblXrefInfoType),
             new("ensembl_xref_sha256", r => r.EnsemblXrefSha256),
             new("ensembl_xref_agreement", r => AgreementName(r.EnsemblXrefAgreement)),
+            new("ncbi_gene_id", r => r.NcbiGeneId),
+            new("ncbi_gene_xref_sha256", r => r.NcbiGeneXrefSha256),
         };
 
         /// <summary>
