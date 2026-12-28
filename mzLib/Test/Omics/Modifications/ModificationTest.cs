@@ -1,5 +1,6 @@
 ﻿using System;
 using Chemistry;
+using MassSpectrometry;
 using NUnit.Framework;
 using Omics.Modifications;
 using Omics.Modifications.IO;
@@ -102,6 +103,20 @@ public static class ModificationTest
         Assert.That(lactylation.ChemicalFormula, Is.EqualTo(ChemicalFormula.ParseFormula("C3H4O2")));
         Assert.That(lactylation.MonoisotopicMass, Is.EqualTo(72.021129).Within(1e-5));
         Assert.That(lactylation.DatabaseReference["Unimod"], Does.Contain("2114"));
+    }
+
+    /// <summary>
+    /// Mods.txt once gave acetyl-K and trimethyl-K an ETD neutral loss of 45.0204, which fits no lysine side-chain composition
+    /// (#1669). Dimethyl-R keeps its ETD losses, dimethylamine and methylamine, and shows that this check would see one.
+    /// </summary>
+    [TestCase("Acetylation on K", false)]
+    [TestCase("Trimethylation on K", false)]
+    [TestCase("Dimethylation on R", true)]
+    public static void AcetylAndTrimethylLysineHaveNoEtdLoss(string idWithMotif, bool hasEtdLoss)
+    {
+        var mod = Mods.MetaMorpheusProteinModifications.Single(m => m.IdWithMotif == idWithMotif);
+
+        Assert.That(mod.NeutralLosses?.ContainsKey(DissociationType.ETD) ?? false, Is.EqualTo(hasEtdLoss));
     }
 
     /// <summary>
