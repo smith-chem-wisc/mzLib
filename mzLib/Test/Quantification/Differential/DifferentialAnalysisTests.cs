@@ -263,6 +263,42 @@ public class DifferentialAnalysisTests
         Assert.That(DifferentialDecisionRules.Ruling(DifferentialDecisionRules.SeparateParts), Is.EqualTo("M5b-19"));
     }
 
+    /// <summary>
+    /// A stratum with one group has no comparison and so no rows. What is particular to a protein there (SPLIT's samples share no
+    /// peptide, ONEBATCH was seen in one of two batches) is not recorded, since a decision about a protein must match a row, and the
+    /// decisions file is still written. A stratum beside it that has a comparison keeps its rows and its decisions.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AStratumWithNoComparisonHasNoRowsAndNoDecisionAboutAProtein(bool otherStratumCompares)
+    {
+        var rng = new Random(11);
+        string Group(string id) => Array.IndexOf(Ids, id) < 4 ? "A" : otherStratumCompares && id is ("s8" or "s9") ? "C" : "B";
+        var request = With(Request(), new[] { "SPLIT", "ONEBATCH" }, new[]
+        {
+            Peptide(rng, "SPLITX", "SPLIT", 0, new[] { "s1", "s2", "s5", "s6", "s8" }), Peptide(rng, "SPLITY", "SPLIT", 5, new[] { "s3", "s4", "s7", "s9" }),
+            Peptide(rng, "ONEBATCHX", "ONEBATCH", 0, new[] { "s1", "s2", "s5", "s6", "s7", "s8", "s9" }),
+        }) with
+        {
+            Samples = Ids.Select(s => new AnalysisSample(s)
+            {
+                Factors = new Dictionary<string, string> { ["group"] = Group(s) },
+                Strata = new Dictionary<string, string> { ["tissue"] = Group(s) == "A" ? "liver" : "heart" },
+                Batch = s is "s3" or "s4" ? "b2" : "b1",
+            }).ToList(),
+            Contrasts = null,
+        };
+
+        var result = DifferentialAnalysis.Run(request, maxThreads: 1);
+
+        Assert.That(result.Metadata.Strata.Select(s => s.Stratum), Is.EquivalentTo(new[] { "tissue=heart", "tissue=liver" }));
+        Assert.That(result.Rows.Select(r => r.Stratum).Distinct(), Is.EqualTo(otherStratumCompares ? new[] { "tissue=heart" } : Array.Empty<string>()));
+        Assert.That(result.Decisions.Where(d => d.Stratum == "tissue=liver" && d.FeatureId is not null), Is.Empty);
+        Assert.That(result.Decisions.Where(d => d.Rule == DifferentialDecisionRules.SeparateParts).Select(d => (d.Stratum, d.FeatureId)),
+            Is.EqualTo(otherStratumCompares ? new[] { ("tissue=heart", "SPLIT") } : Array.Empty<(string, string)>()));
+        Assert.That(() => DifferentialDecisionWriter.ToBytes(result.Metadata, result.Rows, result.Decisions), Throws.Nothing);
+    }
+
     /// <summary>A request with more proteins and peptides in its table.</summary>
     private static DifferentialRequest With(DifferentialRequest request, IEnumerable<string> groups, IEnumerable<PeptideRunValues> peptides)
     {
