@@ -22,7 +22,9 @@ namespace FlashLFQ.Interfaces
         /// <param name="mz"> the m/z of the peak to be searched for </param>
         /// <param name="zeroBasedScanIndex"> the zero based index of the scan where the peak is to be found </param>
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
-        public IIndexedPeak GetIndexedPeak(double mz, int zeroBasedScanIndex, Tolerance tolerance, int? charge = null);
+        /// <param name="tallestWithin"> when given, the most intense peak within this tolerance is taken, and the closest peak within
+        /// tolerance only where there is none; null takes the closest peak </param>
+        public IIndexedPeak GetIndexedPeak(double mz, int zeroBasedScanIndex, Tolerance tolerance, int? charge = null, Tolerance tallestWithin = null);
         /// <summary>
         /// A generic method of peak tracing across the retention time. Finds peaks with a given mz that occur on either side of a given
         /// retention time. Peak searching iterates backwards through the scans until the peak 
@@ -36,8 +38,10 @@ namespace FlashLFQ.Interfaces
         /// <param name="maxPeakHalfWidth"> the maximum distance from the apex RT of the XIC to both start RT and end RT </param>
         /// <param name="matchedPeaks"> the dictionary that stores all the peaks already matched to an xic </param>
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
+        /// <param name="tallestWithin"> when given, the most intense peak within this tolerance is taken, and the closest peak within
+        /// ppmTolerance only where there is none; null takes the closest peak </param>
         /// <returns> A list of IIndexedPeak objects, ordered by retention time </returns>
-        public List<IIndexedPeak> GetXic(double mz, double retentionTime, Tolerance ppmTolerance, int missedScansAllowed, double maxPeakHalfWidth = int.MaxValue, int? charge = null, Dictionary<IIndexedPeak, ExtractedIonChromatogram> matchedPeaks = null);
+        public List<IIndexedPeak> GetXic(double mz, double retentionTime, Tolerance ppmTolerance, int missedScansAllowed, double maxPeakHalfWidth = int.MaxValue, int? charge = null, Dictionary<IIndexedPeak, ExtractedIonChromatogram> matchedPeaks = null, Tolerance tallestWithin = null);
         /// <summary>
         /// Clear the indexed peaks and the jagged array of indexed peaks to free up memory
         /// </summary>

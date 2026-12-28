@@ -78,7 +78,9 @@ namespace MassSpectrometry
         /// <param name="m"> the m/z of the peak to be searched for </param>
         /// <param name="zeroBasedScanIndex"> the zero based index of the scan where the peak is to be found </param>
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
-        public IIndexedPeak? GetIndexedPeak(double m, int zeroBasedScanIndex, Tolerance ppmTolerance, int? charge = null)
+        /// <param name="tallestWithin"> when given, the most intense peak within this tolerance is taken, and the closest peak within
+        /// ppmTolerance only where there is none; null takes the closest peak </param>
+        public IIndexedPeak? GetIndexedPeak(double m, int zeroBasedScanIndex, Tolerance ppmTolerance, int? charge = null, Tolerance? tallestWithin = null)
         {
             if (IndexedPeaks == null) throw new MzLibException("Error: Attempt to retrieve indexed peak before peak indexing was performed");
             // The same bins, binary search and closest-peak rule as GetBinsInRange + GetBestPeakFromBins, walked in place: this
@@ -95,9 +97,9 @@ namespace MassSpectrometry
                     throw new MzLibException("Error: Attempted to access a peak using a charge parameter, but the peaks do not have charge information available.");
                 anyBin = true;
                 var bin = IndexedPeaks[j];
-                var tempPeak = GetPeakFromBin(bin, m, zeroBasedScanIndex, BinarySearchForIndexedPeak(bin, zeroBasedScanIndex), ppmTolerance, charge);
+                var tempPeak = GetPeakFromBin(bin, m, zeroBasedScanIndex, BinarySearchForIndexedPeak(bin, zeroBasedScanIndex), ppmTolerance, charge, tallestWithin);
                 if (tempPeak.IsDefaultOrNull()) continue;
-                if (bestPeak.IsDefaultOrNull() || Math.Abs(tempPeak.M - m) < Math.Abs(bestPeak.M - m))
+                if (bestPeak.IsDefaultOrNull() || IsBetterPeak(tempPeak, bestPeak, m, tallestWithin))
                     bestPeak = tempPeak;
             }
             return bestPeak;
@@ -117,9 +119,11 @@ namespace MassSpectrometry
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
         /// <param name="matchedPeaks"> the peaks already considered; a null value marks a peak that was
         /// examined but did not form an xic, so it is not revisited </param>
+        /// <param name="tallestWithin"> when given, the most intense peak within this tolerance is taken, and the closest peak within
+        /// ppmTolerance only where there is none; null takes the closest peak </param>
         /// <returns> A list of IIndexedPeak objects, ordered by retention time </returns>
         public List<IIndexedPeak> GetXic(double m, double retentionTime, Tolerance ppmTolerance,
-            int missedScansAllowed, double maxPeakHalfWidth = double.MaxValue, int? charge = null, Dictionary<IIndexedPeak, ExtractedIonChromatogram?>? matchedPeaks = null)
+            int missedScansAllowed, double maxPeakHalfWidth = double.MaxValue, int? charge = null, Dictionary<IIndexedPeak, ExtractedIonChromatogram?>? matchedPeaks = null, Tolerance? tallestWithin = null)
         {
             // get precursor scan to start at
             int scanIndex = -1;
@@ -137,7 +141,7 @@ namespace MassSpectrometry
                 }
             }
 
-            return GetXicByScanIndex(m, scanIndex, ppmTolerance, missedScansAllowed, maxPeakHalfWidth, charge, matchedPeaks);
+            return GetXicByScanIndex(m, scanIndex, ppmTolerance, missedScansAllowed, maxPeakHalfWidth, charge, matchedPeaks, tallestWithin);
         }
 
         /// <summary>
@@ -154,8 +158,10 @@ namespace MassSpectrometry
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
         /// <param name="matchedPeaks"> the peaks already considered; a null value marks a peak that was
         /// examined but did not form an xic, so it is not revisited </param>
+        /// <param name="tallestWithin"> when given, the most intense peak within this tolerance is taken, and the closest peak within
+        /// ppmTolerance only where there is none; null takes the closest peak </param>
         /// <returns> A list of IIndexedPeak objects, ordered by retention time </returns>
-        public List<IIndexedPeak> GetXicByScanIndex(double m, int zeroBasedStartIndex, Tolerance ppmTolerance, int missedScansAllowed, double maxPeakHalfWidth = double.MaxValue, int? charge = null, Dictionary<IIndexedPeak, ExtractedIonChromatogram?>? matchedPeaks = null)
+        public List<IIndexedPeak> GetXicByScanIndex(double m, int zeroBasedStartIndex, Tolerance ppmTolerance, int missedScansAllowed, double maxPeakHalfWidth = double.MaxValue, int? charge = null, Dictionary<IIndexedPeak, ExtractedIonChromatogram?>? matchedPeaks = null, Tolerance? tallestWithin = null)
         {
             if (IndexedPeaks == null || ScanInfoArray == null) throw new MzLibException("Error: Attempt to retrieve XIC before peak indexing was performed");
 
@@ -166,7 +172,7 @@ namespace MassSpectrometry
 
             // For each bin, find + store a pointer to the current index
             int[] peakPointerArray = allBins.Select(b => BinarySearchForIndexedPeak(b, zeroBasedStartIndex)).ToArray();
-            var initialPeak = GetBestPeakFromBins(allBins, m, zeroBasedStartIndex, peakPointerArray, ppmTolerance, charge);
+            var initialPeak = GetBestPeakFromBins(allBins, m, zeroBasedStartIndex, peakPointerArray, ppmTolerance, charge, tallestWithin);
 
             if (initialPeak.IsNotDefaultOrNull())
                 xic.Add(initialPeak);
@@ -207,7 +213,7 @@ namespace MassSpectrometry
                     }
 
                     // Search for the next peak
-                    var nextPeak = GetBestPeakFromBins(allBins, m, currentZeroBasedScanIndex, pointerArrayCopy, ppmTolerance, charge);
+                    var nextPeak = GetBestPeakFromBins(allBins, m, currentZeroBasedScanIndex, pointerArrayCopy, ppmTolerance, charge, tallestWithin);
 
                     // Add the peak to the XIC or increment the missed peaks
                     if (nextPeak == null || (matchedPeaks != null && matchedPeaks.ContainsKey(nextPeak)))
@@ -278,9 +284,9 @@ namespace MassSpectrometry
 
         /// <summary>
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
-        /// Returns the peak that is closest to the target mz from all possible bins
+        /// Returns the best peak from all possible bins, as IsBetterPeak ranks them
         /// </summary>
-        internal static T? GetBestPeakFromBins(List<List<T>> allBins, double mz, int zeroBasedScanIndex, IList<int> peakIndicesInBins, Tolerance ppmTolerance, int? charge = null)
+        internal static T? GetBestPeakFromBins(List<List<T>> allBins, double mz, int zeroBasedScanIndex, IList<int> peakIndicesInBins, Tolerance ppmTolerance, int? charge = null, Tolerance? tallestWithin = null)
         {
             T? bestPeak = default(T);
             if (charge != null && typeof(T) != typeof(IndexedMass))
@@ -289,10 +295,10 @@ namespace MassSpectrometry
             }
             for (int i = 0; i < allBins.Count; i++)
             {
-                var tempPeak = GetPeakFromBin(allBins[i], mz, zeroBasedScanIndex, peakIndicesInBins[i], ppmTolerance, charge);
+                var tempPeak = GetPeakFromBin(allBins[i], mz, zeroBasedScanIndex, peakIndicesInBins[i], ppmTolerance, charge, tallestWithin);
                 if (tempPeak.IsDefaultOrNull()) continue;
-                // Check if the peak is within the tolerance and if it is closer to the target M than the current peak
-                if (bestPeak.IsDefaultOrNull() || Math.Abs(tempPeak.M - mz) < Math.Abs(bestPeak.M - mz))
+                // Check if the peak is within the tolerance and if it is better than the current peak
+                if (bestPeak.IsDefaultOrNull() || IsBetterPeak(tempPeak, bestPeak, mz, tallestWithin))
                 {
                     bestPeak = tempPeak;
                 }
@@ -302,9 +308,9 @@ namespace MassSpectrometry
 
         /// <summary>
         /// <param name="charge"> an optional parameter used only for IIndexedMass and massIndexingEngine; must be null for mz peak indexing </param>
-        /// Returns the peak that is closest to the target mz from one bin
+        /// Returns the best peak from one bin, as IsBetterPeak ranks them
         /// </summary>
-        internal static T GetPeakFromBin(List<T> bin, double mz, int zeroBasedScanIndex, int peakIndexInBin, Tolerance ppmTolerance, int? charge = null)
+        internal static T GetPeakFromBin(List<T> bin, double mz, int zeroBasedScanIndex, int peakIndexInBin, Tolerance ppmTolerance, int? charge = null, Tolerance? tallestWithin = null)
         {
             T? bestPeak = default(T);
             if (peakIndexInBin < 0 || peakIndexInBin >= bin.Count) return bestPeak;
@@ -319,13 +325,28 @@ namespace MassSpectrometry
 
                 if (ppmTolerance.Within(peak.M, mz)
                     && peak.ZeroBasedScanIndex == zeroBasedScanIndex
-                    && (bestPeak.IsDefaultOrNull() || Math.Abs(peak.M - mz) < Math.Abs(bestPeak.M - mz))
+                    && (bestPeak.IsDefaultOrNull() || IsBetterPeak(peak, bestPeak, mz, tallestWithin))
                     && (charge == null || (peak is IndexedMass mass && mass.Charge == charge)))
                 {
                     bestPeak = peak;
                 }
             }
             return bestPeak;
+        }
+
+        /// <summary>
+        /// Whether a peak is a better match to the target than the best one so far. The closer peak is better, unless tallestWithin
+        /// is given: then a peak within it beats one outside it, and of two within it the more intense is better.
+        /// </summary>
+        private static bool IsBetterPeak(T peak, T bestPeak, double target, Tolerance? tallestWithin)
+        {
+            if (tallestWithin != null)
+            {
+                bool within = tallestWithin.Within(peak.M, target);
+                if (within != tallestWithin.Within(bestPeak.M, target)) return within;
+                if (within && peak.Intensity != bestPeak.Intensity) return peak.Intensity > bestPeak.Intensity;
+            }
+            return Math.Abs(peak.M - target) < Math.Abs(bestPeak.M - target);
         }
 
         internal static int BinarySearchForIndexedPeak(List<T> indexedPeaks, int zeroBasedScanIndex)

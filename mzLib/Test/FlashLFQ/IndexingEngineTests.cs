@@ -520,6 +520,110 @@ namespace Test.FlashLFQ
             }
         }
 
+        /// <summary>
+        /// A small peak 1 ppm from the target beside the peptide's own, 5 ppm away and 100 times taller, in every scan. Asked for the
+        /// tallest within 10 ppm, both lookups take the peptide's peak; not asked, they take the closest, as they always have. A
+        /// taller peak 15 ppm away is outside the 10 ppm and is never taken while a peak within them exists.
+        /// </summary>
+        [Test]
+        [TestCase(500.0)]
+        [TestCase(500.0035)] // the small peak and the peptide's own fall in different bins
+        public static void TallestWithinTakesTheTallestPeakInsideItsToleranceOnly(double target)
+        {
+            double small = target * (1 + 1e-6), own = target * (1 + 5e-6), outside = target * (1 + 15e-6);
+            var engine = PeakIndexingEngine.InitializeIndexingEngine(ScansOf(5, _ => new[] { (small, 1e4), (own, 1e6), (outside, 1e8) }))!;
+            var wide = new PpmTolerance(20);
+            var narrow = new PpmTolerance(10);
+
+            Assert.That(engine.GetXic(target, 1.2, wide, 1).Select(p => p.Intensity), Is.EqualTo(Enumerable.Repeat(1e4, 5)));
+            Assert.That(engine.GetXic(target, 1.2, wide, 1, tallestWithin: narrow).Select(p => p.Intensity), Is.EqualTo(Enumerable.Repeat(1e6, 5)));
+            Assert.That(engine.GetIndexedPeak(target, 2, wide)!.Intensity, Is.EqualTo(1e4));
+            Assert.That(engine.GetIndexedPeak(target, 2, wide, tallestWithin: narrow)!.Intensity, Is.EqualTo(1e6));
+        }
+
+        /// <summary>
+        /// Where no peak is within the inner tolerance the closest within the outer one is still taken, so a trace is not cut short;
+        /// of two equally tall peaks the closer is taken.
+        /// </summary>
+        [Test]
+        public static void TallestWithinFallsBackToTheClosestPeak()
+        {
+            const double target = 500.0;
+            double near = target * (1 + 12e-6), far = target * (1 + 18e-6), tieFar = target * (1 - 6e-6), tieClose = target * (1 + 2e-6);
+            var engine = PeakIndexingEngine.InitializeIndexingEngine(ScansOf(2, s => s == 0 ? new[] { (near, 1e4), (far, 1e6) } : new[] { (tieFar, 1e5), (tieClose, 1e5) }))!;
+
+            var xic = engine.GetXicByScanIndex(target, 0, new PpmTolerance(20), 1, tallestWithin: new PpmTolerance(10));
+
+            Assert.That(xic.Select(p => p.M), Is.EqualTo(new[] { near, tieClose }).Within(1e-4));
+        }
+
+        /// <summary>
+        /// FlashLFQ itself, on two runs with match-between-runs: a small peak closer in m/z than the peptide's own must not become its
+        /// amount, neither in the run that identified it nor in the run it is transferred to.
+        /// </summary>
+        [Test]
+        public static void FlashLfqIsNotMisledByASmallPeakCloserThanThePeptidesOwn()
+        {
+            string folder = Path.Combine(TestContext.CurrentContext.TestDirectory, nameof(FlashLfqIsNotMisledByASmallPeakCloserThanThePeptidesOwn));
+            Directory.CreateDirectory(folder);
+            string[] sequences = { "PEPTIDEK", "ELVISLIVESK", "SAMPLERPEPK", "ANTHERPEPTIDEK", "GREATSEQK", "LASTINLINEK" };
+            const string transferred = "GREATSEQK";
+            const int scanCount = 60;
+            const double offCentre = 1 + 4e-6; // the runs measure every peptide 4 ppm high
+            var files = new List<SpectraFileInfo>();
+            var ids = new List<Identification>();
+            try
+            {
+                foreach (int run in new[] { 0, 1 })
+                {
+                    var peaks = Enumerable.Range(0, scanCount).Select(_ => new List<(double Mz, double Intensity)>()).ToArray();
+                    for (int p = 0; p < sequences.Length; p++)
+                    {
+                        var formula = new Proteomics.AminoAcidPolymer.Peptide(sequences[p]).GetChemicalFormula();
+                        var isotopes = IsotopicDistribution.GetDistribution(formula, 0.125, 1e-8);
+                        double tallest = isotopes.Intensities.Max();
+                        int apex = 5 + 9 * p;
+                        for (int s = apex - 4; s <= apex + 4; s++)
+                        {
+                            double height = 1e7 * Math.Exp(-Math.Pow(s - apex, 2) / 4.0);
+                            foreach (var (mass, share) in isotopes.Masses.Zip(isotopes.Intensities).Where(i => i.Second > tallest / 50))
+                                peaks[s].Add((mass.ToMz(2) * offCentre, height * share / tallest));
+                            peaks[s].Add((isotopes.Masses.ElementAt(isotopes.Intensities.ToList().IndexOf(tallest)).ToMz(2), 2e4)); // the small, closer peak
+                        }
+                    }
+
+                    var scans = peaks.Select((list, s) => { var o = list.OrderBy(p => p.Mz).ToArray(); return ScanOf(s, o); }).ToArray();
+                    string path = Path.Combine(folder, $"run{run}.mzML");
+                    MzmlMethods.CreateAndWriteMyMzmlWithCalibratedSpectra(new FakeMsDataFile(scans), path, false);
+                    var file = new SpectraFileInfo(path, "a", run, 0, 0);
+                    files.Add(file);
+                    for (int p = 0; p < sequences.Length; p++)
+                        if (run == 0 || sequences[p] != transferred)
+                            ids.Add(new Identification(file, sequences[p], sequences[p], new Proteomics.AminoAcidPolymer.Peptide(sequences[p]).MonoisotopicMass,
+                                1.0 + (5 + 9 * p) / 10.0 + 0.001, 2, new List<ProteinGroup> { new ProteinGroup("P" + p, "", "") }));
+                }
+
+                var results = new FlashLfqEngine(ids, matchBetweenRuns: true, silent: true, maxThreads: 1).Run();
+
+                foreach (var file in files)
+                    foreach (string sequence in sequences.Where(s => file == files[0] || s != transferred))
+                        Assert.That(results.PeptideModifiedSequences[sequence].GetIntensity(file), Is.GreaterThan(1e6), $"{sequence} in {file.FilenameWithoutExtension}");
+                var transfer = results.Peaks[files[1]].OfType<MbrChromatographicPeak>().Single(p => !p.RandomRt && p.Identifications[0].ModifiedSequence == transferred);
+                Assert.That(transfer.Intensity, Is.GreaterThan(1e6));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        private static MsDataScan[] ScansOf(int count, Func<int, (double Mz, double Intensity)[]> peaks) =>
+            Enumerable.Range(0, count).Select(s => ScanOf(s, peaks(s))).ToArray();
+
+        private static MsDataScan ScanOf(int index, (double Mz, double Intensity)[] peaks) =>
+            new(new MzSpectrum(peaks.Select(p => p.Mz).ToArray(), peaks.Select(p => p.Intensity).ToArray(), false), index + 1, 1, true, Polarity.Positive,
+                1.0 + index / 10.0, new MzRange(100, 2000), "f", MZAnalyzerType.Orbitrap, peaks.Sum(p => p.Intensity), 1.0, null, "scan=" + (index + 1));
+
         [Test]
         public static void TestIndexFitsInMemory()
         {
