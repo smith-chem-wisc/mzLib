@@ -21,50 +21,119 @@ namespace Test.FlashLFQ
     [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
     public class TestPipEcho
     {
+        private static readonly SpectraFileInfo TransferFile = new SpectraFileInfo("fakeFile", "A", 1, 1, 1);
+
+        private static MbrChromatographicPeak MakeTransfer(Identification donor, double? pep, bool randomRt = false) =>
+            new MbrChromatographicPeak(donor, TransferFile, 1, randomRt) { MbrPep = pep, MbrScore = randomRt ? 10 : 100 };
+
+        private static DonorGroup MakeDonor(string sequence, IEnumerable<double> targetPeps = null, IEnumerable<double> randomPeps = null, int charge = 2)
+        {
+            Identification id = new Identification(TransferFile, sequence, sequence, 669.4173, 1.9398, charge, new List<ProteinGroup> { new ProteinGroup("P16403", "H12", "HUMAN") });
+            return new DonorGroup(id,
+                (targetPeps ?? new double[0]).Select(pep => MakeTransfer(id, pep)).ToList(),
+                (randomPeps ?? new double[0]).Select(pep => MakeTransfer(id, pep, randomRt: true)).ToList());
+        }
+
+        private static string[] ManySequences(int count)
+        {
+            Random random = new Random(42);
+            return Enumerable.Range(0, count).Select(_ => new string(Enumerable.Range(0, 12).Select(_ => "ACDEFGHIKLMNPQRSTVWY"[random.Next(20)]).ToArray())).Distinct().ToArray();
+        }
+
+        /// <summary> The donors' groups, by sequence and charge </summary>
+        private static Dictionary<(string, int), int> GroupOfEachDonor(List<DonorGroup> donors, int numGroups)
+        {
+            List<int>[] groups = PepAnalysisEngine.GetDonorGroupIndices(donors, numGroups);
+            Assert.That(groups.Length, Is.EqualTo(numGroups));
+            Assert.That(groups.SelectMany(g => g).OrderBy(i => i), Is.EqualTo(Enumerable.Range(0, donors.Count)), "every donor is in exactly one group");
+            return groups.SelectMany((g, n) => g.Select(i => (donors[i].DonorId, n))).ToDictionary(x => (x.DonorId.ModifiedSequence, x.DonorId.PrecursorChargeState), x => x.n);
+        }
+
         [Test]
         [TestCase(3)]
         [TestCase(5)]
-        public static void TestDonorGroupEqualizer(int numGroups)
+        public static void DonorsAreDealtBySequenceAlone(int numGroups)
         {
-            SpectraFileInfo fakeFile = new SpectraFileInfo("fakeFile", "A", 1, 1, 1);
-            Identification id = new Identification(fakeFile, "KPVGAAK", "KPVGAAK", 669.4173, 1.9398, 2, new List<ProteinGroup> { new ProteinGroup("P16403", "H12", "HUMAN") });
+            List<DonorGroup> donors = ManySequences(6000).SelectMany(s => new[] { MakeDonor(s), MakeDonor(s, charge: 3) }).ToList();
+            Dictionary<(string, int), int> groupOf = GroupOfEachDonor(donors, numGroups);
 
-            MbrChromatographicPeak targetPeak = new MbrChromatographicPeak(id, fakeFile, 1, randomRt: false);
-            MbrChromatographicPeak decoyPeak = new MbrChromatographicPeak(id, fakeFile, 1, randomRt: true);
-            targetPeak.MbrScore = 100;
+            // the two charge states of a peptide are never split between training and scoring
+            foreach (var ((sequence, charge), group) in groupOf.Where(kvp => kvp.Key.Item2 == 2))
+                Assert.That(groupOf[(sequence, 3)], Is.EqualTo(group), sequence);
 
-            Random random = new Random(42);
-            List<DonorGroup> donorGroups = new List<DonorGroup>();
-            for (int i = 0; i < 10000; i++)
-            {
-                int numberTargets = random.Next(0, 10);
-                int numberDecoys = random.Next(0, 10);
-                donorGroups.Add(new DonorGroup(id, Enumerable.Repeat(targetPeak, numberTargets).ToList(), Enumerable.Repeat(decoyPeak, numberDecoys).ToList()));
-            }
-            
-            donorGroups = PepAnalysisEngine.OrderDonorGroups(donorGroups);
-            var donorIndices = PepAnalysisEngine.GetDonorGroupIndices(donorGroups, numGroups: numGroups, scoreCutoff: 50);
+            // each group gets its share of the donors
+            foreach (var group in groupOf.GroupBy(kvp => kvp.Value))
+                Assert.That(group.Count(), Is.EqualTo(donors.Count / (double)numGroups).Within(10).Percent);
+            Assert.That(groupOf.Values.Distinct().Count(), Is.EqualTo(numGroups));
 
-            Assert.That(donorIndices.Count, Is.EqualTo(numGroups));
-            List<int> targetPeakCounts = new();
-            List<int> decoyPeakCounts = new();
-            for (int i = 0; i < numGroups; i++)
-            {
-                int targetSum = 0;
-                int decoySum = 0;
-                foreach (int idx in donorIndices[i])
-                {
-                    targetSum += donorGroups[idx].TargetAcceptors.Count;
-                    decoySum += donorGroups[idx].DecoyAcceptors.Count;
-                }
-                targetPeakCounts.Add(targetSum);
-                decoyPeakCounts.Add(decoySum);
-            } 
+            // leaving donors out, and turning the list round, moves none of the others
+            List<DonorGroup> fewer = donors.Where((_, i) => i % 1000 != 0).Reverse().ToList();
+            foreach (var (donor, group) in GroupOfEachDonor(fewer, numGroups))
+                Assert.That(group, Is.EqualTo(groupOf[donor]), donor.Item1);
+        }
 
-            // Assert that each group has an approximately equal number of target peaks
-            Assert.That(targetPeakCounts.Max() - targetPeakCounts.Min(), Is.LessThanOrEqualTo(numGroups-1));
-            // Assert that each group has an approximately equal number of decoy peaks
-            Assert.That(decoyPeakCounts.Max() - decoyPeakCounts.Min(), Is.LessThanOrEqualTo(numGroups - 1));
+        /// <summary> A hash that changed from one process to the next would change the transfers from one run to the next </summary>
+        [Test]
+        public static void DonorGroupsAreTheSameInEveryProcess()
+        {
+            // worked out outside mzLib, from the definition of FNV-1a
+            var expected = new (string Sequence, int Group)[] { ("PEPTIDE", 0), ("ELVISK", 1), ("KPVGAAK", 1), ("LIVESK", 2), ("SAMPLER", 0), ("PEPTM[Common Variable:Oxidation on M]IDE", 0) };
+            Dictionary<(string, int), int> groupOf = GroupOfEachDonor(expected.Select(e => MakeDonor(e.Sequence)).ToList(), 3);
+            foreach (var (sequence, group) in expected)
+                Assert.That(groupOf[(sequence, 2)], Is.EqualTo(group), sequence);
+        }
+
+        /// <summary>
+        /// Targets have PEPs 0.001, 0.002, ... and random-time peaks sit just behind the targets of the given numbers.
+        /// A place in the list passes when (1 + random-time peaks so far) / peaks so far is at most 1%; the last that passes sets the cutoff.
+        /// </summary>
+        [Test]
+        [TestCase(250, new int[0], 0.250)]             // 1 / 250
+        [TestCase(250, new[] { 210 }, 0.250)]          // 2 / 251
+        [TestCase(250, new[] { 210, 230 }, 0.230)]     // 2 / 231, then 3 / 232 and 3 / 252 fail
+        [TestCase(250, new[] { 50, 210 }, 0.210)]      // 1 / 50 and 2 / 51 fail, 2 / 200 passes on the way down to 2 / 211
+        [TestCase(100, new int[0], 0.100)]             // 1 / 100, the fewest that can pass
+        [TestCase(99, new int[0], 0.025)]              // none passes: the best quarter, index floor(99 * 0.25) = 24
+        [TestCase(250, new[] { 10, 20, 30 }, 0.061)]   // 4 / 253 at best: index floor(253 * 0.25) = 63 is the 64th peak, behind 60 targets and three random ones
+        public static void PositiveExamplesReachDownToTheQValueCutoff(int targets, int[] randomBehind, double expected)
+        {
+            DonorGroup donor = MakeDonor("PEPTIDE", Enumerable.Range(1, targets).Select(i => i / 1000.0), randomBehind.Select(i => i / 1000.0 + 0.0005));
+            List<MbrChromatographicPeak> peaks = donor.Reverse().ToList();
+            Assert.That(PepAnalysisEngine.GetPepCutoff(peaks, 0.25), Is.EqualTo(expected).Within(1e-9));
+        }
+
+        [Test]
+        public static void PeaksWithoutAPepCountAsTheWorst()
+        {
+            List<MbrChromatographicPeak> peaks = MakeDonor("PEPTIDE", Enumerable.Range(1, 150).Select(i => i / 1000.0)).ToList();
+            peaks.AddRange(MakeDonor("PEPTIDE", null, new[] { 0.0, 0.0 }).Select(peak => { peak.MbrPep = null; return peak; }));
+            Assert.That(PepAnalysisEngine.GetPepCutoff(peaks, 0.25), Is.EqualTo(0.150).Within(1e-9)); // 1 / 150; 3 / 152 fails
+        }
+
+        /// <summary> Taking only the best quarter left the transfers near the cutoff out of every training set, so their order was an accident </summary>
+        [Test]
+        public static void LaterRoundsTrainOnEveryTransferThatPasses()
+        {
+            List<DonorGroup> donors = Enumerable.Range(0, 200).Select(d => MakeDonor("PEPTIDE" + d, new[] { d / 1000.0, (d + 200) / 1000.0 }, d < 5 ? new[] { 0.9 } : null)).ToList();
+            var engine = new PepAnalysisEngine(donors.SelectMany(d => d).ToList(), null, 1);
+            List<ChromatographicPeakData> rows = engine.CreateChromatographicPeakDataIteration(donors, Enumerable.Range(0, donors.Count).ToList(), 1).ToList();
+
+            Assert.That(rows.Count(r => r.Label), Is.EqualTo(400), "all 400 targets lie above the first random-time peak");
+            Assert.That(rows.Count(r => !r.Label), Is.EqualTo(5), "every random-time peak is a negative example");
+        }
+
+        /// <summary> Two peptides cannot fill three groups. The scoring has to say so and leave the peaks unscored, not throw </summary>
+        [Test]
+        public static void TooFewDonorsForThreeGroupsIsReported()
+        {
+            List<MbrChromatographicPeak> peaks = new[] { "PEPTIDE", "ELVISK" }
+                .SelectMany(s => MakeDonor(s, Enumerable.Repeat(0.5, 60), Enumerable.Repeat(0.5, 15))).ToList();
+            peaks.ForEach(peak => peak.MbrPep = null);
+
+            string result = new PepAnalysisEngine(peaks, null, 1).ComputePEPValuesForAllPeaks();
+
+            Assert.That(result, Does.StartWith("Posterior error probability analysis failed"));
+            Assert.That(peaks.All(peak => peak.MbrPep == null));
         }
 
         /// <summary>

@@ -42,7 +42,7 @@ namespace FlashLFQ
         // MBR Settings
         public const int NumberOfAnchorPeptidesForMbr = 3; // the number of anchor peptides used for local alignment when predicting retention times of MBR acceptor peptides
         public readonly double MbrAlignmentWindow = 2.5; // The window in which we look for anchor peptides
-        public readonly double PepTrainingFraction = 0.25; // Use the top 25% of the MBR peaks as positive training examples for PEP
+        public readonly double PepTrainingFraction = 0.25; // The first round of PEP training uses the top 25% of the MBR peaks as positive examples
         #endregion
 
         #region Internal/Private properties and fields

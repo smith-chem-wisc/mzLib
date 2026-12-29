@@ -18,7 +18,13 @@ namespace FlashLFQ.PEP
 {
     public class PepAnalysisEngine
     {
-        public double PipScoreCutoff;
+        /// <summary> Rounds of training after the first. Each takes its positive examples from the round before </summary>
+        private const int TrainingIterations = 3;
+
+        /// <summary> The positive examples reach down to this q-value, the one MetaMorpheus keeps transfers at by default </summary>
+        private const double TrainingQValueCutoff = 0.01;
+
+        private const string TrainingFailed = "Posterior error probability analysis failed. This can occur for small data sets when some sample groups are missing positive or negative training examples.";
 
         private static int _randomSeed = 42;
 
@@ -76,14 +82,15 @@ namespace FlashLFQ.PEP
             // Fix the order
             donors = OrderDonorGroups(donors);
 
-            var peakScores = donors.SelectMany(donor => donor.Select(p => p.MbrScore)).OrderByDescending(score => score).ToList();
-            PipScoreCutoff = peakScores[(int)Math.Floor(peakScores.Count * PepTrainingFraction)]; //Select the top N percent of all peaks, only use those as positive examples
-
             MLContext mlContext = new MLContext(_randomSeed);
             //the number of groups used for cross-validation is hard-coded at three. Do not change this number without changing other areas of effected code.
             const int numGroups = 3;
 
-            List<int>[] donorGroupIndices = GetDonorGroupIndices(donors, numGroups, PipScoreCutoff);
+            List<int>[] donorGroupIndices = GetDonorGroupIndices(donors, numGroups);
+            if (donorGroupIndices.Any(group => group.Count == 0)) // only possible with a handful of donor peptides
+            {
+                return TrainingFailed;
+            }
 
             #endregion
 
@@ -96,7 +103,7 @@ namespace FlashLFQ.PEP
                 if (!ChromatographicPeakDataGroups[i].Any(p => p.Label == true) 
                     || !ChromatographicPeakDataGroups[i].Any(p => p.Label == false))
                 {
-                    return "Posterior error probability analysis failed. This can occur for small data sets when some sample groups are missing positive or negative training examples.";
+                    return TrainingFailed;
                 }
             }
 
@@ -143,7 +150,7 @@ namespace FlashLFQ.PEP
             #endregion
             #region Iterative Training
 
-            for(int trainingIteration = 0; trainingIteration < 9; trainingIteration++)
+            for(int trainingIteration = 0; trainingIteration < TrainingIterations; trainingIteration++)
             {
                 ChromatographicPeakDataGroups = new IEnumerable<ChromatographicPeakData>[numGroups];
                 for (int i = 0; i < numGroups; i++)
@@ -153,7 +160,7 @@ namespace FlashLFQ.PEP
                     if (!ChromatographicPeakDataGroups[i].Any(p => p.Label == true)
                         || !ChromatographicPeakDataGroups[i].Any(p => p.Label == false))
                     {
-                        return "Posterior error probability analysis failed. This can occur for small data sets when some sample groups are missing positive or negative training examples.";
+                        return TrainingFailed;
                     }
                 }
 
@@ -195,221 +202,38 @@ namespace FlashLFQ.PEP
                 .ToList();
         }
 
-        //we add the indexes of the targets and decoys to the groups separately in the hope that we'll get at least one target and one decoy in each group.
-        //then training can possibly be more successful.
-        public static List<int>[] GetDonorGroupIndices(List<DonorGroup> donors, int numGroups, double scoreCutoff)
+        /// <summary>
+        /// Deals the donors into the groups used for cross-validation. A donor's group depends on its peptide's sequence and on
+        /// nothing else, so one donor more or less leaves every other donor where it was, and a peptide is never scored by a model
+        /// that was trained on it.
+        /// </summary>
+        public static List<int>[] GetDonorGroupIndices(List<DonorGroup> donors, int numGroups)
         {
-            List<int>[] groupsOfIndices = new List<int>[numGroups];
-            for (int i = 0; i < numGroups; i++)
+            List<int>[] groupsOfIndices = Enumerable.Range(0, numGroups).Select(_ => new List<int>()).ToArray();
+            for (int i = 0; i < donors.Count; i++)
             {
-                groupsOfIndices[i] = new List<int>();
+                groupsOfIndices[StableHash(donors[i].DonorId.ModifiedSequence) % (uint)numGroups].Add(i);
             }
-
-            int myIndex = 0;
-
-            while (myIndex < donors.Count)
-            {
-                int subIndex = 0;
-                while (subIndex < numGroups && myIndex < donors.Count)
-                {
-                    groupsOfIndices[subIndex].Add(myIndex);
-
-                    subIndex++;
-                    myIndex++;
-                }
-            }
-
-            EqualizeDonorGroupIndices(donors, groupsOfIndices, scoreCutoff, numGroups);
-            
             return groupsOfIndices;
         }
 
-        /// <summary>
-        /// Equalizes partitions used for cross-validation. The goal is to have the same number of targets and decoys in each partition
-        /// </summary>
-        /// <param name="donors"> List of all DonorGroups to be classified</param>
-        /// <param name="groupsOfIndices">An array of lists. Each list contains the indices of donor groups for a given partition </param>
-        /// <param name="scoreCutoff"> The MBR Score cutoff that determines which MBR target peaks will be used as positive training examples</param>
-        /// /// <param name="numGroups">Number of groups used for cross-validation, default = 3 </param>
-        public static void EqualizeDonorGroupIndices(List<DonorGroup> donors, List<int>[] groupsOfIndices, double scoreCutoff, int numGroups = 3)
+        /// <summary> FNV-1a with a final mix. string.GetHashCode differs from one process to the next, so it cannot be used here </summary>
+        private static uint StableHash(string sequence)
         {
-            HashSet<int> swappedDonors = new HashSet<int>(); // Keep track of everything we've swapped so we don't swap it again
-            // Outer loop iterates over the groups of indices (partitions) three times
-            // after each inner loop iterations, the number of ttargtes and decoys in each adjacent group is equal, but commonly group 1 and 3 will have a different number
-            // of targets and decoys. Looping three times should resolve this
-            for (int i = 0; i < numGroups*3 - 1; i++)
+            uint hash = 2166136261;
+            foreach (char c in sequence)
             {
-                int groupA = i % numGroups;
-                int groupB = (i + 1) % numGroups;
-                int targetsA = 0;
-                int targetsB = 0;
-                int decoysA = 0;
-                int decoysB = 0;
-                foreach (int index in groupsOfIndices[groupA])
-                {
-                    targetsA += donors[index].TargetAcceptors.Count(peak => peak.MbrScore >= scoreCutoff);
-                    decoysA += donors[index].DecoyAcceptors.Count;
-                }
-                foreach (int index in groupsOfIndices[groupB])
-                {
-                    targetsB += donors[index].TargetAcceptors.Count(peak => peak.MbrScore >= scoreCutoff);
-                    decoysB += donors[index].DecoyAcceptors.Count;
-                }
-
-                bool stuck = false;
-                int outerIterations = 0;
-                int minIndex = groupsOfIndices[groupA].Min();
-
-                // Calculate the difference in targets and decoys between the two groups
-                int targetSurplus = targetsA - targetsB;
-                int decoySurplus = decoysA - decoysB;
-
-                while ((Math.Abs(targetSurplus) > 1 | Math.Abs(decoySurplus) > 1) && !stuck && outerIterations < 3)
-                {
-                    bool swapped = false;
-                    outerIterations++;
-
-                    int innerIterations = 0;
-                    // start from the bottom of group 1, trying to swap peaks.
-                    // If group 1 has more targets than group 2, we want to swap groups to equalize the number of targets in each group
-                    while (Math.Abs(targetSurplus) > 1 & !stuck & innerIterations < 3)
-                    {
-                        innerIterations++;
-                        swapped = false;
-                        // Traverse the list of donor indices in descending order, looking for a good candidate to swap
-                        foreach (int donorIndexA in groupsOfIndices[groupA].Where(idx => !swappedDonors.Contains(idx)).OrderByDescending(idx => idx))
-                        {
-                            int donorIndexATargetCount = donors[donorIndexA].TargetAcceptors.Count(peak => peak.MbrScore > scoreCutoff);
-                            switch (targetSurplus > 0)
-                            {
-                                case true: // i.e., too many targets
-                                    if (donorIndexATargetCount < 1) continue; // No targets to swap
-                                    foreach (int donorIndexB in groupsOfIndices[groupB].Where(idx => !swappedDonors.Contains(idx)).OrderByDescending(idx => idx))
-                                    {
-                                        if (donors[donorIndexB].TargetAcceptors.Count(peak => peak.MbrScore > scoreCutoff) < donorIndexATargetCount)
-                                        {
-                                            GroupSwap(donors, groupsOfIndices, donorIndexA, donorIndexB, groupA, groupB,
-                                                scoreCutoff, swappedDonors, ref targetSurplus, ref decoySurplus);
-                                            swapped = true;
-                                            break;
-                                        }
-                                    }
-                                    break;
-                                case false: // i.e., too few targets
-                                    foreach (int donorIndexB in groupsOfIndices[groupB].Where(idx => !swappedDonors.Contains(idx)).OrderByDescending(idx => idx))
-                                    {
-                                        if (donors[donorIndexB].TargetAcceptors.Count(peak => peak.MbrScore > scoreCutoff) > donorIndexATargetCount)
-                                        {
-                                            GroupSwap(donors, groupsOfIndices, donorIndexA, donorIndexB, groupA, groupB,
-                                                scoreCutoff, swappedDonors, ref targetSurplus, ref decoySurplus);
-                                            swapped = true;
-                                            break;
-                                        }
-                                    }
-                                    break;
-                            }
-
-                            // If we reach the index of the list of donorGroups, set stuck to true so that the outer loop will break
-                            if (donorIndexA == minIndex)
-                            {
-                                stuck = true;
-                                break;
-                            }
-                            if (swapped)
-                                break;
-
-                        }
-                    }
-
-                    innerIterations = 0;
-                    // Now we'll do the decoys
-                    while (Math.Abs(decoySurplus) > 1 & !stuck & innerIterations < 3)
-                    {
-                        innerIterations++;
-                        swapped = false;
-                        foreach (int donorIndexA in groupsOfIndices[groupA].Where(idx => !swappedDonors.Contains(idx)).OrderByDescending(idx => idx))
-                        {
-                            int donorIndexADecoyCount = donors[donorIndexA].DecoyAcceptors.Count();
-                            switch (decoySurplus > 0)
-                            {
-                                case true: // i.e., too many decoys
-                                    if (donorIndexADecoyCount < 1) continue; // No decoys to swap
-                                    foreach (int donorIndexB in groupsOfIndices[groupB].Where(idx => !swappedDonors.Contains(idx)).OrderByDescending(idx => idx))
-                                    {
-                                        if (donors[donorIndexB].DecoyAcceptors.Count() < donorIndexADecoyCount)
-                                        {
-                                            GroupSwap(donors, groupsOfIndices, donorIndexA, donorIndexB, groupA, groupB,
-                                                scoreCutoff, swappedDonors, ref targetSurplus, ref decoySurplus);
-                                            swapped = true;
-                                            break;
-                                        }
-                                    }
-                                    break;
-                                case false: // i.e., too few decoys
-                                    foreach (int donorIndexB in groupsOfIndices[groupB].Where(idx => !swappedDonors.Contains(idx)).OrderByDescending(idx => idx))
-                                    {
-                                        if (donors[donorIndexB].DecoyAcceptors.Count() > donorIndexADecoyCount)
-                                        {
-                                            GroupSwap(donors, groupsOfIndices, donorIndexA, donorIndexB, groupA, groupB,
-                                                scoreCutoff, swappedDonors, ref targetSurplus, ref decoySurplus);
-                                            swapped = true;
-                                            break;
-                                        }
-                                    }
-                                    break;
-                            }
-
-                            // If we reach the index of the list of donorGroups, set stuck to true so that the outer loop will break
-                            if (donorIndexA == minIndex)
-                            {
-                                stuck = true;
-                                break;
-                            }
-                            if (swapped)
-                                break;
-                        }
-                    }
-                }
+                hash = unchecked((hash ^ c) * 16777619);
             }
-        }
-
-        /// <summary>
-        /// Takes in a list of donor groups and a list of indices for each group, and swaps two groups of indices
-        /// Updates the targetSurplus and decoySurplus variables
-        /// Updates the swappedDonors hash set to keep track of which donors have been swapped
-        /// This is done to equalize the number of targets and decoys in each paritition for cross validation
-        /// </summary>
-        public static void GroupSwap(
-            List<DonorGroup> donors, 
-            List<int>[] groupsOfIndices, 
-            int donorIndexA, 
-            int donorIndexB,
-            int groupsOfIndicesIndexA,
-            int groupsOfIndicesIndexB,
-            double scoreCutoff,
-            HashSet<int> swappedDonors,
-            ref int targetSurplus,
-            ref int decoySurplus)
-        {
-            // Multiply by two because the surplus is the difference between the two groups
-            // So removing one peak from one group and adding it to the other group is a difference of two
-            targetSurplus += 2 * (
-                donors[donorIndexB].TargetAcceptors.Count(peak => peak.MbrScore >= scoreCutoff) -
-                donors[donorIndexA].TargetAcceptors.Count(peak => peak.MbrScore >= scoreCutoff));
-            decoySurplus += 2 * (
-                donors[donorIndexB].DecoyAcceptors.Count -
-                donors[donorIndexA].DecoyAcceptors.Count);
-
-            groupsOfIndices[groupsOfIndicesIndexA].Add(donorIndexB);
-            groupsOfIndices[groupsOfIndicesIndexA].Remove(donorIndexA);
-            groupsOfIndices[groupsOfIndicesIndexB].Add(donorIndexA);
-            groupsOfIndices[groupsOfIndicesIndexB].Remove(donorIndexB);
+            hash ^= hash >> 16;
+            hash = unchecked(hash * 0x85ebca6b);
+            return hash ^ (hash >> 13);
         }
 
         /// <summary>
         /// Creates chromatographic peak data that will be used to train the machine learning model
         /// Classifies peaks as positive or negative training examples
-        /// Positive training examples are peaks with MBR scores above the 25th percentile,
+        /// Positive training examples are the best PepTrainingFraction (a quarter) of peaks by MBR score,
         /// Negative training examples are peaks with random retention times
         /// </summary>
         /// <param name="donors">The list of donor groups.</param>
@@ -424,7 +248,7 @@ namespace FlashLFQ.PEP
                 pipScores.AddRange(donors[i].Select(peak => peak.MbrScore));
             }
             pipScores.Sort((a, b) => b.CompareTo(a)); // This is a descending sort
-            double groupSpecificPipScoreCutoff = pipScores[(int)Math.Floor(pipScores.Count * 0.25)];
+            double groupSpecificPipScoreCutoff = pipScores[(int)Math.Floor(pipScores.Count * PepTrainingFraction)];
 
             // One slot per donor, filled in place, then flattened in donor order. Appending each thread's
             // chunk under a lock instead made the row order depend on which chunk finished first, and the
@@ -463,7 +287,10 @@ namespace FlashLFQ.PEP
         }
 
         /// <summary>
-        /// Creates chromatographic peak data, but uses PEP values instead of MBR scores to select the positive training examples
+        /// Creates chromatographic peak data, but uses the PEP values of the round before to select the positive training examples:
+        /// every transfer that passes the q-value cutoff. The model has to be trained on the transfers near the cutoff to rank them;
+        /// trained on the best quarter alone, it gave those near the cutoff PEPs of 0.998 to 0.999, in an order that any small
+        /// change of the input reshuffled.
         /// </summary>
         /// <param name="donors">The list of donor groups.</param>
         /// <param name="donorIndices">The list of donor indices.</param>
@@ -471,17 +298,11 @@ namespace FlashLFQ.PEP
         /// <returns>The enumerable of chromatographic peak data.</returns>
         public IEnumerable<ChromatographicPeakData> CreateChromatographicPeakDataIteration(List<DonorGroup> donors, List<int> donorIndices, int maxThreads)
         {
-            List<double> peps = new();
-            foreach (int i in donorIndices)
-            {
-                peps.AddRange(donors[i].Select(peak => peak.MbrPep ?? 1));
-            }
-            peps.Sort();
-            double groupSpecificPepCutoff = peps[(int)Math.Floor(peps.Count * 0.25)];
+            double groupSpecificPepCutoff = GetPepCutoff(donorIndices.SelectMany(i => donors[i]).ToList(), PepTrainingFraction);
 
             // Filled in place and flattened in donor order, for the reason given in
-            // CreateChromatographicPeakData. This builder feeds the nine iterative training rounds, so an
-            // order that varied here reached the trainer nine times per run.
+            // CreateChromatographicPeakData. This builder feeds every iterative training round, so an
+            // order that varied here reached the trainer once per round.
             List<ChromatographicPeakData>[] rowsByDonor = new List<ChromatographicPeakData>[donorIndices.Count];
 
             Parallel.ForEach(Partitioner.Create(0, donorIndices.Count),
@@ -508,6 +329,30 @@ namespace FlashLFQ.PEP
                 });
 
             return rowsByDonor.Where(rows => rows != null).SelectMany(rows => rows).ToArray();
+        }
+
+        /// <summary>
+        /// The highest PEP at which the peaks, taken from the best PEP down, still pass the q-value cutoff. The q-value is
+        /// (1 + random-time peaks) / peaks. Where none passes (fewer than 100 peaks, for one), the best fallbackFraction is taken.
+        /// </summary>
+        public static double GetPepCutoff(List<MbrChromatographicPeak> peaks, double fallbackFraction)
+        {
+            List<MbrChromatographicPeak> sorted = peaks.OrderBy(peak => peak.MbrPep ?? 1).ToList();
+            int randomPeaks = 0;
+            int lastPassing = -1;
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                if (sorted[i].RandomRt)
+                {
+                    randomPeaks++;
+                }
+                if ((1.0 + randomPeaks) / (i + 1) <= TrainingQValueCutoff)
+                {
+                    lastPassing = i;
+                }
+            }
+            int cutoffIndex = lastPassing >= 0 ? lastPassing : (int)Math.Floor(sorted.Count * fallbackFraction);
+            return sorted[cutoffIndex].MbrPep ?? 1;
         }
 
         public static void Compute_PEP_For_All_Peaks(
