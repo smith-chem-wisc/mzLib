@@ -89,7 +89,8 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(trypsin.AbundanceStdevByStudyVariable.Keys, Is.EquivalentTo(new[] { 1, 2, 3 }));
             Assert.That(trypsin.AbundanceStdevByStudyVariable.Values, Is.All.Null);
             Assert.That(trypsin.AbundanceStdErrorByStudyVariable.Values, Is.All.Null);
-            Assert.That(trypsin.AmbiguityMembers, Is.EqualTo(new[] { "P00761|TRYP_PIG" }));
+            // its cell lists only itself, so it is not ambiguous
+            Assert.That(trypsin.AmbiguityMembers, Is.Empty);
         }
 
         [Test]
@@ -117,7 +118,7 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(first.AbundanceByStudyVariable[1], Is.Null);
             Assert.That(first.OptionalColumns["opt_global_cv_MS:1002217_decoy_peptide"], Is.EqualTo("0"));
 
-            // OpenMS writes its carbamidomethyl in PEP rows, though the spec says SHOULD omit fixed modifications
+            // This file declares no fixed modification; its carbamidomethyl is a variable one
             // SHCIAEVEK is written three times, once with its carbamidomethyl
             var forms = peptides.Where(p => p.BaseSequence == "SHCIAEVEK").ToList();
             Assert.That(forms.Select(p => p.Modifications), Is.EqualTo(new[] { null, "3-UNIMOD:4", null }));
@@ -279,6 +280,120 @@ namespace Test.FileReadingTests.ExternalFileReading
                 "PRH\taccession\nPRT\tP1\n" +
                 "PSH\tsequence\tPSM_ID\nPSM\tPEPTIDE\t1\n" +
                 "PRT\tP2\n");
+
+            Assert.That(new MzTabFile(path).Proteins.Select(p => p.Accession), Is.EqualTo(new[] { "P1" }));
+        }
+
+        [Test]
+        public void OpenMsGroupsListTheirOtherMembersOnly()
+        {
+            var proteins = new MzTabFile(Fixture(OpenMs)).Proteins;
+
+            Assert.That(proteins.Count(p => p.AmbiguityMembers.Count > 0), Is.EqualTo(2));
+            Assert.That(proteins.Where(p => p.AmbiguityMembers.Contains(p.Accession)), Is.Empty);
+        }
+
+        [TestCase("P02919;P02919-2", "P02919-2")]
+        [TestCase("P02919, P02919-2,Q1", "P02919-2,Q1")]
+        [TestCase("Q1,Q2", "Q1,Q2")]
+        [TestCase("P02919", "")]
+        [TestCase("null", "")]
+        public void AmbiguityMembersAreTheGroupsOtherAccessions(string cell, string expected)
+        {
+            string path = Write("members.mzTab", Metadata + "PRH\taccession\tambiguity_members\n" + $"PRT\tP02919\t{cell}\n");
+
+            Assert.That(string.Join(",", new MzTabFile(path).Proteins.Single().AmbiguityMembers), Is.EqualTo(expected));
+        }
+
+        private const string FixedCarbamidomethyl =
+            "MTD\tfixed_mod[1]\t[UNIMOD, UNIMOD:4, Carbamidomethyl, ]\nMTD\tfixed_mod[1]-site\tC\nMTD\tfixed_mod[1]-position\tAnywhere\n";
+
+        private const string FixedProteinNTerminalAcetyl =
+            "MTD\tfixed_mod[2]\t[UNIMOD, UNIMOD:1, Acetyl, ]\nMTD\tfixed_mod[2]-site\tN-term\nMTD\tfixed_mod[2]-position\tProtein N-term\n";
+
+        private MzTabPeptide[] PeptidesOf(string declarations, params string[] rows) =>
+            new MzTabFile(Write("fixed.mzTab", Metadata + declarations + "PEH\tsequence\tmodifications\n"
+                                               + string.Concat(rows.Select(r => $"PEP\t{r}\n")))).Peptides.ToArray();
+
+        /// <summary>The spec's form: PEP rows leave fixed modifications out, so the declared ones are added.</summary>
+        [Test]
+        public void AFixedModificationNoPeptideRowWritesIsAddedToAll()
+        {
+            var peptides = PeptidesOf(FixedCarbamidomethyl, "ACDEK\tnull", "ACMC\t3-UNIMOD:35", "PEPTIDE\tnull", "ACDEK\tnull");
+
+            Assert.That(peptides.Select(p => p.ModificationsResolved), Is.All.True);
+            Assert.That(peptides.Select(p => p.FullSequence), Is.EqualTo(new[]
+            {
+                "AC[Unimod:Carbamidomethyl on C]DEK",
+                "AC[Unimod:Carbamidomethyl on C]M[Unimod:Oxidation on M]C[Unimod:Carbamidomethyl on C]",
+                "PEPTIDE",
+                "AC[Unimod:Carbamidomethyl on C]DEK",
+            }));
+            Assert.That(peptides[0].AllModsOneIsNterminus[3].MonoisotopicMass, Is.EqualTo(57.021464).Within(1e-5));
+        }
+
+        /// <summary>
+        /// OpenMS's and quantms's form: the rows write their fixed modifications, so one a row does not list is not there.
+        /// One of the declarations of quantms's PXD005942-Sample-25 is at the protein's N-terminus, which a PEP row cannot
+        /// settle; it must not leave the peptides unresolved.
+        /// </summary>
+        [TestCase("2-UNIMOD:4")]
+        [TestCase("2-CHEMMOD:57.021464")]
+        public void WhenAPeptideRowWritesAFixedModificationAllAreTakenAsWritten(string written)
+        {
+            // the row that writes it comes last, so the rule cannot be decided row by row
+            var peptides = PeptidesOf(FixedCarbamidomethyl + FixedProteinNTerminalAcetyl,
+                "PEPTIDE\tnull", "MCK\tnull", "AAK\t0-UNIMOD:1", $"ACDEK\t{written}");
+
+            Assert.That(peptides.Select(p => p.ModificationsResolved), Is.All.True);
+            Assert.That(peptides.Take(2).Select(p => p.FullSequence), Is.EqualTo(new[] { "PEPTIDE", "MCK" }));
+            Assert.That(peptides[2].AllModsOneIsNterminus.Keys, Is.EqualTo(new[] { 1 }));
+            Assert.That(peptides[3].FullSequence, Is.EqualTo("AC[Unimod:Carbamidomethyl on C]DEK"));
+        }
+
+        /// <summary>A row's variable modification is not taken for a fixed one: another mass at the site, or another site.</summary>
+        [TestCase("ACK\t2-UNIMOD:35")]
+        [TestCase("AHK\t2-UNIMOD:4")]
+        public void AnotherModificationIsNotTakenForTheFixedOne(string row)
+        {
+            Assert.That(PeptidesOf(FixedCarbamidomethyl, row, "ACDEK\tnull")[1].FullSequence,
+                Is.EqualTo("AC[Unimod:Carbamidomethyl on C]DEK"));
+        }
+
+        [Test]
+        public void AnOmittedFixedModificationThatCannotBePlacedIsReported()
+        {
+            var peptide = PeptidesOf(FixedCarbamidomethyl + FixedProteinNTerminalAcetyl, "ACDEK\tnull").Single();
+
+            Assert.That(peptide.ModificationsResolved, Is.False);
+            Assert.That(peptide.FullSequence, Is.Empty);
+            Assert.That(peptide.UnresolvedModifications.Single().Entry, Is.EqualTo("fixed_mod[2]"));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void EachSectionIsReadOnItsOwnInEitherOrder(bool proteinsFirst)
+        {
+            const string proteins = "PRH\taccession\nPRT\tP1\n";
+            const string peptides = "PEH\tsequence\nPEP\tPEPTIDE\n";
+            var file = new MzTabFile(Write("ordered.mzTab", Metadata + proteins + peptides));
+            if (proteinsFirst)
+            {
+                Assert.That(file.Proteins.Single().Accession, Is.EqualTo("P1"));
+            }
+
+            Assert.That(file.Peptides.Single().BaseSequence, Is.EqualTo("PEPTIDE"));
+            Assert.That(file.Proteins.Single().Accession, Is.EqualTo("P1"));
+
+            file.FilePath = Write("reversed.mzTab", Metadata + peptides.Replace("PEPTIDE", "OTHER") + proteins.Replace("P1", "P2"));
+            Assert.That(file.Peptides.Single().BaseSequence, Is.EqualTo("OTHER"));
+            Assert.That(file.Proteins.Single().Accession, Is.EqualTo("P2"));
+        }
+
+        [Test]
+        public void ReadingTheProteinsStopsAtThePeptideSection()
+        {
+            string path = Write("stops.mzTab", Metadata + "PRH\taccession\nPRT\tP1\nPEH\tsequence\nPEP\tPEPTIDE\nPRT\tP2\n");
 
             Assert.That(new MzTabFile(path).Proteins.Select(p => p.Accession), Is.EqualTo(new[] { "P1" }));
         }

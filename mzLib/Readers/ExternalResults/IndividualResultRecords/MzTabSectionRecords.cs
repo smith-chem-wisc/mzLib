@@ -68,7 +68,10 @@ public class MzTabProtein : MzTabSectionRecord
 
     public string? Species { get; internal set; }
 
-    /// <summary>The other accessions of the protein's ambiguity group, in order; empty when none.</summary>
+    /// <summary>
+    /// The other accessions of the protein's ambiguity group, in order; empty when none. OpenMS, quantms and MaxQuant
+    /// write the protein's own accession in the cell too, which is left out here.
+    /// </summary>
     public IReadOnlyList<string> AmbiguityMembers { get; internal set; } = [];
 
     /// <summary>num_psms_ms_run[n] by n.</summary>
@@ -100,9 +103,13 @@ public class MzTabProtein : MzTabSectionRecord
 /// </summary>
 /// <remarks>
 /// The modifications are placed as <see cref="MzTabPsm"/>'s are. The spec says PEP rows SHOULD leave fixed modifications
-/// out, but OpenMS and quantms write them (all 178 Cys peptides of OpenMS's MzTabExporter_1_output carry
-/// Carbamidomethyl), so they are taken as written; only MaxQuant's fixed modifications are added, and MaxQuant writes
-/// no PEP section.
+/// out, so the declared ones are added, unless a row of the file writes one. OpenMS and quantms do write them (all 178 Cys
+/// peptides of OpenMS's MzTabExporter_1_output carry Carbamidomethyl), and then every row is taken as written.
+/// <para>
+/// A PEP row does not say where the peptide lies in its protein. So when fixed modifications are added, one declared at a
+/// protein terminus leaves every peptide unresolved, though the same declaration can resolve on the file's PSMs, which
+/// have pre, post and start.
+/// </para>
 /// </remarks>
 public class MzTabPeptide : MzTabSectionRecord
 {
@@ -124,7 +131,8 @@ public class MzTabPeptide : MzTabSectionRecord
     /// <summary>The entries that did not resolve, with reasons.</summary>
     public IReadOnlyList<MzTabUnresolvedModification> UnresolvedModifications { get; internal set; } = [];
 
-    /// <summary>The accession as written; one per row, null when not given.</summary>
+    /// <summary>The accession cell as written, null when not given. The spec allows one; quantms's DIA converter can write a
+    /// group, joined with ';'.</summary>
     public string? Accession { get; internal set; }
 
     /// <summary>unique: true for 1, false for 0, null when not given.</summary>

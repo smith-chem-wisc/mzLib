@@ -19,49 +19,67 @@ public partial class MzTabFile
     private static readonly Regex StudyVariableStdevColumn = Indexed(@"(?:protein|peptide)_abundance_stdev_study_variable\[(\d+)\]");
     private static readonly Regex StudyVariableStdErrorColumn = Indexed(@"(?:protein|peptide)_abundance_std_error_study_variable\[(\d+)\]");
 
-    private Sections? _sections;
-    private string? _sectionsFrom;
+    private SectionRows<MzTabProtein>? _proteins;
+    private SectionRows<MzTabPeptide>? _peptides;
 
     /// <summary>
-    /// The protein section (PRT), one record per row, in file order. Reading it reads the file up to the PSM section,
-    /// not the PSMs, which the spec places after the proteins and peptides (all 44 surveyed files follow that order).
+    /// The protein section (PRT), one record per row, in file order. Only the proteins are built: reading ends where the
+    /// peptide or PSM section begins, which the spec places after the proteins (all 44 surveyed files follow that order).
+    /// Peptides written before the proteins are passed over; proteins written after the PSM header are not read.
     /// </summary>
     /// <exception cref="FileNotFoundException">The file does not exist.</exception>
     /// <exception cref="MzLibException">The file is mzTab-M or pre-1.0 mzTab, a row comes before its header, or the file
     /// could not be read.</exception>
-    public IReadOnlyList<MzTabProtein> Proteins => ReadSectionsOnce().Proteins;
-
-    /// <summary>
-    /// The peptide section (PEP), one record per row, in file order, read as <see cref="Proteins"/> is.
-    /// </summary>
-    /// <exception cref="FileNotFoundException">The file does not exist.</exception>
-    /// <exception cref="MzLibException">The file is mzTab-M or pre-1.0 mzTab, a row comes before its header, or the file
-    /// could not be read.</exception>
-    public IReadOnlyList<MzTabPeptide> Peptides => ReadSectionsOnce().Peptides;
-
-    private sealed record Sections(List<MzTabProtein> Proteins, List<MzTabPeptide> Peptides);
-
-    private Sections ReadSectionsOnce()
+    public IReadOnlyList<MzTabProtein> Proteins
     {
-        if (_sections == null || _sectionsFrom != FilePath)
+        get
         {
-            _sections = ReadSections(FilePath);
-            _sectionsFrom = FilePath;
-        }
+            var proteins = _proteins;
+            if (proteins == null || proteins.Path != FilePath)
+            {
+                _proteins = proteins = new SectionRows<MzTabProtein>(FilePath, ReadSection(FilePath, "PRT", BuildProtein).Rows);
+            }
 
-        return _sections;
+            return proteins.Rows;
+        }
     }
 
-    private static Sections ReadSections(string path)
+    /// <summary>
+    /// The peptide section (PEP), one record per row, in file order. Only the peptides are built, and reading ends at the
+    /// PSM header, as for <see cref="Proteins"/>.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">The file does not exist.</exception>
+    /// <exception cref="MzLibException">The file is mzTab-M or pre-1.0 mzTab, a row comes before its header, or the file
+    /// could not be read.</exception>
+    public IReadOnlyList<MzTabPeptide> Peptides
+    {
+        get
+        {
+            var peptides = _peptides;
+            if (peptides == null || peptides.Path != FilePath)
+            {
+                var (rows, metadata) = ReadSection(FilePath, "PEP", BuildPeptide);
+                PlaceModifications(rows, metadata);
+                _peptides = peptides = new SectionRows<MzTabPeptide>(FilePath, rows);
+            }
+
+            return peptides.Rows;
+        }
+    }
+
+    /// <summary>A section's rows and the path they were read from, in one object so that they are replaced together.</summary>
+    private sealed record SectionRows<T>(string Path, IReadOnlyList<T> Rows);
+
+    /// <summary>The rows of the PRT or PEP section, and the metadata. The other section's rows are not split or built.</summary>
+    private static (List<T> Rows, MzTabMetadata Metadata) ReadSection<T>(string path, string wanted,
+        Func<string[], SectionColumns, T> build)
     {
         using var reader = Open(path);
         var entries = new List<(string, string)>();
-        var sections = new Sections([], []);
+        var rows = new List<T>();
         MzTabMetadata? metadata = null;
-        SectionColumns? proteinColumns = null;
-        SectionColumns? peptideColumns = null;
-        var lookup = new UnimodModificationLookup();
-        var placedBySequence = new Dictionary<(string, string), MzTabModifications.Placed>();
+        SectionColumns? columns = null;
+        var headersSeen = new HashSet<string>();
         int lineNumber = 0;
 
         string? line;
@@ -78,31 +96,45 @@ public partial class MzTabFile
                 metadata = Validated(new MzTabMetadata(entries), path);
             }
 
-            var fields = line.Split('\t');
-            switch (fields[0].Trim())
+            int tab = line.IndexOf('\t');
+            string prefix = (tab < 0 ? line : line[..tab]).Trim();
+            switch (prefix)
             {
                 case "PRH":
-                    proteinColumns = new SectionColumns(fields);
-                    break;
                 case "PEH":
-                    peptideColumns = new SectionColumns(fields);
+                    string section = prefix == "PRH" ? "PRT" : "PEP";
+                    headersSeen.Add(section);
+                    if (section == wanted)
+                    {
+                        columns = new SectionColumns(line.Split('\t'));
+                    }
+                    else if (columns != null)
+                    {
+                        return (rows, metadata);
+                    }
+
                     break;
                 case "PRT":
-                    sections.Proteins.Add(BuildProtein(fields, proteinColumns ?? throw RowBeforeHeader(path, lineNumber, "PRT", "PRH")));
-                    break;
                 case "PEP":
-                    sections.Peptides.Add(BuildPeptide(fields, peptideColumns ?? throw RowBeforeHeader(path, lineNumber, "PEP", "PEH"),
-                        metadata, lookup, placedBySequence));
+                    if (!headersSeen.Contains(prefix))
+                    {
+                        throw RowBeforeHeader(path, lineNumber, prefix, prefix == "PRT" ? "PRH" : "PEH");
+                    }
+
+                    if (prefix == wanted)
+                    {
+                        rows.Add(build(line.Split('\t'), columns!));
+                    }
+
                     break;
                 case "PSH":
                 case "SMH":
-                    return sections;
+                    return (rows, metadata);
             }
         }
 
         // A file that is all metadata is still checked as one
-        _ = metadata ?? Validated(new MzTabMetadata(entries), path);
-        return sections;
+        return (rows, metadata ?? Validated(new MzTabMetadata(entries), path));
     }
 
     private static MzLibException RowBeforeHeader(string path, int lineNumber, string row, string header) =>
@@ -117,7 +149,8 @@ public partial class MzTabFile
             Description = columns.Value(row, "description"),
             Taxid = Integer(columns.Value(row, "taxid")),
             Species = columns.Value(row, "species"),
-            AmbiguityMembers = Split(columns.Value(row, "ambiguity_members"), ','),
+            // OpenMS, quantms and MaxQuant list the protein itself too, and quantms's DIA converter joins the group with ';'
+            AmbiguityMembers = SplitList(columns.Value(row, "ambiguity_members")).Where(member => member != accession).ToList(),
             NumberOfPsmsByRun = columns.Integers(row, PsmCountColumn),
             NumberOfDistinctPeptidesByRun = columns.Integers(row, DistinctPeptideCountColumn),
             NumberOfUniquePeptidesByRun = columns.Integers(row, UniquePeptideCountColumn),
@@ -131,15 +164,13 @@ public partial class MzTabFile
         return protein;
     }
 
-    private static MzTabPeptide BuildPeptide(string[] row, SectionColumns columns, MzTabMetadata metadata,
-        UnimodModificationLookup lookup, Dictionary<(string, string), MzTabModifications.Placed> placedBySequence)
+    /// <summary>The row's peptide, its modifications not placed yet: that takes every row (<see cref="PlaceModifications"/>).</summary>
+    private static MzTabPeptide BuildPeptide(string[] row, SectionColumns columns)
     {
-        string? sequence = columns.Value(row, "sequence");
-        string? modifications = columns.Value(row, "modifications");
         string? retentionTime = columns.Value(row, "retention_time");
         var peptide = new MzTabPeptide
         {
-            BaseSequence = sequence ?? "",
+            BaseSequence = columns.Value(row, "sequence") ?? "",
             Accession = columns.Value(row, "accession"),
             Unique = columns.Value(row, "unique") switch { "1" => true, "0" => false, _ => null },
             RetentionTimeText = retentionTime,
@@ -151,24 +182,57 @@ public partial class MzTabFile
         };
         FillShared(peptide, row, columns);
 
-        if (sequence == null)
-        {
-            peptide.UnresolvedModifications = [new MzTabUnresolvedModification(modifications ?? "", "the row has no sequence")];
-            return peptide;
-        }
-
-        if (!placedBySequence.TryGetValue((sequence, modifications ?? ""), out var placed))
-        {
-            placed = MzTabModifications.Place(modifications, sequence, metadata, lookup);
-            placedBySequence.Add((sequence, modifications ?? ""), placed);
-        }
-
-        peptide.AllModsOneIsNterminus = new Dictionary<int, Omics.Modifications.Modification>(placed.Mods);
-        peptide.UnresolvedModifications = placed.Unresolved;
-        peptide.FullSequence = placed.Unresolved.Count == 0
-            ? IBioPolymerWithSetMods.DetermineFullSequence(sequence, peptide.AllModsOneIsNterminus)
-            : "";
         return peptide;
+    }
+
+    /// <summary>
+    /// Places the peptides' modifications. The declared fixed modifications are added when no row of the file writes one,
+    /// as the spec asks of PEP rows. When a row does, as OpenMS's and quantms's do, every row is taken as written: a
+    /// fixed modification it does not list is not there.
+    /// </summary>
+    private static void PlaceModifications(List<MzTabPeptide> peptides, MzTabMetadata metadata)
+    {
+        var lookup = new UnimodModificationLookup();
+        var placed = new Dictionary<(string, string), MzTabModifications.Placed>();
+        bool addFixedModifications = metadata.FixedModifications.Count > 0;
+        foreach (var peptide in peptides.Where(p => p.BaseSequence.Length > 0))
+        {
+            var key = (peptide.BaseSequence, peptide.Modifications ?? "");
+            if (!placed.ContainsKey(key))
+            {
+                var asWritten = MzTabModifications.Place(peptide.Modifications, peptide.BaseSequence, metadata, lookup,
+                    addFixedModifications: false);
+                placed.Add(key, asWritten);
+                addFixedModifications = addFixedModifications
+                    && !MzTabModifications.HoldsAFixedModification(asWritten.Mods, peptide.BaseSequence, metadata, lookup);
+            }
+        }
+
+        if (addFixedModifications)
+        {
+            foreach (var (sequence, modifications) in placed.Keys.ToList())
+            {
+                placed[(sequence, modifications)] = MzTabModifications.Place(modifications, sequence, metadata, lookup,
+                    addFixedModifications: true);
+            }
+        }
+
+        foreach (var peptide in peptides)
+        {
+            if (peptide.BaseSequence.Length == 0)
+            {
+                peptide.UnresolvedModifications =
+                    [new MzTabUnresolvedModification(peptide.Modifications ?? "", "the row has no sequence")];
+                continue;
+            }
+
+            var (mods, unresolved) = placed[(peptide.BaseSequence, peptide.Modifications ?? "")];
+            peptide.AllModsOneIsNterminus = new Dictionary<int, Omics.Modifications.Modification>(mods);
+            peptide.UnresolvedModifications = unresolved;
+            peptide.FullSequence = unresolved.Count == 0
+                ? IBioPolymerWithSetMods.DetermineFullSequence(peptide.BaseSequence, peptide.AllModsOneIsNterminus)
+                : "";
+        }
     }
 
     private static void FillShared(MzTabSectionRecord record, string[] row, SectionColumns columns)
