@@ -134,6 +134,7 @@ namespace Readers
             if (lines.Count == 0)
                 throw new MzLibException($"SDRF file is empty: '{FilePath}'");
 
+            RejectOtherSeparator(lines[0]);
             _header = new SdrfHeader(lines[0].Split(CellSeparator));
 
             var rows = new List<SdrfRow>(lines.Count - 1);
@@ -141,6 +142,27 @@ namespace Readers
                 rows.Add(new SdrfRow(_header, lines[i].Split(CellSeparator)));
 
             Results = rows;
+        }
+
+        /// <summary>
+        /// Refuses a file whose columns are separated by commas or semicolons, as a spreadsheet's CSV export writes them.
+        /// It would read as one column, and every caller would then report a missing column that the file visibly has.
+        ///
+        /// It is refused rather than read with the other separator, because its cells cannot be trusted: PXD073954's
+        /// HEK_RiboTag_SDRF.tsv holds <c>NT=label free sample,AC=MS:1002634</c> unquoted, which would shift every later column.
+        /// A header with neither a tab nor a separator is left for the validator.
+        /// </summary>
+        private void RejectOtherSeparator(string headerLine)
+        {
+            if (headerLine.Contains(CellSeparator, StringComparison.Ordinal)) return;
+
+            int commas = headerLine.Count(c => c == ',');
+            int semicolons = headerLine.Count(c => c == ';');
+            if (commas == 0 && semicolons == 0) return;
+
+            throw new MzLibException(
+                $"SDRF file is not tab-separated: '{FilePath}'. Its header line has no tab and looks separated by " +
+                $"{(semicolons > commas ? "a semicolon" : "a comma")}. Save it as tab-delimited text.");
         }
 
         public override void WriteResults(string outputPath) => WriteResults(outputPath, out _);
