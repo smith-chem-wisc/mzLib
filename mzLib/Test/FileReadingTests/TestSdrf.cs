@@ -601,6 +601,67 @@ namespace Test.FileReadingTests
               + $"byte-identically. {measured}");
         }
 
+        /// <summary>
+        /// PXD073954's HEK_RiboTag_SDRF.tsv is comma-separated under a .tsv name. It used to read as one column, so the
+        /// caller was told that comment[data file] is missing from a file that visibly has it.
+        /// </summary>
+        [TestCase("source name,characteristics[organism],comment[data file]", "a comma")]
+        [TestCase("source name;characteristics[organism];comment[data file]", "a semicolon")]
+        [TestCase("source name;characteristics[organism];factor value[dose, ug]", "a semicolon")]
+        public void NotTabSeparated_ThrowsMzLibException_NamingTheSeparator(string header, string separator)
+        {
+            WithSdrfText(header + "\r\nsample 1,mus musculus,run1.raw\r\n", path =>
+            {
+                foreach (TestDelegate read in new TestDelegate[]
+                         {
+                             () => new SdrfDocument(path).LoadResults(),
+                             () => _ = new SdrfDocument(path).Header,
+                             () => _ = new SdrfDocument(path).Results,
+                         })
+                {
+                    Assert.That(read, Throws.TypeOf<MzLibException>()
+                        .With.Message.Contains("not tab-separated")
+                        .And.Message.Contains(separator)
+                        .And.Message.Contains(path));
+                }
+            });
+        }
+
+        [Test]
+        public void NotTabSeparated_IsTheRefusalASearchGives()
+        {
+            WithSdrfText("source name,comment[data file]\nsample 1,run1.raw\n", path =>
+            {
+                var design = SdrfSearchDesign.Read(path, new[] { "run1.raw" });
+                Assert.That(design.Refusals, Has.Count.EqualTo(1));
+                Assert.That(design.Refusals[0], Does.Contain("not tab-separated"));
+            });
+        }
+
+        /// <summary>
+        /// Only the header decides, and only when it holds no tab: commas and semicolons are ordinary text in an SDRF, and a
+        /// single column is for the validator to report.
+        /// </summary>
+        [TestCase("source name\tfactor value[dose, ug; day]\nsample 1\t1,5; 2\n", 2)]
+        [TestCase("source name\nsample 1, left; day 2\n", 1)]
+        public void SeparatorsInsideATabSeparatedFile_StillRead(string text, int columns)
+        {
+            WithSdrfText(text, path =>
+            {
+                var document = new SdrfDocument(path);
+                Assert.That(document.Header.Count, Is.EqualTo(columns));
+                Assert.That(document.Results, Has.Count.EqualTo(1));
+            });
+        }
+
+        private static void WithSdrfText(string text, Action<string> test)
+        {
+            string path = Path.Combine(TestContext.CurrentContext.TestDirectory, $"separator_{Guid.NewGuid():N}.sdrf.tsv");
+            File.WriteAllText(path, text);
+            try { test(path); }
+            finally { File.Delete(path); }
+        }
+
         [Test]
         public void EmptyFile_ThrowsMzLibException()
         {
