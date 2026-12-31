@@ -493,6 +493,21 @@ public class SetTestModelTests
         Assert.That(SetVerdict.Test(SetPrediction.Down, Est(0.5, 0.2)).Contradicted, Is.True);
     }
 
+    /// <summary>An estimate with almost no degrees of freedom says nothing: its interval is unbounded, so no prediction is contradicted.</summary>
+    [Test]
+    public void WithAlmostNoDf_NothingIsContradictedOrSignificant([Values] SetPrediction prediction)
+    {
+        double? mrna = prediction switch { SetPrediction.AttenuatedDown => -1, SetPrediction.AttenuatedUp => 1, _ => null };
+        foreach (double b in new[] { -5.0, 5.0 })
+        {
+            var t = SetVerdict.Test(prediction, Est(b, 0.2, df: 0.0007), mrnaMean: mrna);
+            Assert.That(t.Ci90Low, Is.EqualTo(double.NegativeInfinity));
+            Assert.That(t.Ci90High, Is.EqualTo(double.PositiveInfinity));
+            Assert.That(t.Contradicted, Is.False);
+            Assert.That(t.PValue, Is.GreaterThan(0.4));
+        }
+    }
+
     [Test]
     public void Unchanged_IsTost_TheLargerOfTwoOneSidedPs()
     {

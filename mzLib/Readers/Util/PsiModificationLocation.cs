@@ -21,6 +21,18 @@ namespace Readers
                 : null;
 
         /// <summary>
+        /// The tolerance, in Da, for a mass shift written as <paramref name="massText"/>, such as "15.9949" or "+25.980265":
+        /// good to one unit in its last decimal place, rounded or cut off, and not under 0.001 Da. Null when it gives fewer
+        /// than two decimals: a nominal mass is about a dalton wide, and "+1" sits within 0.01 Da of Label:13C(1).
+        /// </summary>
+        internal static double? MassTolerance(string massText)
+        {
+            int point = massText.IndexOf('.');
+            int decimals = point < 0 ? 0 : massText.Length - point - 1;
+            return decimals < 2 ? null : Math.Max(0.001, Math.Pow(10, -decimals));
+        }
+
+        /// <summary>
         /// Resolves the Unimod modification <paramref name="unimodAccession"/> at <paramref name="location"/> and adds
         /// it to <paramref name="mods"/>.
         /// </summary>

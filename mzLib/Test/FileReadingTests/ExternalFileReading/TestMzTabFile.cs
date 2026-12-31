@@ -249,6 +249,52 @@ namespace Test.FileReadingTests.ExternalFileReading
             Assert.That(withOxidation.FullSequence, Is.EqualTo("AC[Unimod:Carbamidomethyl on C]DDKIM[Unimod:Oxidation on M]YVDYK"));
         }
 
+        /// <summary>
+        /// A fixed modification at "Protein N-term" goes on the peptides that start their proteins, from their pre and
+        /// start, and on no other. SYNTHETIC: the MaxQuant excerpt with its N-terminal acetyl declared fixed (it is a
+        /// variable modification there), and MAAIRDYK's own acetyl taken out of its row so the declaration has to add it.
+        /// </summary>
+        [Test]
+        public void MaxQuantsProteinNTerminalFixedModificationGoesOnlyOnPeptidesThatStartTheirProteins()
+        {
+            string text = File.ReadAllText(Fixture(MaxQuant));
+            const string lastFixedLine = "MTD\tfixed_mod[1]-position\tAnywhere";
+            const string acetylInRow = "1-CHEMMOD:15.9949146221, 0-CHEMMOD:42.0105646863";
+            Assert.That(text, Does.Contain(lastFixedLine).And.Contain(acetylInRow));
+            text = text.Replace(lastFixedLine, lastFixedLine + "\nMTD\tfixed_mod[2]\t[, , CHEMMOD:42.0105646863,]"
+                                                             + "\nMTD\tfixed_mod[2]-site\tN-term\nMTD\tfixed_mod[2]-position\tProtein N-term")
+                .Replace(acetylInRow, "1-CHEMMOD:15.9949146221");
+
+            // A copy of MAAIRDYK's row as if it lay inside another protein: same sequence and cell, pre "K", start 40
+            var lines = text.Split('\n').ToList();
+            string[] header = lines.Single(l => l.StartsWith("PSH\t")).TrimEnd('\r').Split('\t');
+            int row = lines.FindIndex(l => l.StartsWith("PSM\tMAAIRDYK\t26723\t"));
+            string[] copy = lines[row].TrimEnd('\r').Split('\t');
+            copy[Array.IndexOf(header, "PSM_ID")] = "99999";
+            copy[Array.IndexOf(header, "pre")] = "K";
+            copy[Array.IndexOf(header, "start")] = "40";
+            lines.Insert(row + 1, string.Join('\t', copy) + "\r");
+            string path = Path.Combine(_outputDirectory, "MaxQuant_protein_n_term_fixed.mzTab");
+            File.WriteAllText(path, string.Join('\n', lines));
+
+            var file = new MzTabFile(path);
+
+            // pre "-", start 1: the declaration adds the acetyl the row no longer carries
+            Assert.That(Psm(file, "26723", "MAAIRDYK").FullSequence,
+                Is.EqualTo("[Unimod:Acetyl on X]M[Unimod:Oxidation on M]AAIRDYK"));
+            // the same peptide and cell inside a protein gets none: placements are not shared across where peptides lie
+            Assert.That(Psm(file, "99999", "MAAIRDYK").FullSequence, Is.EqualTo("M[Unimod:Oxidation on M]AAIRDYK"));
+            // pre "K", start 13 in both its proteins: nothing to add, and nothing unresolved
+            var inside = file.Results.First(p => p.BaseSequence == "AAAALAGGK");
+            Assert.That(inside.ModificationsResolved, Is.True);
+            Assert.That(inside.AllModsOneIsNterminus.ContainsKey(1), Is.False);
+            // a decoy's protein has no pre or start, so where it lies is not known
+            var decoy = Psm(file, "12687", "GSVEIENEALIR");
+            Assert.That(decoy.UnresolvedModifications.Single().Entry, Is.EqualTo("fixed_mod[2]"));
+            Assert.That(file.Results.Where(p => p.Proteins.All(r => r.Pre != null && r.Start != null))
+                .SelectMany(p => p.UnresolvedModifications).Select(u => u.Entry), Has.None.EqualTo("fixed_mod[2]"));
+        }
+
         [Test]
         public void DecoysAreReadFromTheDecoyColumn()
         {

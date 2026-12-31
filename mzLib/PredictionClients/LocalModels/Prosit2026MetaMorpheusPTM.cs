@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Omics.SequenceConversion;
 using PredictionClients.Koina.AbstractClasses;
 using PredictionClients.Koina.SupportedModels;
 using PredictionClients.Koina.SupportedModels.FragmentIntensityModels;
@@ -33,6 +34,17 @@ public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
     private const string Residues = "ACDEFGHIKLMNPQRSTVWY"; // tokens 1 to 20
     private const int NTerminus = 21, CTerminus = 22;
 
+    /// <summary>
+    /// TMT or TMTpro added after digestion labels the ubiquitin remnant's free amine too: one modification in mzLib, and two in Koina's
+    /// notation, the label and then GG.
+    /// </summary>
+    private const string Gg = "[UNIMOD:121]";
+    private static readonly (string Remnant, string Label)[] LabelledRemnants =
+    [
+        ("[Trypsin Digested:TMT18-GG (Ubiquitination Site) on K]", "[Multiplex Label:TMT18 on K]"),
+        ("[Trypsin Digested:TMT10-GG (Ubiquitination Site) on K]", "[Multiplex Label:TMT10 on K]"),
+    ];
+
     private readonly Lazy<PrositNetwork> _network;
 
     /// <param name="weightsPath">
@@ -49,6 +61,47 @@ public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
     public override string ModelName => "Prosit2026MetaMorpheusPTM";
     public override int MaxPeptideLength => PrositNetwork.MaxLength;
     public override int NumberOfPredictedFragmentIons => (MaxPeptideLength - 1) * PrositNetwork.IonsPerFragment;
+
+    /// <summary>The base cleaning, for which a labelled ubiquitin remnant is its label; then its GG goes back into both sequences.</summary>
+    protected override string? TryCleanSequence(string sequence, ISequenceParser? sourceParser, out string? apiSequence, out WarningException? warning)
+    {
+        var remnants = PerResidue(sequence).ConvertAll(r => Array.Find(LabelledRemnants, l => r.Contains(l.Remnant, StringComparison.Ordinal)));
+        foreach (var (remnant, label) in LabelledRemnants)
+            sequence = sequence.Replace(remnant, label, StringComparison.Ordinal);
+        string? cleaned = base.TryCleanSequence(sequence, sourceParser, out apiSequence, out warning);
+        if (cleaned is null || apiSequence is null || remnants.All(r => r.Remnant is null) || ModHandlingMode == SequenceConversionHandlingMode.UsePrimarySequence)
+            return cleaned;
+
+        var mzLib = PerResidue(cleaned);
+        var api = PerResidue(apiSequence);
+        // A remnant whose label the cleaning dropped would be reported as an unmodified lysine, so refuse it, as the base refuses a
+        // modification it cannot place.
+        int lost = Enumerable.Range(0, remnants.Count).FirstOrDefault(i => remnants[i].Remnant != null
+            && (!mzLib[i].Contains(remnants[i].Label, StringComparison.Ordinal) || !api[i].EndsWith(']')), -1);
+        if (lost >= 0)
+        {
+            string message = $"{ModelName} cannot place {remnants[lost].Remnant} on residue {lost}: its label was not kept.";
+            HandleFailure(ModHandlingMode, message);
+            warning = new WarningException(warning is null ? message : $"{message} {warning.Message}");
+            apiSequence = null;
+            return null;
+        }
+
+        apiSequence = string.Concat(api.Select((r, i) => remnants[i].Remnant is null ? r : r + Gg));
+        return string.Concat(mzLib.Select((r, i) => remnants[i].Remnant is null ? r : r.Replace(remnants[i].Label, remnants[i].Remnant, StringComparison.Ordinal)));
+    }
+
+    /// <summary>What comes before the first residue, then each residue with what follows it. A modification's name can hold brackets and capitals.</summary>
+    private static List<string> PerResidue(string sequence)
+    {
+        var starts = new List<int> { 0 };
+        for (int i = 0, depth = 0; i < sequence.Length; i++)
+        {
+            if (depth == 0 && char.IsUpper(sequence[i])) starts.Add(i);
+            depth += sequence[i] switch { '[' => 1, ']' => -1, _ => 0 };
+        }
+        return starts.Select((start, k) => sequence[start..(k + 1 < starts.Count ? starts[k + 1] : sequence.Length)]).ToList();
+    }
 
     /// <remarks>
     /// Each batch has one thread, and as many run at once as Torch has threads: the network is too small to share one batch out well.
@@ -116,11 +169,11 @@ public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
         public readonly float[] Atoms;
         public readonly int Length;
 
-        /// <param name="sequence">In Koina's notation, "[UNIMOD:737]-PEPS[UNIMOD:21]TIDEK".</param>
+        /// <param name="sequence">In Koina's notation, "[UNIMOD:737]-PEPS[UNIMOD:21]TIDEK"; a residue may have two modifications.</param>
         public Peptide(string sequence)
         {
             var parts = Regex.Match(sequence, @"^(?:\[UNIMOD:(\d+)\]-)?(.+?)(?:-\[UNIMOD:(\d+)\])?$").Groups;
-            var positions = Regex.Matches(parts[2].Value, @"([A-Z])(?:\[UNIMOD:(\d+)\])?").Select(m => (Residue: m.Groups[1].Value, Unimod: m.Groups[2]))
+            var positions = Regex.Matches(parts[2].Value, @"([A-Z])(?:\[UNIMOD:(\d+)\])*").Select(m => (Residue: m.Groups[1].Value, Unimod: m.Groups[2]))
                 .Prepend((Residue: "", Unimod: parts[1])).Append((Residue: "", Unimod: parts[3])).ToList();
             Length = positions.Count - 2;
             int padded = Math.Max(30, (Length + 9) / 10 * 10) + 2;
@@ -130,8 +183,16 @@ public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
             {
                 var (residue, unimod) = positions[i];
                 Tokens[i] = i == 0 ? NTerminus : i > Length ? CTerminus : Residues.IndexOf(residue, StringComparison.Ordinal) + 1;
-                if (unimod.Success)
-                    Prosit2025ModificationRules.AtomCounts(residue, int.Parse(unimod.Value, CultureInfo.InvariantCulture)).CopyTo(Atoms, i * PrositNetwork.AtomsPerPosition);
+                for (int m = 0; m < unimod.Captures.Count; m++)
+                {
+                    var counts = Prosit2025ModificationRules.AtomCounts(residue, int.Parse(unimod.Captures[m].Value, CultureInfo.InvariantCulture));
+                    int elements = counts.Length / 2; // gained, then lost
+                    for (int e = 0; e < elements; e++)
+                    {
+                        Atoms[i * PrositNetwork.AtomsPerPosition + e] += counts[e] - (m > 0 ? counts[elements + e] : 0); // the residue's attachment group is lost once
+                        if (m == 0) Atoms[i * PrositNetwork.AtomsPerPosition + elements + e] = counts[elements + e];
+                    }
+                }
             }
         }
     }

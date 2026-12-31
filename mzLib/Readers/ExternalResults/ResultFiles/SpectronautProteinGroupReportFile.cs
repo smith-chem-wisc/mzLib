@@ -39,7 +39,9 @@ namespace Readers
         public override void LoadResults()
         {
             var pool = new SpectronautReports.StringPool();
-            Results = SpectronautReports.Read<SpectronautProteinGroup>(FilePath, SpectronautGrain.ProteinGroup, MissingCore,
+            // No core check of its own: the grain sniff already requires R.FileName, PG.Quantity and PG.ProteinGroups or
+            // PG.ProteinAccessions
+            Results = SpectronautReports.Read<SpectronautProteinGroup>(FilePath, SpectronautGrain.ProteinGroup, _ => null,
                 records => records.Select(record =>
                 {
                     record.RunName = pool.Get(record.RunName)!;
@@ -47,13 +49,6 @@ namespace Readers
                     _ = record.Quantity; // a quantity that is neither a number nor a Spectronaut token fails the load, not a later read
                     return record;
                 }).ToList(), out _);
-        }
-
-        private static string? MissingCore(IReadOnlySet<string> header)
-        {
-            if (!header.Contains("PG.ProteinGroups") && !header.Contains("PG.ProteinAccessions"))
-                return "PG.ProteinGroups or PG.ProteinAccessions";
-            return null; // R.FileName and PG.Quantity are already required by the grain
         }
 
         /// <exception cref="NotSupportedException">Always.</exception>

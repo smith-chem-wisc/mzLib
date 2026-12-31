@@ -89,12 +89,14 @@ public class TestChronologerPtm
             Assert.That(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Is.EqualTo(temp), "premise: the temporary directory moved");
             using var published = new FileStream(Path.Combine(temp, Chronologer.PublishedWeightsFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             using var ptm = new FileStream(Path.Combine(temp, ChronologerRetentionTimePredictor.PtmWeightsFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var steepness = new FileStream(Path.Combine(temp, PeptideSteepnessPredictor.PtmWeightsFile), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             var slots = ChronologerUserSlots.ParseTsv(Chronologer.ReadEmbeddedText(ChronologerRetentionTimePredictor.PtmSlotsFile));
 
             Assert.Multiple(() =>
             {
                 Assert.DoesNotThrow(() => new ChronologerRetentionTimePredictor().Dispose(), "the published weights");
                 Assert.DoesNotThrow(() => ChronologerRetentionTimePredictor.CreatePtm().Dispose(), "ChronologerPtm's weights");
+                Assert.DoesNotThrow(() => PeptideSteepnessPredictor.CreatePtm().Dispose(), "the steepness weights shipped beside ChronologerPtm's");
                 Assert.DoesNotThrow(() => new ChronologerRetentionTimePredictor(SequenceConversionHandlingMode.ReturnNull, weightsPath: null, slots).Dispose(),
                     "the published weights, extended for user slots");
             });
