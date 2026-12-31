@@ -12,7 +12,8 @@ namespace Readers.ExternalResults.ResultFiles;
 /// <summary>
 /// An mzTab 1.0 file (.mztab), or a gzip-compressed one (.mztab.gz) read without decompressing it to disk: the
 /// metadata and the PSM section, from any producer (MaxQuant, Proteome Discoverer, Mascot, OpenMS and quantms,
-/// PRIDE's and MassIVE's converters).
+/// PRIDE's and MassIVE's converters), and the protein and peptide sections with their abundances
+/// (<see cref="Proteins"/>, <see cref="Peptides"/>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,7 +37,7 @@ namespace Readers.ExternalResults.ResultFiles;
 /// file is complete (its size or checksum) before reading it.
 /// </para>
 /// </remarks>
-public class MzTabFile : ResultFile<MzTabPsm>, IResultFile
+public partial class MzTabFile : ResultFile<MzTabPsm>, IResultFile
 {
     private static readonly Regex SpectraRefPattern = new(@"^ms_run\[(\d+)\]:(.*)$", RegexOptions.Compiled);
     private static readonly Regex ScoreColumn = new(@"^search_engine_score\[(\d+)\]$", RegexOptions.IgnoreCase | RegexOptions.Compiled);

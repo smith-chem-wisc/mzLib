@@ -95,13 +95,15 @@ internal static class MzTabModifications
 
     /// <summary>
     /// The modifications of <paramref name="cell"/> placed on <paramref name="baseSequence"/>, and the entries that
-    /// could not be. When <paramref name="metadata"/> says the producer leaves fixed modifications out of its rows, the
-    /// declared fixed modifications are added at every site the row leaves unmodified, or reported where they cannot be.
+    /// could not be. When the rows leave fixed modifications out, those <paramref name="metadata"/> declares are added at
+    /// every site the row leaves unmodified, or reported where they cannot be.
     /// </summary>
     /// <param name="termini">Whether the peptide starts and ends its proteins, for a fixed modification declared at a
     /// protein terminus. Unknown by default.</param>
+    /// <param name="addFixedModifications">Whether the rows leave fixed modifications out. By default, whether the producer
+    /// leaves them out of its PSMs.</param>
     internal static Placed Place(string? cell, string baseSequence, MzTabMetadata metadata, UnimodModificationLookup lookup,
-        ProteinTermini termini = default)
+        ProteinTermini termini = default, bool? addFixedModifications = null)
     {
         var mods = new Dictionary<int, Modification>();
         var unresolved = new List<MzTabUnresolvedModification>();
@@ -124,7 +126,7 @@ internal static class MzTabModifications
             }
         }
 
-        if (metadata.OmitsFixedModificationsFromPsms)
+        if (addFixedModifications ?? metadata.OmitsFixedModificationsFromPsms)
         {
             AddFixedModifications(metadata, baseSequence, termini, mods, unresolved, lookup);
         }
@@ -325,10 +327,7 @@ internal static class MzTabModifications
                 continue;
             }
 
-            // MaxQuant writes its CHEMMOD in the param's name: "[, , CHEMMOD:57.0214637236,]"
-            string identifier = new[] { declaration.Param?.Accession, declaration.Param?.Name }
-                .FirstOrDefault(s => s != null && (s.StartsWith("UNIMOD:", StringComparison.OrdinalIgnoreCase)
-                                                   || s.StartsWith("CHEMMOD:", StringComparison.OrdinalIgnoreCase))) ?? "";
+            string identifier = IdentifierOf(declaration);
             if (identifier.Length == 0)
             {
                 string declared = declaration.Param is { } param
@@ -350,6 +349,51 @@ internal static class MzTabModifications
             }
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="mods"/>, a row's modifications as written, hold a declared fixed modification at one of its
+    /// sites. They are compared by mass, since a file can declare a UNIMOD accession and write a CHEMMOD, or the reverse.
+    /// A protein terminus counts as the peptide's: the row does not say where the peptide lies.
+    /// </summary>
+    internal static bool HoldsAFixedModification(Dictionary<int, Modification> mods, string baseSequence,
+        MzTabMetadata metadata, UnimodModificationLookup lookup)
+    {
+        if (mods.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var declaration in metadata.FixedModifications)
+        {
+            string identifier = IdentifierOf(declaration);
+            var locations = new List<int>();
+            if (identifier.Length == 0
+                || FixedModificationLocations(declaration, baseSequence, new ProteinTermini(true, true), locations) != null)
+            {
+                continue;
+            }
+
+            foreach (int location in locations)
+            {
+                var declared = new Dictionary<int, Modification>();
+                if (PlaceEntry($"{location}-{identifier}", baseSequence, false, declared, lookup) == null
+                    && declared.Any(d => mods.TryGetValue(d.Key, out var written)
+                                         && Math.Abs((written.MonoisotopicMass - d.Value.MonoisotopicMass) ?? double.MaxValue) < PreciseMassTolerance))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The UNIMOD or CHEMMOD identifier <paramref name="declaration"/> names, or empty. MaxQuant writes its
+    /// CHEMMOD in the param's name: "[, , CHEMMOD:57.0214637236,]".</summary>
+    private static string IdentifierOf(MzTabModificationDeclaration declaration) =>
+        new[] { declaration.Param?.Accession, declaration.Param?.Name }
+            .FirstOrDefault(s => s != null && (s.StartsWith("UNIMOD:", StringComparison.OrdinalIgnoreCase)
+                                               || s.StartsWith("CHEMMOD:", StringComparison.OrdinalIgnoreCase))) ?? "";
 
     /// <summary>
     /// Null when <paramref name="declaration"/>'s site and position are understood, with the PSI locations on
