@@ -30,7 +30,7 @@ namespace PredictionClients.LocalModels;
 /// </remarks>
 public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
 {
-    private const int BatchSize = 64;
+    private const int BatchSize = 256;
     private const string Residues = "ACDEFGHIKLMNPQRSTVWY"; // tokens 1 to 20
     private const int NTerminus = 21, CTerminus = 22;
 
@@ -114,7 +114,7 @@ public class Prosit2026MetaMorpheusPTM : Prosit2025Intensity40PTM
         var predictions = new PeptideFragmentIntensityPrediction[validInputs.Count];
         // Peptides padded alike, as the network needs, and in that one peptide's charges together, since it is encoded once
         var batches = Enumerable.Range(0, validInputs.Count).GroupBy(i => validInputs[i].ValidatedFullSequence!)
-            .Select(g => (Peptide: new Peptide(g.Key), Indexes: g)).GroupBy(p => p.Peptide.Tokens.Length)
+            .AsParallel().AsOrdered().Select(g => (Peptide: new Peptide(g.Key), Indexes: g)).AsSequential().GroupBy(p => p.Peptide.Tokens.Length)
             .SelectMany(g => g.SelectMany(p => p.Indexes, (p, i) => (p.Peptide, Index: i)).Chunk(BatchSize)).ToList();
         int threads = get_num_threads();
         Parallel.ForEach(batches, new ParallelOptions { MaxDegreeOfParallelism = threads }, batch =>
