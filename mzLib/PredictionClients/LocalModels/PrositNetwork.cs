@@ -65,7 +65,21 @@ internal sealed class PrositNetwork : nn.Module
     public Tensor Decode(Tensor encoded, Tensor meta, int fragments)
     {
         using var scope = NewDisposeScope();
-        var x = decoder.call((encoded * metadata.call(meta)).unsqueeze(1).repeat(1, fragments, 1)).Item1;
+        // Every fragment's input is the same vector, so its share of the three gates is computed once, not by the GRU at each step
+        var weights = decoder.named_parameters().ToDictionary(p => p.name, p => p.parameter);
+        var fromInput = nn.functional.linear(encoded * metadata.call(meta), weights["weight_ih_l0"], weights["bias_ih_l0"]).chunk(3, 1);
+        var states = new Tensor[fragments];
+        var state = zeros(encoded.shape[0], Hidden);
+        for (int i = 0; i < fragments; i++)
+        {
+            using var step = NewDisposeScope();
+            var fromState = nn.functional.linear(state, weights["weight_hh_l0"], weights["bias_hh_l0"]).chunk(3, 1);
+            var reset = fromState[0].add_(fromInput[0]).sigmoid_();
+            var update = fromState[1].add_(fromInput[1]).sigmoid_();
+            var candidate = fromState[2].mul_(reset).add_(fromInput[2]).tanh_();
+            states[i] = state = (state - candidate).mul_(update).add_(candidate).MoveToOuterDisposeScope();
+        }
+        var x = stack(states, 1);
         var attention = nn.functional.linear(x.transpose(1, 2), decoder_attention.weight!.narrow(0, 0, fragments).narrow(1, 0, fragments),
             decoder_attention.bias!.narrow(0, 0, fragments));
         x = x * nn.functional.softmax(attention, -1).transpose(1, 2);
